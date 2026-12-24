@@ -119,13 +119,11 @@ def evidence_line(project, spec) -> str:
     """What the gate will ask of the evidence and the review, for the human to see before approving."""
     from .check import review_isolation_required
     from .risk import level
-    from .trust import selected_policy
-    policy = selected_policy(project)
     proof = ("each criterion under Tests names its test in Proof (require_proof)"
-             if project.requirement("require_proof", policy)
+             if project.requirement("require_proof")
              else "each criterion under Tests names its test in Proof (risk: high)" if level(spec) == "high"
              else "a criterion under Tests without a Proof entry is verified by the reviewer")
-    reason = review_isolation_required(project, spec, policy)
+    reason = review_isolation_required(project, spec)
     review = (f"the review must come from an isolated session ({reason})" if reason
               else "a review from a shared session is a warning")
     return f"Evidence check: {proof}; {review}"
@@ -157,7 +155,6 @@ def decisions_line(project, spec) -> str | None:
 
 def render_proposal(project, slug):
     from .tickets import label
-    from .trust import selected_policy
     directory = project.delivery_dir(slug)
     spec = load_spec(project, slug)
     plan_path = directory / "plan.md"
@@ -166,10 +163,10 @@ def render_proposal(project, slug):
     phase = presented_phase(project, slug, spec)
     report = check_delivery(project, slug, preapproval=True) if phase else None
     problems = approval_problems(project, slug, phase, report) if phase else []
-    policy, reference = selected_policy(project), None
+    reference = None
     if spec.meta.get("schema") == 2:
         try:
-            reference = compared(project, slug, spec, policy)
+            reference = compared(project, slug, spec)
         except AtipSpecError:
             pass
     lines = [f"# Proposal: {spec.title or slug}", "",
@@ -187,19 +184,13 @@ def render_proposal(project, slug):
     if phase is None:
         lines += ["No approval pending: the accepted content is current and this delivery needs no other "
                   f"approval before its result. `atipspec check {slug}` names the next step."]
-    elif project.trust_required or problems:
+    elif problems:
         unready = problems
-        if phase == "proposal" or project.trust_required:
+        if phase == "proposal":
             unready = [item.text for item in report.blocking(("spec", "plan", "contract", "base", "coordination"))]
             unready += [f"Open question: {question}" for question in spec.open_questions]
         if unready:
             lines += ["Not ready for approval:", ""] + [f"- {text}" for text in dict.fromkeys(unready)]
-        if project.trust_required:
-            if unready:
-                lines.append("")
-            lines += ["Trusted approval: this project sets `trust: required`, so `atipspec accept` records nothing. "
-                      f"Each approver inspects `atipspec approval-subject {slug} spec` (and `plan`) and signs with "
-                      "`atipspec approve` under the organization's policy."]
     else:
         lines += approval_lines(project, slug, phase)
     if report is not None:
@@ -223,7 +214,7 @@ def render_proposal(project, slug):
                                              fromfile="accepted baseline", tofile="working proposal"))
         lines += ["## Specification changes", "", "```diff", delta.rstrip() or "(no behavior change; restores existing requirements)", "```", ""]
         for name, before in ([] if base_problem(project, spec, slug) else
-                             other_changes(project, slug, spec, spec.meta["base"], policy=policy)):
+                             other_changes(project, slug, spec, spec.meta["base"])):
             path = project.root / name
             after = path.read_text(encoding="utf-8") if path.is_file() else ""
             delta = "".join(difflib.unified_diff(before.splitlines(True), after.splitlines(True),

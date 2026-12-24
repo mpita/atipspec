@@ -25,6 +25,7 @@ OPTION = re.compile(r"(?<![\w-])(--[a-z][a-z0-9-]*)")
 # Where a shell line goes on to another command or a comment.
 COMMAND_END = re.compile(r"\s(?:#|\|\s|&&|;)|\s\|$")
 SECTION = re.compile(r"^###\s+`atipspec ([a-z-]+)`\s*$", re.M)
+ICON = re.compile(r":(?:material|octicons|fontawesome|simple)-[a-z0-9-]+:")
 # Claims the code no longer makes; each was in the documentation or the
 # installed text, and the CHANGELOG keeps them as history.
 RETIRED = ("run by a person", "never runs it", "with the trusted policy", "commit with `[",
@@ -205,6 +206,19 @@ class DocumentationTests(unittest.TestCase):
         found = [f"{path.relative_to(ROOT)}: {phrase}" for path in paths
                  for phrase in RETIRED if phrase in path.read_text(encoding="utf-8")]
         self.assertEqual(found, [])
+
+    def test_icon_shortcodes_are_rendered(self):
+        # Without pymdownx.emoji and Material's icon index, `:material-…:` is published as literal text.
+        used = sorted({match for path in DOCS.rglob("*.md")
+                       for match in ICON.findall(path.read_text(encoding="utf-8"))})
+        if not used:
+            return
+        config = (ROOT / "mkdocs.yml").read_text(encoding="utf-8")
+        extension = re.search(r"^  - pymdownx\.emoji:\n((?:      .*\n)+)", config, re.M)
+        self.assertIsNotNone(extension, f"{used[:3]} need pymdownx.emoji in mkdocs.yml")
+        assert extension is not None
+        self.assertIn("emoji_index: !!python/name:material.extensions.emoji.twemoji", extension.group(1))
+        self.assertIn("emoji_generator: !!python/name:material.extensions.emoji.to_svg", extension.group(1))
 
 
 class TranslationTests(unittest.TestCase):

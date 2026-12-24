@@ -26,11 +26,11 @@ adversarial, en una sesión aislada, atado al árbol.
    la rúbrica, el riesgo de la entrega y lo que exige, el contrato de
    arquitectura, las specs vivas que la entrega declara en su lista de
    impact, las decisiones aceptadas que las afectan, la spec, el plan, los
-   elementos aplazados, un resumen de evidencia, los ficheros cambiados fuera
+   elementos aplazados, un resumen de evidencia, los archivos cambiados fuera
    del `scope` del plan, y el diff contra el commit base de la entrega más
-   los ficheros sin seguimiento. Un diff de más de 200 KB se sustituye por su
+   los archivos sin seguimiento. Un diff de más de 200 KB se sustituye por su
    `--stat` y un extracto truncado, con una nota que le dice al revisor que
-   inspeccione el repositorio. Luego el comando imprime `review N of M` y el
+   inspeccione el repositorio. Luego la orden imprime `review N of M` y el
    workflow.
 2. El modelo da el paquete a un revisor **en una sesión aislada**: una
    sesión que no ha visto la conversación y a la que solo se le da la ruta
@@ -39,7 +39,7 @@ adversarial, en una sesión aislada, atado al árbol.
    ofrecer una, el revisor escribe igualmente la revisión y declara
    `session: shared`. Con `risk: high` o `require_isolated_review`, el modelo
    te pide en cambio que abras una sesión nueva para el revisor.
-3. El revisor lee el paquete, inspecciona el repositorio, ejecuta comandos si
+3. El revisor lee el paquete, inspecciona el repositorio, ejecuta órdenes si
    con leer no basta, y escribe:
 
 ```markdown
@@ -73,9 +73,8 @@ The spec does not say whether a used link may be reused; assumed no.
       a ejecutar `review` y al revisor.
     - Un hallazgo minor que decides no arreglar ahora va a `deferred.md`
       con una razón: `- F2: cosmetic, handled in the docs cleanup delivery`.
-      Un hallazgo blocker o major se arregla: solo lo aplaza una excepción
-      de riesgo bajo una policy de confianza. Los criterios nunca se pueden
-      aplazar.
+      Un hallazgo blocker o major se arregla; no se puede aplazar. Los
+      criterios nunca se pueden aplazar.
 5. Cuando `atipspec review` se niega porque se agotaron las rondas de
    revisión, el modelo se detiene y presenta `atipspec check password-reset`
    con los hallazgos que quedan. Tú decides.
@@ -92,8 +91,8 @@ The spec does not say whether a used link may be reused; assumed no.
 - `session:` es `isolated` (el revisor nunca vio la conversación del autor)
   o `shared`. Una revisión que lo omite cuenta como `shared`. Una revisión
   compartida es un warning, y un error cuando la spec dice `risk: high` o
-  cuando `require_isolated_review` está activado en `config.yaml` o en la
-  policy de confianza. Cualquier otro valor es un error. En el flujo guiado,
+  cuando `require_isolated_review` está activado en `config.yaml`.
+  Cualquier otro valor es un error. En el flujo guiado,
   el revisor declara la sesión; la declaración se registra, se muestra en el
   dosier y la puerta actúa según ella, pero nada la mide. El [ejecutor de
   procesos](../reference/execution-adapter.md) la contrasta con el
@@ -107,14 +106,14 @@ The spec does not say whether a used link may be reused; assumed no.
       como lo nombra el informe (`tests.auth.test_reset.test_link`) o como en
       una entrada de Proof; un nombre con espacios va entre comillas
       invertidas;
-    - `path:line` o `path:line-line`, una línea que existe en un fichero del
+    - `path:line` o `path:line-line`, una línea que existe en un archivo del
       candidato: fuera de `.atipspec/` y de `.git` y no ignorado por git. Los
       logs de evidencia de la entrega cuentan, aunque git ignore `*.log`,
       como `evidence/logs/FINAL-<run>-1.log:12` desde la carpeta de la
       entrega;
-    - `path::test`, un fichero de ese tipo que contiene ese nombre como
+    - `path::test`, un archivo de ese tipo que contiene ese nombre como
       palabra (un sufijo `[param]` se ignora); el dosier lo muestra como un
-      nombre encontrado en el fichero, ya que la puerta no lo ejecuta.
+      nombre encontrado en el archivo, ya que la puerta no lo ejecuta.
 
     Para un criterio marcado `[manual]`, también vale una descripción de lo
     que se hizo y se observó, de tres palabras o más. Un `FAIL` necesita su
@@ -134,7 +133,7 @@ una entrega por acuerdo aprobado, contando la primera: una primera revisión y
 dos de candidatos corregidos. `atipspec review` cuenta una revisión cada vez que
 escribe un paquete para un candidato distinto del último paquete, diga lo que
 diga `review.md`: una revisión que pasó también cuenta, porque el revisor
-escribe ese fichero y el CLI no puede distinguir sus veredictos de otros
+escribe ese archivo y el CLI no puede distinguir sus veredictos de otros
 editados después. Volver a escribir el paquete para el mismo candidato no
 cuenta nada, y tampoco un paquete que no se puede construir. Una vez usadas
 las revisiones, si el candidato vuelve a cambiar, `review` se niega, sin contar
@@ -142,20 +141,18 @@ nada, y nombra la decisión: cambiar la propuesta, subir `review_rounds` o
 parar. Hasta entonces, `check` informa de las revisiones agotadas como un error,
 diga lo que diga `review.md`, y el dosier muestra la cuenta. `check` solo
 toma la revisión del último paquete que contó `atipspec review`: un
-`review.md` escrito para un candidato sin ejecutar el comando es un todo que
+`review.md` escrito para un candidato sin ejecutar la orden es un todo que
 lo pide, así que saltárselo no ahorra ninguna revisión. La cuenta vive en
 `review-rounds.json`, en la carpeta de la entrega, que escribe el CLI, y
 vuelve a empezar cuando cambia el acuerdo aprobado: la propuesta de una
 entrega guiada, la spec de una antigua. Las reglas de Claude Code mantienen
-las herramientas de edición del cliente lejos de ese fichero, no un comando
-de shell. `atipspec accept <slug> proposal` crea el fichero, así que en una
-entrega guiada creada desde 0.3.0 un fichero que falta se borró: `review` se
+las herramientas de edición del cliente lejos de ese archivo, no una orden
+de shell. `atipspec accept <slug> proposal` crea el archivo, así que en una
+entrega guiada creada desde 0.3.0 un archivo que falta se borró: `review` se
 niega y `check` falla hasta que decidas, restaurándolo desde git o aprobando
 otra vez la propuesta, lo que empieza una cuenta nueva. Cuando falta el
-fichero en una entrega aprobada bajo una policy de confianza, `atipspec
-review` vuelve a contar a partir del `review.md` de la carpeta, como primera
-revisión; en una creada antes de 0.3.0 cuenta a partir del paquete
-siguiente, porque un `review.md` escrito antes nombra un árbol de la huella
+archivo en una entrega creada antes de 0.3.0, `atipspec review` cuenta a
+partir del paquete siguiente, porque un `review.md` escrito antes nombra un árbol de la huella
 anterior.
 Subir `review_rounds` en una entrega guiada cambia `config.yaml`, que entra
 en el hash de la aprobación de la propuesta, así que la propuesta se vuelve a
@@ -177,9 +174,7 @@ son los únicos que la puerta acepta, y la puerta los rechaza en cuanto el
 código cambia, salvo que solo hayan cambiado títulos de tareas en un plan.
 Una violación del contrato siempre es un blocker.
 
-Los hallazgos blocker y major exigen resolución o una excepción de riesgo de
-confianza. El verde local es `checked`: el asistente presenta entonces
-`atipspec report <slug>` para que aceptes el resultado, y `deliver` lo exige.
-Bajo la [aceptación de confianza](../enterprise.md), el verde es `verified`,
-y la aprobación firmada de QA ata la revisión, las excepciones y la
-evidencia.
+Los hallazgos blocker y major exigen resolución. El verde es `checked`: el
+asistente presenta entonces `atipspec report <slug>` para que aceptes el
+resultado, y `deliver` lo exige. Esa aceptación ata el árbol, la revisión y
+los términos del aplazamiento.

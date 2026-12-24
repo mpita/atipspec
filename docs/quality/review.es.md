@@ -1,0 +1,49 @@
+# Revisión y seguridad
+
+Un segundo agente mira el cambio antes de darlo por hecho.
+
+## Cómo funciona
+
+AtipSpec escribe un paquete con la especificación, o tu petición, y el diff. Un agente nuevo lee solo ese archivo. El asistente registra el resultado:
+
+```text
+Packet      .atipspec/tmp/review-892a017a9151.md (3 files)
+Next        start a new agent that reads only that file, then record what it says: atipspec review --task 892a017a9151 --passed
+Or          atipspec review --task 892a017a9151 --finding "FILE:LINE what fails"
+```
+
+## Hallazgos
+
+Un hallazgo reabre el trabajo; una edición posterior pide otra revisión. Ver [corregir un fallo](../work/bug.md).
+
+## Cuándo la exige AtipSpec
+
+Cuando la tarea escribió una especificación, AtipSpec no la termina sin revisión. En una corrección o cambio sin ella, la skill pide al asistente que revise, y nada bloquea si no lo hace.
+
+## Revisión de seguridad
+
+<div class="chat">
+<p class="you"><b>Tú</b> Revisa también la seguridad.</p>
+<p class="ai"><b>Asistente</b> Otro agente nuevo está leyendo el cambio solo por seguridad.</p>
+</div>
+
+Una funcionalidad que toca acceso, datos, entradas externas o secretos necesita además una revisión de seguridad. Una lista corta de señales encuentra las habituales (`request.`, `subprocess`, una contraseña escrita en el código); otras se le escapan, y entonces la tiene que pedir el asistente. Cuando un cambio necesita tu decisión, la pregunta dice que no se registró revisión de seguridad, y tu sí cubre eso:
+
+```text
+This change has HIGH risk. Do you accept it as it is now?
+Open: no security review of this change (authorization) was recorded. To have one first: atipspec review --task 8c4c7ffbff78 --security
+Proposed: integrate on notes.py
+Covers: ending this task as it is now. A push, a merge or any other action is asked on its own
+Risk: HIGH (authorization)
+Why: notes.py: 1 access check removed or changed [726ff4aa]
+```
+
+Después de ese sí, el resumen no la da por comprobada:
+
+```text
+Accepted by a person without a review  security review
+```
+
+## Qué no demuestra
+
+El asistente dice que revisó otro agente. AtipSpec comprueba qué contenido se revisó, no quién lo hizo.

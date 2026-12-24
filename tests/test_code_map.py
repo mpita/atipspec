@@ -1,0 +1,595 @@
+"""The code map an agent reads instead of the files: where a symbol is, who uses it and how to test."""
+
+from __future__ import annotations
+
+import contextlib
+import gc
+import io
+import json
+import time
+import unittest
+import weakref
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+from atipspec.cli import main
+from atipspec.errors import AtipSpecError
+from atipspec.harness import graph, mcp
+from atipspec.harness.extract import openapi_document
+from atipspec.harness.hooks import handle_hook
+from atipspec.harness.store import connect, put, transaction
+from tests.test_stabilization import Outside
+from tests.test_workspace import Fixture
+
+EFFECTS = "def classify(command):\n    return command\n\n\ndef tool(args):\n    return classify(args)\n"
+HOOKS = "from pkg.effects import tool\n\n\ndef on_event(event):\n    from pkg.effects import classify\n    return classify(tool(event))\n"
+
+
+class CodeMap(Outside, Fixture):
+    def project(self):
+        self.write("pkg/effects.py", EFFECTS)
+        self.write("pkg/hooks.py", HOOKS)
+        self.write("tests/test_effects.py", "from pkg.effects import classify\n\ndef test_classify():\n    classify('x')\n")
+
+    def run_cli(self, *argv, code=0, cwd=None):
+        out, err = io.StringIO(), io.StringIO()
+        command, *rest = argv
+        root = [] if cwd else ["--root", str(self.root)]
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
+                contextlib.chdir(cwd or self.root):
+            found = main([command, *root, *rest])
+        self.assertEqual(found, code, out.getvalue() + err.getvalue())
+        return out.getvalue() + err.getvalue()
+
+    def test_search_gives_the_line_and_who_uses_it(self):
+        self.project()
+        text = self.run_cli("search", "classify")
+        self.assertIn("pkg/effects.py:1-2", text)
+        self.assertIn("used by", text)
+        self.assertIn("pkg/effects.py:6  tool", text)
+        self.assertIn("pkg/hooks.py:6  on_event", text)  # imported inside the function
+        self.assertIn("tests/test_effects.py", text)
+        self.assertLessEqual(len(text), 1500)
+
+    def test_json_keeps_every_field_and_adds_the_new_ones(self):
+        self.project()
+        hit = json.loads(self.run_cli("search", "classify", "--json"))[0]
+        self.assertLessEqual({"id", "kind", "title", "state", "scope", "owner", "excerpt"}, set(hit))
+        self.assertEqual((hit["path"], hit["line"], hit["end"]), ("pkg/effects.py", 1, 2))
+        self.assertIn("on_event", {u["symbol"] for u in hit["used_by"]})
+        self.assertEqual({u["by"] for u in hit["used_by"]}, {"link"})
+        over_mcp = mcp.call(self.root, "search", {"query": "classify"})[0]
+        self.assertEqual(over_mcp, hit)
+        self.assertIsInstance(self.cli("search", "classify"), list)  # `workspace search` keeps printing JSON
+
+    def test_the_same_name_in_two_files_keeps_each_one_its_users(self):
+        self.write("a/x.py", "def run():\n    return 1\n")
+        self.write("b/x.py", "def run():\n    return 2\n")
+        self.write("one.py", "from a.x import run\n\ndef first():\n    return run()\n")
+        self.write("two.py", "from b.x import run\n\ndef second():\n    return run()\n")
+        hits = {h["path"]: h for h in json.loads(self.run_cli("search", "run", "--json")) if "used_by" in h}
+        self.assertEqual({u["path"] for u in hits["a/x.py"]["used_by"]}, {"one.py"})
+        self.assertEqual({u["path"] for u in hits["b/x.py"]["used_by"]}, {"two.py"})
+
+    def test_what_only_matches_by_name_says_so(self):
+        self.write("budget.py", "class Budget:\n    def reserve(self, text):\n        return text\n")
+        self.write("use.py", "def go(meter):\n    return meter.reserve('a')\n")
+        self.write("src/lib/money.py", "def money():\n    return 1\n")
+        self.write("app.py", "from lib.money import money\n")
+        self.write("src/lib/logging.py", "def setup():\n    return 1\n")
+        self.write("run.py", "import logging\n")  # the standard library, not that file
+        self.assertNotIn("run.py", self.run_cli("impact", "src/lib/logging.py"))
+        text = self.run_cli("search", "reserve")
+        self.assertIn("by name", text)
+        self.assertIn("use.py:2", text)
+        (user,) = [h for h in json.loads(self.run_cli("search", "money", "--json")) if "used_by" in h][0]["used_by"]
+        self.assertEqual((user["path"], user["by"]), ("app.py", "name"))
+
+    def test_a_symbol_that_moves_and_a_file_that_goes_away(self):
+        self.project()
+        self.run_cli("search", "classify")
+        self.write("pkg/effects.py", "# moved\n\n\n" + EFFECTS)
+        self.assertIn("pkg/effects.py:4-5", self.run_cli("search", "classify"))
+        (self.root / "pkg/effects.py").rename(self.root / "pkg/policy.py")
+        self.assertIn("pkg/policy.py:4-5", self.run_cli("search", "classify"))
+        gone = self.run_cli("impact", "pkg/effects.py")
+        self.assertIn("not in the index", gone.lower())
+        self.assertIn("pkg/hooks.py", gone)  # who still imports what went away
+        (self.root / "pkg/policy.py").unlink()
+        self.assertIn('No definition named "classify_gone"', self.run_cli("search", "classify_gone"))
+
+    def test_a_missing_symbol_and_a_file_that_does_not_parse_are_said(self):
+        self.write("broken.py", "def nope(:\n")
+        text = self.run_cli("search", "nope_at_all")
+        self.assertIn('No match for "nope_at_all"', text)
+        self.assertIn("broken.py", text)
+        self.assertIn("could not be analysed", text)
+
+    def test_javascript_typescript_and_openapi_symbols_have_lines(self):
+        self.write("web/price.ts", "// prices\n\nexport function total(xs) {\n  return xs.length\n}\n\nexport const tax = 1;\n")
+        self.write("web/cart.ts", "import { total } from './price'\nexport const view = () => total([1])\n")
+        self.write("api/openapi.json", json.dumps({"openapi": "3.1.0", "info": {"title": "a", "version": "1"}, "paths": {
+            "/roles": {"get": {"operationId": "getRoles", "responses": {}}}}}, indent=1))
+        text = self.run_cli("search", "total")
+        self.assertIn("web/price.ts:3-5", text)
+        self.assertIn("web/cart.ts:2", text)
+        self.assertIn("web/price.ts:7-7", self.run_cli("search", "tax"))
+        line = next(n for n, t in enumerate((self.root / "api/openapi.json").read_text().splitlines(), 1) if "getRoles" in t)
+        self.assertIn(f"api/openapi.json:{line}", self.run_cli("search", "getRoles"))
+
+    def test_impact_takes_a_plain_path_and_gives_users_and_tests(self):
+        self.project()
+        text = self.run_cli("impact", "pkg/effects.py")
+        self.assertIn("pkg/hooks.py", text)
+        self.assertIn("Tests", text)
+        self.assertIn("tests/test_effects.py", text)
+        self.assertLessEqual(len(text), 1500)
+        self.assertEqual(self.run_cli("impact", "file:root:pkg/effects.py"), text)
+        self.assertIn("pkg/hooks.py", self.run_cli("impact", "effects.py", cwd=self.root / "pkg"))
+        data = json.loads(self.run_cli("impact", "pkg/effects.py", "--json"))
+        self.assertLessEqual({"nodes", "edges", "unresolved", "cycles", "truncated", "depth", "users", "tests"}, set(data))
+        graph = json.loads(self.run_cli("graph", "pkg/effects.py", "--direction", "in"))
+        self.assertEqual(graph, data)
+        self.assertEqual(mcp.call(self.root, "graph", {"start": "pkg/effects.py", "direction": "in"}), data)
+        with self.assertRaises(AssertionError):  # outgoing edges are not a list of users
+            self.assertIn("users", json.loads(self.run_cli("graph", "pkg/effects.py")))
+
+    def test_several_repositories_paths_with_spaces_and_ambiguity(self):
+        for name in ("api", "web"):
+            self.write(f"{name}/shared/util.py", "def helper():\n    return 1\n")
+            self.register(name)
+        self.write("api/my docs/x y.py", "def spaced():\n    return 1\n")
+        self.write("api/main.py", "from shared.util import helper\n\ndef go():\n    return helper()\n")
+        self.assertIn("api/my docs/x y.py:1-2", self.run_cli("search", "spaced"))
+        self.assertIn("api/my docs/x y.py", self.run_cli("impact", "api/my docs/x y.py"))
+        self.assertIn("api/main.py", self.run_cli("impact", "api/shared/util.py"))
+        self.assertIn("api/main.py", self.run_cli("impact", "shared/util.py", cwd=self.root / "api"))
+        text = self.run_cli("impact", "shared/util.py", code=1)
+        self.assertIn("file:api:shared/util.py", text)
+        self.assertIn("file:web:shared/util.py", text)
+
+    def test_a_long_answer_is_cut_and_says_how_many_are_left(self):
+        self.write("core.py", "def core():\n    return 1\n")
+        for n in range(80):
+            self.write(f"callers/module_number_{n:02}.py", "from core import core\n\ndef go():\n    return core()\n")
+        for argv in (("search", "core"), ("impact", "core.py")):
+            text = self.run_cli(*argv)
+            self.assertLessEqual(len(text), 1500, text)
+            self.assertRegex(text, r"\+\d+ more")
+            self.assertIn("--json", text)
+        data = json.loads(self.run_cli("impact", "core.py", "--json"))
+        self.assertEqual(len({u["path"] for u in data["users"]}), 80)
+
+    def test_many_definitions_of_one_name_are_all_listed_with_their_uses_counted(self):
+        for n in range(8):
+            self.write(f"part{n}.py", "class Part:\n    def setup(self):\n        return 1\n")
+        text = self.run_cli("search", "setup")
+        self.assertIn("8 definitions", text)
+        for n in range(8):
+            self.assertIn(f"part{n}.py:2-3", text)
+        self.assertLessEqual(len(text), 1500)
+
+    def test_an_index_of_an_earlier_version_updates_itself(self):
+        self.project()
+        self.command("index")
+        self.command("begin", goal="Keep me", files=["file:root:pkg/effects.py"], client="claude", session="s1")
+        def kept():
+            return [(t["id"], t["status"], t["files"]) for t in self.command("tasks")]
+
+        before = kept()
+        with connect(self.ws) as db, transaction(db, write=True):
+            db.execute("UPDATE nodes SET payload='null' WHERE kind!='file'")
+            put(db, "format", 7)
+        self.assertIn("pkg/effects.py:1-2", self.run_cli("search", "classify"))
+        self.assertEqual(kept(), before)
+
+    def greeting(self, session="s1"):
+        reply = handle_hook(self.ws, "claude", {"session_id": session, "hook_event_name": "SessionStart",
+                                                 "cwd": str(self.root)})
+        return reply["hookSpecificOutput"]["additionalContext"]
+
+    def test_a_session_starts_with_a_short_map(self):
+        self.project()
+        self.write("pyproject.toml", '[project]\nname = "x"\n[project.scripts]\ndemo = "pkg.hooks:on_event"\n')
+        self.write("scripts/run_tests.py", "print()\n")
+        self.write("secrets.py", "TOKEN = 'hunter2hunter2'\n")
+        self.write("package.json", '{"scripts": {"test": "API_KEY=hunter2hunter2 jest"}, "main": "web/index.js"}')
+        self.entity("rule", "constraint", text="Always keep audit logs")
+        text = self.greeting()
+        for part in ("pkg/", "tests/", "demo", "python3 scripts/run_tests.py", "npm test", "atipspec search",
+                     "atipspec impact", "Always keep audit logs"):
+            self.assertIn(part, text)
+        self.assertNotIn("hunter2", text)
+        self.assertNotIn("secrets", text)
+        self.assertLessEqual(len(text[text.index("Project map"):]), 1500)
+        again = handle_hook(self.ws, "claude", {"session_id": "s1", "hook_event_name": "UserPromptSubmit",
+                                                "cwd": str(self.root), "prompt": "classify the command", "prompt_id": "p"})
+        self.assertNotIn("Project map", json.dumps(again))
+
+    def test_a_large_map_counts_what_it_leaves_out(self):
+        for n in range(90):
+            self.write(f"a_rather_long_folder_name_{n:02}/module.py", "x = 1\n")
+        text = self.greeting()
+        self.assertLessEqual(len(text[text.index("Project map"):]), 1500)
+        self.assertRegex(text, r"\+\d+ more folders")
+        self.assertIn("atipspec graph repo:root --relation contains", text)
+
+    def test_an_ambiguous_identifier_never_guesses(self):
+        with self.assertRaises(AtipSpecError):
+            self.write("a.py")
+            self.write("sub/a.py")
+            self.command("graph", start="a.py", cwd=str(self.root / "sub"))
+
+
+class EveryUse(Outside, Fixture):
+    """What the list gives as sure is true, what is doubtful says `by name`, and what is cut is counted."""
+
+    run_cli = CodeMap.run_cli
+
+    def users(self, name, *argv):
+        hits = json.loads(self.run_cli("search", name, "--json", *argv))
+        (hit,) = [h for h in hits if "used_by" in h]
+        return {u["path"]: u for u in hit["used_by"]}
+
+    def package(self):
+        self.write("pkg/__init__.py", "from .core import helper, other as renamed\n")
+        self.write("pkg/core.py", "def helper():\n    return 1\n\n\ndef other():\n    return 2\n\n\n"
+                   "def registered():\n    return 3\n\n\nHANDLERS = {'a': registered}\n\n\n"
+                   "def deco(f):\n    return f\n\n\n@deco\ndef wrapped():\n    return 4\n")
+        self.write("by_package.py", "from pkg import helper\n\nhelper()\n")
+        self.write("by_module.py", "import pkg.core\n\npkg.core.helper()\n")
+        self.write("by_star.py", "from pkg.core import *\n\nhelper()\n")
+        self.write("by_attribute.py", "import pkg\n\npkg.helper()\n")
+        self.write("by_alias.py", "from pkg import renamed\n\nrenamed()\n")
+
+    def test_every_use_of_a_reexported_name_is_listed(self):
+        self.package()
+        callers = {"by_package.py", "by_module.py", "by_star.py", "by_attribute.py"}
+        found = self.users("helper")
+        self.assertLessEqual(callers | {"pkg/__init__.py"}, set(found))
+        self.assertEqual({found[path]["line"] for path in callers}, {3})
+        self.assertEqual({found[path]["how"] for path in callers}, {"calls"})
+        self.assertEqual(found["pkg/__init__.py"]["how"], "imports")
+        self.assertEqual(self.users("other")["by_alias.py"]["uses"], "renamed")
+        data = json.loads(self.run_cli("impact", "pkg/core.py", "--json"))
+        self.assertLessEqual(callers | {"by_alias.py", "pkg/__init__.py"}, {u["path"] for u in data["users"]})
+        self.assertEqual(self.users("registered")["pkg/core.py"]["line"], 13)
+        self.assertEqual(self.users("deco")["pkg/core.py"]["line"], 20)
+
+    def test_a_star_reexport_and_a_submodule_named_from_its_package_are_followed(self):
+        self.write("pkg/__init__.py", "from .core import *\n")
+        self.write("pkg/core.py", "def helper():\n    return 1\n")
+        self.write("star.py", "from pkg import helper\n\nhelper()\n")
+        self.write("sub.py", "from pkg import core\n\ncore.helper()\n")
+        data = json.loads(self.run_cli("impact", "pkg/core.py", "--json"))
+        self.assertLessEqual({"star.py", "sub.py"}, {u["path"] for u in data["users"]})
+
+    def test_a_javascript_require_that_takes_names_is_a_use(self):
+        self.write("lib.js", "export function greet() {}\n")
+        self.write("app.js", "const {greet} = require('./lib')\ngreet()\n")
+        self.assertEqual((self.users("greet")["app.js"]["line"], self.users("greet")["app.js"]["by"]), (2, "name"))
+
+    def test_importers_come_first_and_another_binding_of_the_name_is_not_mixed_in(self):
+        self.write("z/core.py", "def helper():\n    return 1\n")
+        self.write("y/core.py", "def helper():\n    return 1\n")
+        self.write("a_mention.py", "x.helper\n")
+        self.write("b_other.py", "from y.core import helper\n\nhelper()\n")
+        self.write("z_user.py", "from z import core\n\ncore.helper\n")
+        hit = next(h for h in json.loads(self.run_cli("search", "helper", "--json")) if h.get("path") == "z/core.py")
+        self.assertEqual([u["path"] for u in hit["used_by"]], ["z_user.py", "a_mention.py"])
+
+    def test_a_comment_is_not_a_use(self):
+        self.write("core.py", "def helper():\n    return 1\n")
+        self.write("note.py", "import core\n# from core import helper\n")
+        self.write("note.js", "// helper()\n/* helper */\n/* helper\n")
+        self.write("note.md", "helper\n")
+        self.assertEqual(self.users("helper"), {})
+
+    def test_code_that_looks_like_a_comment_is_still_listed(self):
+        self.write("core.py", "def helper():\n    return 1\n")
+        self.write("page.py", 'PAGE = f"""\n# {helper()}\n"""\n')
+        self.write("sum.js", "const n = 2\n  * helper()\n")
+        self.write("noted.js", "/* why */ helper()\n")
+        self.assertEqual(set(self.users("helper")), {"page.py", "sum.js", "noted.js"})
+
+    def test_an_import_inside_a_function_names_only_that_function(self):
+        self.write("a.py", "def run():\n    return 1\n")
+        self.write("b.py", "def run():\n    return 2\n")
+        self.write("use.py", "def one():\n    from a import run\n    return run()\n\n\n"
+                   "def two():\n    from b import run\n    return run()\n\n\ndef three(run):\n    return run()\n")
+        hits = {h["path"]: h for h in json.loads(self.run_cli("search", "run", "--json")) if "used_by" in h}
+        for path, caller in (("a.py", "one"), ("b.py", "two")):
+            self.assertEqual([u["symbol"] for u in hits[path]["used_by"] if u["by"] == "link"], [caller])
+
+    def test_the_last_definition_wins_and_the_other_lines_are_said(self):
+        self.write("m.py", "from typing import overload\n\n\n@overload\ndef pick(a: int): ...\n\n\n"
+                   "def pick(a):\n    return a\n\n\ndef dup():\n    return 1\n\n\ndef dup():\n    return 2\n\n\n"
+                   "class C:\n    @property\n    def v(self):\n        return 1\n\n"
+                   "    @v.setter\n    def v(self, x):\n        pass\n")
+        self.write("w.ts", "export function f(a: string): void;\nexport function f(a) {\n  return a\n}\n")
+        self.assertIn("m.py:8-9 (also at 5)", self.run_cli("search", "pick"))
+        self.assertIn("m.py:16-17 (also at 12)", self.run_cli("search", "dup"))
+        self.assertIn("m.py:26-27 (also at 22)", self.run_cli("search", "C.v"))
+        self.assertIn("w.ts:2-4 (also at 1)", self.run_cli("search", "f"))
+        self.assertEqual(self.users("dup"), {})  # its other definition is not a use
+
+    def test_javascript_ranges_with_the_brace_on_its_own_line_and_long_templates(self):
+        self.write("a.ts", "function allman()\n{\n  return 1\n}\n\nconst page = `\n<p>\n</p>\n`;\n\nconst z = 1;\n")
+        self.assertIn("a.ts:1-4", self.run_cli("search", "allman"))
+        self.assertIn("a.ts:6-9", self.run_cli("search", "page"))
+
+    def test_impact_says_only_tests_and_a_symbol_that_is_not_there(self):
+        self.write("core.py", "def core():\n    return 1\n")
+        self.write("tests/test_core.py", "from core import core\n\ndef test_core():\n    core()\n")
+        self.assertIn("Used by: only tests", self.run_cli("impact", "core.py"))
+        text = self.run_cli("impact", "core.py#nothing")
+        self.assertIn("no symbol nothing in this file", text)
+        self.assertNotIn("not in the index", text)
+
+    def test_retired_knowledge_is_a_use_only_with_history(self):
+        self.write("core.py", "def core():\n    return 1\n")
+        self.entity("old", "constraint", state="superseded", text="Old rule",
+                    links=[{"type": "affects", "to": "file:root:core.py#core"}])
+        self.assertEqual(self.users("core"), {})
+        self.assertEqual({u["symbol"] for u in self.users("core", "--history").values()}, {"old"})
+
+    def test_impact_walks_further_when_asked(self):
+        self.write("c.py", "def c():\n    return 1\n")
+        self.write("b.py", "from c import c\n\ndef b():\n    return c()\n")
+        self.write("a.py", "from b import b\n\ndef a():\n    return b()\n")
+        def paths(*argv):
+            return {u["path"] for u in json.loads(self.run_cli("impact", "c.py", "--json", *argv))["users"]}
+
+        self.assertEqual(paths(), {"b.py"})
+        self.assertEqual(paths("--depth", "2"), {"a.py", "b.py"})
+
+    def test_a_repository_that_is_not_here_is_said(self):
+        self.write("api/x.py", "x = 1\n")
+        self.register("api")
+        self.register("gone")
+        self.assertIn("Not fully indexed here: gone", self.run_cli("search", "nothing_at_all"))
+
+    def test_a_file_that_calls_it_is_not_listed_again_for_importing_it(self):
+        self.write("core.py", "def core():\n    return 1\n")
+        self.write("use.py", "from core import core\n\ndef go():\n    return core()\n")
+        text = self.run_cli("search", "core")
+        self.assertIn("use.py:4  go", text)
+        self.assertNotIn("imports it", text)
+        self.assertEqual(len(json.loads(self.run_cli("search", "core", "--json"))[0]["used_by"]), 1)
+
+    def test_mcp_cuts_long_lists_and_says_where_the_rest_is(self):
+        self.write("core.py", "def core():\n    return 1\n")
+        for n in range(150):
+            self.write(f"callers/module_{n:03}.py", "from core import core\n\ndef go():\n    return core()\n")
+        self.assertEqual(len(self.users("core")), 150)  # the command line stays complete
+        (hit, *_) = mcp.call(self.root, "search", {"query": "core"})
+        self.assertEqual((len(hit["used_by"]) + hit["used_by_more"], hit["all"]),
+                         (150, "atipspec search core --json"))
+        data = mcp.call(self.root, "graph", {"start": "core.py", "direction": "in"})
+        whole = json.loads(self.run_cli("impact", "core.py", "--json"))["users"]
+        self.assertEqual((len({u["path"] for u in whole}), len(data["users"]) + data["users_more"], data["all"]),
+                         (150, len(whole), "atipspec impact core.py --json"))
+        for answer in (mcp.call(self.root, "search", {"query": "core"}), data):
+            self.assertLess(len(json.dumps(answer)), 60_000)
+
+    def test_a_file_that_only_mentions_the_name_does_not_pass_it_on(self):
+        self.write("core.py", "def helper():\n    return 1\n")
+        self.write("mid.py", "import core\n\ndef go(o):\n    return o.helper()\n")
+        self.write("far.py", "import mid\n\ndef helper():\n    return 2\n\n\nHELD = helper\n")
+        self.write("relay.js", "const {helper} = require('./lib')\nmodule.exports = {\n  helper,\n}\n")
+        self.write("lib.js", "export function helper() {}\n")
+        self.write("end.js", "const x = require('./relay')\nfunction helper() {}\nconst held = helper\n")
+        hits = {h.get("path"): h for h in json.loads(self.run_cli("search", "helper", "--json")) if "used_by" in h}
+        self.assertEqual({u["path"] for u in hits["core.py"]["used_by"]}, {"mid.py", "relay.js"})  # not far.py
+        self.assertIn("end.js", {u["path"] for u in hits["lib.js"]["used_by"]})  # an export does pass it on
+
+    def test_a_name_bound_some_other_way_is_no_longer_the_import(self):
+        self.write("a.py", "def run():\n    return 1\n")
+        self.write("b.py", "def run():\n    return 2\n")
+        top = "from a import run\n\n"
+        cases = {
+            "lambda_.py": top + "f = lambda run: run()\n",
+            "comprehension.py": top + "def go(xs):\n    return [run() for run in xs]\n",
+            "assigned.py": top + "run = make()\nrun()\n",
+            "nested.py": top + "def go():\n    def run():\n        return 3\n    return run()\n",
+            "klass.py": top + "class K:\n    from b import run\n    x = run()\n",
+            "shared.py": top + "def go():\n    global run\n    from b import run\n\n\nrun()\n",
+            "fallback.py": "try:\n    from a import run\nexcept ImportError:\n    from b import run\n\nrun()\n",
+            "typed.py": "from typing import TYPE_CHECKING\n\nif TYPE_CHECKING:\n    from a import run\n"
+                        "else:\n    from b import run\n\nrun()\n",
+        }
+        for name, text in cases.items():
+            self.write(name, text)
+        hits = [h for h in json.loads(self.run_cli("search", "run", "--json", "--limit", "100")) if "used_by" in h]
+        self.assertEqual([(h["path"], u["path"]) for h in hits for u in h["used_by"]
+                          if u["by"] == "link" and u["how"] == "calls" and u["path"] in cases], [])
+        listed = {u["path"] for h in hits if h["path"] == "a.py" for u in h["used_by"]}
+        self.assertLessEqual(set(cases), listed)
+
+    def test_a_class_name_does_not_hide_the_import_from_its_methods(self):
+        self.write("util.py", "def fetch():\n    return 1\n\n\ndef load():\n    return 2\n")
+        self.write("client.py", "from util import fetch, load\n\n\nclass Client:\n    def fetch(self):\n"
+                   "        return fetch()\n\n    def other(self):\n        return fetch()\n\n\nclass Cfg:\n"
+                   "    load: int = 0\n    x = load()\n\n    def go(self):\n        return load()\n")
+        hits = {h["title"]: h for h in json.loads(self.run_cli("search", "fetch", "--json")) if "used_by" in h}
+        sure = {u["symbol"] for u in hits["fetch"]["used_by"] if u["by"] == "link"}
+        self.assertEqual(sure, {"Client.fetch", "Client.other"})
+        (hit,) = [h for h in json.loads(self.run_cli("search", "load", "--json")) if "used_by" in h]
+        self.assertEqual({u["symbol"] for u in hit["used_by"] if u["by"] == "link"}, {"Cfg.go"})  # not the class body
+
+    def test_a_lambda_or_a_comprehension_binds_only_inside_itself(self):
+        self.write("a.py", "def run():\n    return 1\n")
+        self.write("use.py", "from a import run\n\nsorted([1], key=lambda run: 0)\n[run for run in [1]]\n\n\n"
+                   "def go():\n    {run: 1 for run in [1]}\n    return run()\n\n\nrun()\n")
+        self.write("walrus.py", "from a import run\n\n[(run := n) for n in [1]]\nrun()\n")
+        (hit,) = [h for h in json.loads(self.run_cli("search", "run", "--json")) if "used_by" in h]
+        sure = {(u["path"], u["symbol"]) for u in hit["used_by"] if u["by"] == "link"}
+        self.assertEqual(sure, {("use.py", "go"), ("use.py", "")})
+
+    def test_a_reexport_after_a_brace_or_a_parenthesis_is_followed(self):
+        self.write("core.js", "export function helper() {}\n")
+        self.write("relay.js", "const {helper} = require('./core')\nmodule.exports = {\n  opts: {},\n  helper,\n}\n")
+        self.write("end.js", "const {helper: h} = require('./relay')\nfunction helper() {}\nh()\n")
+        self.write("core.py", "def helper():\n    return 1\n")
+        self.write("relay.py", "from core import (  # one (a)\n    helper,\n)\n")
+        self.write("end.py", "from relay import (  # two )\n    helper as h,\n)\n\n\ndef helper():\n"
+                   "    return 2\n\n\nh()\n")
+        self.write("named.js", "import def, { /* } */ helper as other } from './core'\nexport { other }\n")
+        self.write("far.js", "const {other} = require('./named')\nfunction helper() {}\nother()\n")
+        self.write("whole.js", "module.exports = require('./core')\n")
+        self.write("taker.js", "const {helper: h} = require('./whole')\nfunction helper() {}\nh()\n")
+        hits = {h["path"]: {u["path"] for u in h["used_by"]}
+                for h in json.loads(self.run_cli("search", "helper", "--json")) if "used_by" in h}
+        self.assertLessEqual({"relay.js", "end.js", "far.js", "taker.js"}, hits["core.js"])
+        self.assertIn("end.py", hits["core.py"])
+
+    def test_a_circle_of_imports_gives_the_same_whatever_was_asked_before(self):
+        self.write("a.py", "from b import run as x\n\n\ndef run():\n    return 1\n")
+        self.write("b.py", "from a import *\nfrom c import *\nfrom a import x as y\n\n\ndef run():\n    return 2\n")
+        self.write("c.py", "def run():\n    return 3\n")
+        self.write("d.py", "from e import run\n\n\ndef run():\n    return 4\n")
+        self.write("e.py", "import d\n\n\ndef run():\n    return 5\n")
+        self.run_cli("index")
+        with connect(self.ws) as db:
+            homes = [f"file:root:{name}.py" for name in "abcde"]
+            asked, alone = graph._Map(db, self.ws, False), lambda: graph._Map(db, self.ws, False)
+            for order in (homes, homes[::-1]):
+                asked.walked.clear()
+                self.assertEqual([asked.reach(home, {"run"}) for home in order], [alone().reach(home, {"run"}) for home in order])
+
+    def test_definitions_that_share_users_are_not_walked_again(self):
+        self.write("a.py", "from b import *\n\n\ndef run():\n    return 1\n")
+        self.write("b.py", "def run():\n    return 2\n")
+        for n in range(5):
+            self.write(f"use{n}.py", "from a import run\n\nrun()\n")
+            self.write(f"says{n}.txt.py", "# nothing\nx.run\n")
+        self.run_cli("index")
+        with connect(self.ws) as db:
+            m, seen = graph._Map(db, self.ws, False), []
+            hands = m.hands
+            m.hands = lambda ref: seen.append(ref) or hands(ref)
+            m.reach("file:root:a.py", {"run"})
+            seen.clear()
+            self.assertEqual(len(m.reach("file:root:b.py", {"run"})[1]), 6)
+            self.assertEqual(seen, ["file:root:a.py"])
+            first, second = (hit["used_by"] for hit in graph.find(db, self.ws, "run") if "used_by" in hit)
+            self.assertTrue({id(user) for user in first if user["path"].startswith("says")}
+                            & {id(user) for user in second if user["path"].startswith("says")})
+
+    def test_an_alias_inside_a_text_does_not_hide_the_line_that_uses_the_name(self):
+        self.write("core.py", "def run():\n    return 1\n")
+        self.write("relay.py", "from core import run as alias\n")
+        self.write("use.py", "import relay\nimport core\n\nTEXT = 'the alias'\ncall = core.run\n")
+        self.assertEqual((self.users("run")["use.py"]["line"], self.users("run")["use.py"]["uses"]), (5, "run"))
+
+    def test_what_a_lambda_assigns_is_not_the_import(self):
+        self.write("a.py", "def run():\n    return 1\n")
+        self.write("inside.py", "from a import run\n\nf = lambda: ((run := print), run())\n")
+        self.write("default.py", "from a import run\n\n\ndef go():\n    f = lambda x=(run := print): x\n    run()\n")
+        self.write("sure.py", "from a import run\n\nf = lambda x: run()\n")
+        self.assertEqual({path for path, user in self.users("run").items() if user["by"] == "link" and user["how"] == "calls"}, {"sure.py"})
+
+    def test_an_operation_keeps_its_line_however_its_id_is_written(self):
+        paths = {"/pets": {"get": {"tags": ["pets"], "operationId": "list pets", "responses": {}}},
+                 "/toys": {"get": {"responses": {}}}}
+        self.write("api.json", json.dumps({"openapi": "3.1.0", "info": {"title": "a", "version": "1"}, "paths": paths}, indent=1))
+        lines = (self.root / "api.json").read_text().split("\n")
+        for asked, written in (("list pets", '"list pets"'), ("GET /toys", '"/toys"')):
+            (hit,) = [h for h in json.loads(self.run_cli("search", asked, "--json")) if h["title"] == asked]
+            self.assertEqual(hit["line"], next(n for n, line in enumerate(lines, 1) if written in line))
+        graph_ = Mock()
+        text = "openapi: 3.1.0\npaths:\n  {/pets: {get: {responses: {}}}}\n"
+        with patch("atipspec.harness.openapi.read", return_value={"version": "3.1.0", "gaps": [], "operations": {"GET /pets": ""}}):
+            openapi_document(graph_, "file:root:a.yaml", Path("a.yaml"), text, "")
+        self.assertEqual(graph_.node.call_args.kwargs["payload"], {"line": 3, "end": 3})
+
+    def test_an_answer_leaves_nothing_for_the_collector(self):
+        self.write("core.py", "def run():\n    return 1\n")
+        self.write("use.py", "from core import run\n\nrun()\n")
+        self.run_cli("index")
+        maps = []
+        with connect(self.ws) as db, patch.object(graph, "_Map", side_effect=lambda *a, new=graph._Map: maps.append(weakref.ref(m := new(*a))) or m):
+            gc.disable()
+            self.addCleanup(gc.enable)
+            graph.find(db, self.ws, "run")
+            graph.impact(db, self.ws, "file:root:core.py")
+        self.assertEqual([m() for m in maps], [None, None])
+
+    def test_a_pattern_of_files_in_python_is_not_a_comment(self):
+        self.write("core.py", "def helper():\n    return 1\n")
+        self.write("relay.py", "P = '**/*.py'\nfrom core import (  # )\n    helper as h,\n)\n")
+        self.write("end.py", "from relay import h\n\nh()\n")
+        self.assertIn("end.py", self.users("helper"))
+
+    def test_a_large_file_is_read_in_linear_time(self):
+        """Each of these took seconds to hours when a pattern searched on from every keyword or declaration."""
+        def fill(piece, size=300_000):
+            return piece * (size // len(piece))
+
+        self.write("core.js", "export function run() {}\n")
+        texts = {
+            "min.js": "var c=require('./core');" + fill("t.exports=function(e){return e};") + "var running=1;",
+            "paren.js": "require('./core');" + fill("import (") + " run",
+            "brace.js": "require('./core');" + fill("import {") + " run",
+            "spaces.js": "require('./core');\nimport" + " " * 999_000 + "run\n",
+            "words.js": "require('./core');\n" + fill("import ") + " run\n",
+            "taken.js": "require('./core');\n" + fill("const {") + " run\n",
+            "comments.js": "require('./core');\nrun; " + fill("/* ") + "\n",
+            "decls.js": "".join(f"function f{n}() {{}}\n" for n in range(30_000)) + "run\n",
+            "blank.js": "".join(f"{' ' * n}function g{n}() {{\n" for n in range(600)) + "\n" * 500_000,
+            "api.json": json.dumps({"openapi": "3.1.0", "info": {"title": "a", "version": "1"}, "paths": {
+                f"/r{n}": {"get": {"responses": {}}} for n in range(12_000)}}),
+        }
+        for name, text in texts.items():
+            self.assertLessEqual(len(text), 1_000_000, name)
+            self.write(name, text)
+        start = time.perf_counter()
+        found = self.users("run")
+        self.assertLess(time.perf_counter() - start, 30)
+        self.assertLessEqual(set(texts) - {"api.json", "blank.js", "min.js"}, set(found))  # these never write it
+
+    def test_many_aliases_of_one_name_are_not_searched_one_by_one(self):
+        self.write("core.py", "def run():\n    return 1\n")
+        self.write("relay.py", "from core import " + ", ".join(f"run as r{n}" for n in range(20_000)) + "\n")
+        start = time.perf_counter()
+        self.assertIn("relay.py", self.users("run"))
+        self.assertLess(time.perf_counter() - start, 10)
+
+    def test_an_odd_backtick_does_not_stretch_a_javascript_range(self):
+        for name, odd in (("comment", "// the ` mark"), ("regex", "const r = /`/"), ("string", "const s = '`'")):
+            self.write(f"{name}.js", f"function {name}_here() {{\n  {odd}\n}}\n\nconst held = [{name}_here]\n")
+            self.assertIn(f"{name}.js:1-3", self.run_cli("search", f"{name}_here"))
+            self.assertEqual(self.users(f"{name}_here")[f"{name}.js"]["line"], 5)
+        self.write("first.js", "const r = /`/\n\nconst held = r\n")
+        self.assertIn("first.js:1-2", self.run_cli("search", "r"))
+
+    def test_a_local_const_elsewhere_in_the_file_is_not_the_imported_name(self):
+        self.write("src/money.ts", "export function total() {}\n")
+        self.write("page.ts", "import {total} from '@/money'\n\ntotal()\n\nfunction other() {\n"
+                              "  const total = 0\n}\n")
+        hits = {h.get("path"): h for h in json.loads(self.run_cli("search", "total", "--json")) if "used_by" in h}
+        (user,) = hits["src/money.ts"]["used_by"]
+        self.assertEqual((user["path"], user["line"], user["by"]), ("page.ts", 3, "name"))
+        self.assertEqual({u["by"] for u in hits["page.ts"]["used_by"]}, {"name"})
+
+    def test_the_command_mcp_gives_prints_what_it_cut(self):
+        self.write("core.py", "def core():\n    return 1\n")
+        for n in range(60):
+            self.write(f"callers/module_{n:03}.py", "from core import core\n\ndef go():\n    return core()\n")
+        (hit, *_) = mcp.call(self.root, "search", {"query": "core", "limit": 100, "history": True})
+        self.assertEqual(hit["all"], "atipspec search core --limit 100 --history --json")
+        data = mcp.call(self.root, "graph", {"start": "core.py", "direction": "in", "depth": 2,
+                                             "limit": 90, "relation": "calls"})
+        self.assertEqual(data["all"], "atipspec impact core.py --depth 2 --limit 90 --relation calls --json")
+
+    def test_mcp_shares_one_budget_of_uses_among_the_definitions(self):
+        for n in range(60):
+            self.write(f"part{n:02}.py", "def setup():\n    return 1\n\n\ndef go():\n    return setup()\n")
+        hits = [h for h in mcp.call(self.root, "search", {"query": "setup", "limit": 100}) if "used_by" in h]
+        self.assertEqual(len(hits), 60)
+        self.assertLessEqual(sum(len(h["used_by"]) for h in hits), mcp.MOST)
+        self.assertEqual({len(h["used_by"]) + h.get("used_by_more", 0) for h in hits}, {1})
+
+
+if __name__ == "__main__":
+    unittest.main()

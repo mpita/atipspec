@@ -88,6 +88,4 @@ aceitação registrada do contrato o inclua. Crie-o com
 `atipspec decision <slug> --title ... --affects contract:<section>`; o
 assistente apresenta `atipspec proposal contract` e, depois da sua aprovação
 explícita, a registra com `atipspec accept contract --code <code>`, que define
-o status da decisão. Um status definido como `accepted` à mão não conta. Com
-uma política de confiança externa, a decisão precisa, em vez disso, de sua
-aprovação assinada pela engenharia.
+o status da decisão. Um status definido como `accepted` à mão não conta.

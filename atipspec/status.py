@@ -66,18 +66,16 @@ def lead_time_from(folder: Path, accepted_at: str | None = None) -> dict:
     return measure(spec.meta.get("created"), agreed, accepted_at or _accepted_at(folder, "result"))
 
 
-def lead_time(project: Project, slug: str, spec=None, policy=None, accepted_at: str | None = None) -> dict:
-    """The lead time of an open delivery. Without a trust policy its result
-    counts as accepted when the local record is current for its content; under
-    one, at `accepted_at`, when the acceptance was signed."""
+def lead_time(project: Project, slug: str, spec=None) -> dict:
+    """The lead time of an open delivery. Its result counts as accepted when
+    the local record is current for its content."""
     from .accept import is_current, read_record
     if spec is None:
         from .specs import load_spec
         spec = load_spec(project, slug)
-    record = read_record(project, slug, "result") if policy is None and accepted_at is None else None
-    if record and is_current(project, slug, "result"):
-        accepted_at = record.get("accepted_at")
-    agreed = None if policy else read_record(project, slug, "proposal") or read_record(project, slug, "spec")
+    record = read_record(project, slug, "result")
+    accepted_at = record.get("accepted_at") if record and is_current(project, slug, "result") else None
+    agreed = read_record(project, slug, "proposal") or read_record(project, slug, "spec")
     return measure(spec.meta.get("created"), agreed.get("accepted_at") if agreed else None, accepted_at)
 
 
@@ -160,7 +158,7 @@ def status_data(project: Project) -> dict:
     from .integration import unshared_default
     return {"schema": 1, "project": project.name, "language": project.language, "branch": branch,
             "git": project.git.available, "contract": describe_contract(project),
-            "approvals": permission_summary(project.root), "trust": project.policy("trust"),
+            "approvals": permission_summary(project.root),
             "integration_warning": unshared_default(project),
             "living_specs": project.list_capabilities(), "deliveries": entries, "initiatives": initiatives,
             "archived": [archived_entry(project, name) for name in archived]}
@@ -184,8 +182,6 @@ def render_text(data: dict) -> str:
     lines = [f"AtipSpec: {data['project']} ({data['language']})",
              f"git: {'branch ' + data['branch'] if data['branch'] else 'available' if data['git'] else 'not a repository'}",
              f"contract: {data['contract']}", f"approvals: {data['approvals']}"]
-    if data["trust"] == "required":
-        lines.append("trust: required: local acceptance is disabled; the gate needs an external trust policy")
     if data.get("integration_warning"):
         lines.append(f"warning: {data['integration_warning']}")
     lines.append(f"living specs: {', '.join(data['living_specs']) if data['living_specs'] else 'none'}")

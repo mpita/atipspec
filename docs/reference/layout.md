@@ -39,7 +39,6 @@
     checkout-v2/          delivered; same files, status delivered, with reports/acceptance.json
   migrations/<digest>/    originals backed up by `atipspec migrate --apply`
   pilots/<name>/          pilot protocols and observations
-  enterprise/             examples `atipspec enterprise-init` writes
   framework/
     rules.md              the rules every phase command prints
     workflows/            explore, spec, fix, plan, build, review, contract, curate
@@ -79,7 +78,5 @@ bounded.
 | `migrate --apply` | the converted delivery and its living spec, the backups under `migrations/` |
 | `curate` | the index block of `overview.md` |
 | `pilot` | `pilots/<name>/` |
-| `enterprise-init` | the examples under `enterprise/`, or `--out` |
-| `approve`, `sync-approvals`, `attest` | signed approval and evidence records with their `.sig` files |
 
 Everything else is written by the model or by a person.

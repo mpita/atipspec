@@ -1,9 +1,81 @@
 # Clientes
 
 O AtipSpec funciona dentro do cliente de programação que você já usa.
-`atipspec init` instala as mesmas skills onde cada cliente as descobre; a CLI
-é a mesma em todos os lugares. O que muda é como você invoca uma skill e como
-o revisor recebe uma sessão isolada.
+
+## Trabalho diário
+
+No seu projeto, execute:
+
+```bash
+atipspec init
+```
+
+Depois abra ali o seu assistente e diga o que quer mudar. Para cada um destes
+clientes presente no seu `PATH`, o `init` escreve:
+
+| | Claude Code | Codex |
+| --- | --- | --- |
+| Hooks | `.claude/settings.json` | `.codex/hooks.json`, e `.codex/rules/atipspec.rules` para aprovar no chat |
+| Bloco curto entre marcas | `CLAUDE.md` | `AGENTS.md` |
+| Skill `atipspec-work` | `.claude/skills/` | `.agents/skills/` |
+
+- Na primeira vez, confie no projeto e nos hooks quando o cliente pedir, e
+  abra uma sessão nova se já havia uma aberta. Abra o cliente na pasta onde
+  você executou o `init`.
+- Os seus arquivos são ampliados, nunca substituídos. Repetir o `init` não
+  altera nada; depois de atualizar o AtipSpec, ele renova o bloco e a skill
+  que você não editou. Num clone sem o registro local do AtipSpec, uma skill
+  anterior fica como está: apague-a e execute `init` de novo.
+- `atipspec disconnect claude` ou `codex` remove o que o AtipSpec escreveu e
+  mantém o que você adicionou ou editou. A pasta própria do cliente
+  (`.claude/`, `.codex/`, `.agents/`) permanece, mesmo vazia.
+- Arquivos e pastas com link não são seguidos: um arquivo de instruções ou uma
+  pasta de skills com link é nomeado e ignorado, uma pasta de cliente com link
+  deixa esse cliente de fora e um arquivo de configurações com link interrompe
+  o `init`.
+- Um arquivo quebrado interrompe o `init` antes de escrever qualquer coisa, e a
+  mensagem diz qual é. Um hook do AtipSpec que você editou, ou de outra
+  instalação, deixa de fora apenas esse cliente, e o `init` termina com um erro
+  que diz o que remover.
+- Os hooks exigem Claude Code 2.1.295 ou Codex 0.173.0 ou mais novos, em Linux
+  ou macOS. Um cliente sem eles (antigo, Windows, hooks desativados) não recebe
+  bloco nem skill: o `init` diz o motivo e o que fazer. Os hooks instalados
+  antes permanecem, e é informado que não atuam.
+- O `init` diz `ready` somente quando consta que os hooks de todos os clientes
+  atuam. Para saber se estão desativados, ele lê, e nunca grava, os arquivos que
+  cada cliente lê; vale o primeiro que o disser:
+    - Claude Code: `.claude/settings.local.json` da raiz Git (num worktree
+      vinculado, a do checkout principal), depois o `settings.local.json` e o
+      `settings.json` da pasta onde você executou o `init`, e depois o seu em
+      `~/.claude/` (ou `CLAUDE_CONFIG_DIR`).
+    - Codex: `.codex/config.toml` dessa pasta até a raiz Git, primeiro o mais
+      próximo, e depois o seu em `~/.codex/` (ou `CODEX_HOME`).
+- Se algum desses arquivos não puder ser lido, o `init` diz que não se sabe se
+  os hooks atuam e qual arquivo verificar. Diz o mesmo do Codex num worktree
+  vinculado, onde ele pode usar os hooks do checkout principal, e quando
+  `project_root_markers` foi alterado. Não lê o repositório que contém um
+  submódulo, nem as configurações gerenciadas por uma organização ou pelo
+  sistema, os perfis e as opções da linha de comando.
+- Numa pasta dentro de outro workspace do AtipSpec, nenhum comando `atipspec`
+  permite que um agente crie um, e uma pessoa é avisada: ali não valem as
+  regras de fora.
+- O `init --guided` num projeto preparado para o trabalho diário remove a skill
+  `atipspec-work` e coloca o bloco neutro, enquanto estiverem como
+  esta versão os escreve; o resto permanece e é nomeado.
+- `init`, `connect`, `disconnect` e `workspace init` se revezam numa pasta:
+  esperam até 10 segundos e então param e avisam. Onde o sistema de arquivos não
+  tem bloqueios, seguem sem ele. Depois de uma execução interrompida no meio,
+  repita o `init`; o `disconnect` também remove o que foi escrito e, se informar
+  um conflito, execute `init` (num projeto guiado, `connect` com esse cliente)
+  e depois `disconnect`.
+- Um comando de shell que nomeia `.claude/`, `.codex/` ou `.agents/` e faz mais
+  do que ler pede decisão, também `git add` e executar um script dali.
+- Nenhum servidor MCP é adicionado. Se quiser um: `atipspec connect claude`
+  (ou `codex`).
+- Instalou um cliente depois? Execute `atipspec init` de novo.
+
+Como usar está em [trabalhar conversando](work/change.md). O resto desta página é sobre a [entrega guiada](flow/guided.md), que se pede
+com `atipspec init --guided` ou `--client`. Os arquivos que o AtipSpec nega ao Claude Code, e o sandbox, estão em [limites](limits.md).
 
 ## Uma skill por fase
 
@@ -126,7 +198,7 @@ configuram, e o registro diz isso em seu `channel`:
 | Cliente | O que o AtipSpec instala | Canal de um `accept` do assistente |
 | --- | --- | --- |
 | Claude Code | `.claude/settings.json`: `ask` para `Bash(*atipspec accept *)`, e para `Edit` em `.github/workflows/**`, `.gitlab-ci.yml` e `.claude/settings*.json`; `deny` de `Edit` em `.atipspec/deliveries/*/approvals/**`, `.atipspec/deliveries/*/evidence/**`, `.atipspec/deliveries/*/review-rounds.json`, `.atipspec/approvals/**` e `.atipspec/archive/**` | `client-permission` enquanto essas regras estiverem intactas e nenhum hook do projeto responder à pergunta, `assistant` caso contrário |
-| Codex | nada ainda: as regras de projeto em `.codex/rules/*.rules` podem perguntar antes de um prefixo de comando, mas só carregam em uma camada de projeto confiável e seu comportamento com `approval_policy = never` não foi verificado | `assistant` |
+| Codex | nada para `accept` ainda (`atipspec connect codex` só instala regras para `atipspec approve`): as regras de projeto em `.codex/rules/*.rules` podem perguntar antes de um prefixo de comando, mas só carregam em uma camada de projeto confiável e seu comportamento com `approval_policy = never` não foi verificado | `assistant` |
 | Cursor | nada: `.cursor/cli.json` tem listas de permissão e de negação, sem perguntar, e só para sua CLI | `assistant` |
 | GitHub Copilot | nada: a configuração de aprovação automática do terminal do VS Code é de melhor esforço, não uma fronteira de segurança | `assistant` |
 | Gemini CLI | nada: seu motor de políticas pode perguntar, mas as políticas de workspace hoje não carregam | `assistant` |
@@ -156,8 +228,8 @@ Como as regras do Claude Code se comportam:
   redirecionamento sem perguntar, e qualquer programa que a sessão possa
   executar pode escrever ali. A proteção que se mantém é o `merge-check`: ele
   bloqueia um branch que altera a CI, as configurações do cliente ou as skills
-  fora de uma entrega, e a CI em si é protegida no provedor (veja [CI antes do
-  merge](enterprise.md#ci-antes-do-merge)).
+  fora de uma entrega, e a CI em si é protegida no provedor (veja [pull
+  requests](teams.md#pull-requests)).
 - As regras são carregadas do `.claude/settings.json` do projeto: abra a
   sessão na raiz do projeto. Uma sessão aberta em um subdiretório, ou em uma
   pasta pai ou outro repositório que entra no projeto com `cd` (algumas
@@ -187,8 +259,8 @@ você confirmar. Em um terminal sem marcadores de agente, `accept` pede que
 você digite o código (canal `terminal`); um agente pode remover seus
 marcadores e responder a esse prompt a partir de um terminal que ele cria,
 então nenhum canal identifica quem aprovou: eles descrevem como o comando
-foi executado. Para aprovações autenticadas, use uma
-[política de confiança externa](enterprise.md).
+foi executado. Uma aprovação é a sua decisão, registrada como tal, não uma
+garantia criptográfica.
 
 ## Idioma
 

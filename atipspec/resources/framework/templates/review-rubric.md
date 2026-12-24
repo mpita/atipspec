@@ -25,10 +25,10 @@ Procedure:
    included in this packet, changes to files outside the declared scope that
    no task needs, unhandled failure paths, security or data issues. A contract
    violation is always a blocker.
-   Severity: blocker (must be fixed or accepted by an enrolled risk owner with expiry), major, minor.
+   Severity: blocker (must be fixed), major (must be fixed), minor.
 5. Include unresolved deferred findings with their original IDs. A deferral is
-   a proposed exception, not permission to omit a finding. The CLI requires a
-   trusted risk approval with expiry.
+   a proposed exception, not permission to omit a finding. The CLI lets only a
+   minor finding be deferred; a blocker or major one is fixed.
 6. Do not invent requirements. If the spec is ambiguous, say so under Notes.
 
 Write the review to `{review_path}` in exactly this format, with `tree: {tree}`

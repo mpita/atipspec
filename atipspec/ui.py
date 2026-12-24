@@ -3,6 +3,7 @@ Falls back to plain prompts without a terminal."""
 from __future__ import annotations
 
 import contextlib
+import json
 import os
 import sys
 
@@ -20,6 +21,12 @@ def paint(text: str, code: str) -> str:
     if not interactive() or os.environ.get("NO_COLOR") or os.environ.get("TERM") == "dumb":
         return text
     return f"\x1b[{code}m{text}\x1b[0m"
+
+
+def visible(text: str) -> str:
+    """The same text with what a person cannot see (terminal codes, signs that turn the line around, of no width) as JSON
+    writes it."""
+    return "".join(c if c.isprintable() or c in "\n\t" else json.dumps(c)[1:-1] for c in text)
 
 
 LOGO = (

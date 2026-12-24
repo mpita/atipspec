@@ -9,7 +9,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import frontmatter
-from .delivery import parse_spec
 from .project import Project
 
 

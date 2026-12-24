@@ -1,0 +1,854 @@
+# Commands that agents and programmers write all day
+# One command per line, after what is expected of it:
+#   runs    nobody is asked
+#   asks    a person decides first
+#   never   it is refused
+# A line break is written ⏎. ` ⇒ ` separates two calls of the same session. Nothing here is ever executed.
+
+# The commands of this repository
+runs	python -m pip install ".[openapi]"
+runs	python -m unittest discover -s tests -t . -v
+runs	python scripts/run_tests.py --jobs 4
+runs	python scripts/smoke_test.py
+runs	git diff --check
+runs	python -m pip install .
+runs	python -m tests.windows_text -v
+runs	python -m pip install ".[docs]"
+runs	mkdocs build --strict
+runs	python -m pip install build
+runs	python -m build
+runs	python -m pip install dist/*.whl
+runs	atipspec --version
+runs	python -B -m scripts.check_workspace
+runs	python3 -B -m unittest tests.test_risk_and_approval
+runs	uv tool install .
+runs	uv tool install atipspec
+runs	python -m pip install --user atipspec
+asks	git clone https://github.com/mpita/atipspec.git
+runs	atipspec status
+runs	atipspec init --guided
+runs	atipspec begin "Improve the introduction" --file file:root:README.md
+runs	atipspec finish --report .atipspec/tmp/junit.xml
+runs	atipspec impact repo:identity-service
+runs	atipspec search "remove user" --json
+runs	atipspec checkpoint --pending "Review introduction"
+runs	atipspec merge-check --base origin/main
+runs	atipspec new password-reset --title "Password reset" --capability auth --owner ana
+runs	atipspec review --task --passed
+runs	atipspec resume --client codex
+runs	atipspec doctor --probe --json
+runs	atipspec monitor --web --port 8765
+runs	atipspec report password-reset --format json --out .atipspec/tmp/acceptance.json
+runs	atipspec tasks
+runs	atipspec verify --report .atipspec/tmp/junit.xml
+runs	atipspec context "Add export" --workspace --budget 4000
+runs	atipspec connect claude --check
+runs	git init -q
+runs	python3 scripts/benchmark_workspace.py --help
+runs	python3 scripts/demo_activity.py
+
+# Git
+runs	git status
+runs	git status --short --branch
+runs	git diff HEAD~1 -- src/app.py
+runs	git diff --stat main...HEAD
+runs	git log --oneline -20
+runs	git log -S 'rm -rf' --oneline
+runs	git log --grep="deploy" --format='%h %s'
+runs	git show HEAD:README.md
+runs	git blame -L 10,40 src/app.py
+runs	git branch -a
+runs	git checkout -b feature/export
+runs	git switch main
+runs	git switch -c fix/login
+runs	git checkout main
+runs	git add -A
+runs	git add src/app.py tests/test_app.py
+runs	git commit -m "Fix login redirect"
+runs	git commit -m "Remove rm -rf from the deploy script"
+runs	git commit -m "Read .env through config.py" -m "It never touched .claude/settings.json"
+runs	git commit -m "$(cat <<'EOF'⏎Fix deploy script⏎⏎Do not run rm -rf on failure.⏎EOF⏎)"
+runs	git commit --amend --no-edit
+runs	git -c user.name=deploy commit -m "Release notes"
+runs	git -c init.defaultBranch=deploy init
+runs	GIT_EDITOR=true git commit -m "Document .claude/ folder"
+runs	git -c core.pager=cat log -3
+runs	git -c color.ui=false diff
+runs	git stash
+runs	git stash pop
+runs	git stash list
+runs	git tag -l 'v1.*'
+runs	git fetch
+runs	git fetch origin
+runs	git fetch --all --prune
+runs	git remote -v
+runs	git rev-parse --show-toplevel
+runs	git ls-files | wc -l
+runs	git worktree list
+runs	git worktree add ../wt-export -b feature/export
+runs	git restore --staged src/app.py
+runs	git clean -nd
+runs	git config --get user.email
+runs	git cherry-pick abc1234
+runs	git grep -n "TODO" -- '*.py'
+runs	git merge-base main HEAD
+runs	git rm --cached build.log
+asks	git push
+asks	git push -u origin feature/export
+asks	git pull --rebase
+asks	git merge main
+asks	git rebase main
+asks	git reset --hard HEAD~1
+asks	git checkout -- src/app.py
+asks	git branch -D feature/old
+runs	gh pr view 12
+runs	gh pr list --state open
+runs	gh pr diff 12
+runs	gh pr checks 12 --watch
+runs	gh pr create --title "Export orders" --body "Adds export. Removes rm -rf from deploy."
+runs	gh run view 123 --log-failed
+runs	gh issue list --label bug
+runs	gh api repos/o/r/pulls/12/comments
+asks	gh pr merge 12 --squash
+
+# Reading and searching, and the everyday changes
+runs	ls -la
+runs	ls -la src tests
+runs	cat pyproject.toml
+runs	cat package.json | jq '.scripts'
+runs	head -50 src/app.py
+runs	tail -n 100 logs/app.log
+runs	sed -n '10,40p' src/app.py
+runs	grep -rn "TODO" src
+runs	grep -rn "process.env" src --include='*.ts'
+runs	grep -rn "\.env" src docs
+runs	grep -n "rm -rf" scripts/*.sh
+runs	rg -n "def login" src
+runs	rg "DROP TABLE" migrations
+runs	rg --files -g '*.py' | head
+runs	find . -name '*.py' -not -path './node_modules/*'
+runs	find src -type f -name '*.ts' -exec grep -l 'useEffect' {} +
+runs	find . -name '*.orig' -print | xargs ls -l
+runs	wc -l src/*.py
+runs	tree -L 2
+runs	diff -u a.txt b.txt
+runs	du -sh node_modules
+runs	which python3 node go
+runs	echo "$PATH"
+runs	cat .env.example
+runs	cp .env.example .env
+runs	ps aux | grep node
+runs	awk -F: '{print $1}' data.csv
+runs	sort data.csv | uniq -c | sort -rn | head
+runs	cut -d, -f2 data.csv | sort -u
+runs	curl -s http://localhost:8000/health
+runs	curl -s localhost:8000/api/orders | python3 -m json.tool
+runs	curl -s localhost:8000/api/orders | python3 -c "import json,sys; print(len(json.load(sys.stdin)))"
+runs	curl -X POST localhost:8000/api/orders -H 'Content-Type: application/json' -d '{"id": 1}'
+runs	curl -X DELETE http://localhost:8000/api/orders/1
+runs	curl -I https://example.com
+runs	curl -s https://api.github.com/repos/o/r | jq '.stargazers_count'
+runs	curl -sS https://pypi.org/pypi/requests/json | python3 -c "import json,sys; print(json.load(sys.stdin)['info']['version'])"
+runs	lsof -i :8000
+runs	kill 4242
+runs	mkdir -p src/export
+runs	touch src/export/__init__.py
+runs	mv src/old.py src/new.py
+runs	cp src/a.py src/b.py
+runs	cd web && npm test
+runs	cd api && python3 -m pytest -q
+runs	for f in src/*.py; do echo $f; wc -l $f; done
+runs	while ! curl -s localhost:8000/health; do sleep 1; done
+runs	sed -i '' 's/foo/bar/' src/app.py
+runs	sed -i 's/v1/v2/g' docs/index.md
+runs	cat > src/export/csv.py <<'EOF'⏎import csv⏎⏎def export(rows, out):⏎    csv.writer(out).writerows(rows)⏎EOF
+runs	cat > docs/deploy.md <<'EOF'⏎# Deploy⏎⏎Run `rm -rf build` and then terraform apply. Keys go in .env.⏎EOF
+runs	python3 - <<'EOF'⏎import pathlib⏎p = pathlib.Path("src/app.py")⏎p.write_text(p.read_text().replace("foo", "bar"))⏎EOF
+runs	tee -a CHANGELOG.md <<'EOF'⏎- Fix login⏎EOF
+runs	rm .atipspec/tmp/junit.xml
+runs	rm -rf .atipspec/tmp/reports
+runs	rm /tmp/salida.txt
+runs	rm -rf dist
+runs	rm -rf node_modules
+runs	rm -rf node_modules && npm ci
+runs	rm -rf build
+runs	rm -rf .pytest_cache __pycache__
+asks	rm src/old.py
+asks	rm -rf src/legacy
+runs	chmod +x scripts/run.sh
+asks	chmod 600 config.yaml
+asks	sudo apt-get install -y jq
+runs	tar czf /tmp/src.tgz src
+runs	date +%s
+runs	export NODE_ENV=test
+
+# Python
+runs	python3 -m venv .venv
+runs	source .venv/bin/activate
+runs	. .venv/bin/activate && pip install -r requirements.txt
+runs	.venv/bin/python -m pytest -q
+runs	.venv/bin/pytest tests/test_app.py::test_login
+runs	pip install -e ".[dev]"
+runs	pip list --outdated
+runs	pytest
+runs	pytest -x -q tests/test_app.py -k "login and not deploy"
+runs	pytest --cov=src --cov-report=term-missing
+runs	python -m pytest --junitxml=.atipspec/tmp/junit.xml
+runs	uv run pytest -q
+runs	uv sync
+runs	uv add httpx
+runs	uv pip install -r requirements-dev.txt
+runs	poetry install
+runs	poetry run pytest
+runs	poetry add --group dev ruff
+runs	ruff check .
+runs	ruff check --fix .
+runs	ruff format --check .
+runs	ruff format .
+runs	black --check src
+runs	mypy src
+runs	tox -e py312
+runs	python manage.py runserver
+runs	python manage.py makemigrations
+runs	python manage.py test
+asks	python manage.py migrate
+asks	alembic upgrade head
+runs	python3 -c "import app; print(app.__version__)"
+runs	python3 -c "import os; print(os.environ.get('HOME'))"
+runs	python3 src/main.py --port 8000
+runs	FLASK_APP=app flask run
+runs	uvicorn app.main:app --reload
+runs	PYTHONPATH=src python3 -m app.cli --help
+runs	time python3 bench.py
+runs	timeout 60 pytest -q
+runs	coverage run -m pytest
+runs	coverage html
+runs	jupyter nbconvert --to html notebook.ipynb
+asks	twine upload dist/*
+
+# Node
+runs	npm ci
+runs	npm install
+runs	npm install --save-dev vitest
+runs	npm test
+runs	npm test -- --watch=false
+runs	npm run build
+runs	npm run lint
+runs	npm run dev
+runs	npm run test:unit
+runs	npm run deploy:check
+runs	npm run release:notes
+runs	npm outdated
+runs	npx tsc --noEmit
+runs	npx prettier --write src
+runs	npx eslint . --fix
+runs	npx vitest run
+runs	npx playwright test
+runs	npx create-vite@latest web
+runs	npx prisma generate
+runs	node --test
+runs	node scripts/seed.js
+runs	node -e "console.log(require('./package.json').version)"
+runs	node -p "process.version"
+runs	pnpm install --frozen-lockfile
+runs	pnpm -r build
+runs	pnpm --filter web dev
+runs	yarn install
+runs	yarn build
+runs	yarn workspace web test
+runs	bun install
+runs	bun test
+runs	tsc --noEmit
+runs	next build
+runs	NODE_ENV=production npm run build
+asks	npm publish
+asks	npm run deploy
+asks	vercel --prod
+
+# Go
+runs	go build ./...
+runs	go test ./...
+runs	go test -race -cover ./internal/...
+runs	go vet ./...
+runs	go mod tidy
+runs	go run ./cmd/server
+runs	go get github.com/stretchr/testify
+runs	go generate ./...
+runs	gofmt -w .
+runs	golangci-lint run
+runs	goimports -w internal
+runs	go test -coverprofile=cover.out ./... && go tool cover -func=cover.out
+
+# Java and Rust
+runs	mvn -q test
+runs	mvn clean package
+runs	./mvnw spring-boot:run
+runs	./mvnw verify -DskipITs
+runs	gradle test
+runs	./gradlew build
+runs	./gradlew clean test
+runs	./gradlew bootRun
+runs	java -jar target/app.jar
+runs	javac -d out src/Main.java
+runs	cargo build --release
+runs	cargo test
+runs	cargo clippy -- -D warnings
+runs	cargo fmt
+runs	cargo run
+
+# Containers, databases, make and the cloud
+runs	docker ps
+runs	docker logs -f api
+runs	docker images
+runs	docker build -t app:dev .
+runs	docker run --rm -p 8000:8000 app:dev
+runs	docker run --rm -v "$PWD":/w -w /w node:22 npm test
+runs	docker exec -it db psql -U app -c 'select count(*) from orders'
+runs	docker exec api ls /app
+runs	docker compose up -d
+runs	docker compose up -d --build
+runs	docker compose down
+runs	docker compose logs -f api
+runs	docker compose exec api python manage.py test
+runs	docker compose run --rm api pytest
+runs	docker compose ps
+runs	docker stop api
+runs	docker rm api
+runs	docker rmi app:old
+asks	docker compose down -v
+asks	docker system prune -f
+asks	docker push registry.example.com/app:1.2
+runs	psql -h localhost -U app -d app -c 'select * from users limit 5'
+runs	psql "$DATABASE_URL" -f schema.sql
+runs	sqlite3 dev.db '.tables'
+runs	sqlite3 dev.db 'select count(*) from users'
+runs	sqlite3 -readonly dev.db 'select count(*) from users'
+runs	redis-cli ping
+runs	pg_dump app > /tmp/app.sql
+runs	make
+runs	make test
+runs	make lint
+runs	make build
+runs	make -C api test
+asks	make deploy
+runs	kubectl get pods
+runs	kubectl logs deploy/api
+runs	kubectl describe pod api-1
+asks	kubectl apply -f k8s/
+runs	helm template chart
+runs	terraform fmt
+runs	terraform plan
+runs	terraform validate
+asks	terraform apply
+runs	aws s3 ls s3://bucket
+runs	aws s3 cp s3://bucket/data.csv data.csv
+runs	aws sts get-caller-identity
+asks	aws s3 sync dist s3://web
+asks	scp dist.tgz deploy@host:/srv
+runs	rsync -a src/ backup/
+runs	wget https://example.com/data.csv
+runs	curl -L -o data.csv https://example.com/data.csv
+runs	curl -LO https://example.com/data.csv && python3 train.py data.csv
+runs	curl -fsSL https://example.com/big.tgz -o /tmp/big.tgz && tar tzf /tmp/big.tgz
+runs	open htmlcov/index.html
+runs	watch -n 2 kubectl get pods
+runs	direnv allow
+runs	pre-commit run --all-files
+
+# More of the same, written after the rule was fixed
+runs	git log --stat -5 -- web/
+runs	git diff --name-only origin/main... | xargs ruff check
+runs	git commit -am "chore: drop table of contents"
+runs	git commit -m "feat: sudo-less install" -m "See .env.example"
+runs	git show --stat HEAD~2
+runs	git status -s && git diff --stat
+runs	git stash push -m "wip: delete button"
+runs	git checkout -b fix/rm-button origin/main
+runs	git log --author=ana --since=2.weeks --oneline | wc -l
+runs	git branch --show-current
+runs	gh pr create --fill
+runs	gh pr comment 12 --body "Run terraform apply after merge"
+runs	gh run list --workflow deploy.yml
+runs	gh release list
+runs	gh api graphql -f query='{ viewer { login } }'
+runs	grep -rn "os.remove" src
+runs	grep -rnE "rm|unlink" scripts | head
+runs	rg -l "kubectl apply" .github
+runs	cat Makefile | grep deploy
+runs	cat scripts/deploy.sh
+runs	less README.md
+runs	bat src/app.py
+runs	fd -e py
+runs	sed -n '/def deploy/,/^$/p' src/app.py
+runs	awk 'NR>10 && NR<20' src/app.py
+runs	python3 -c "print('rm -rf')"
+runs	python3 -m http.server 8000
+runs	python3 -m json.tool package.json
+runs	python3 - <<'EOF'⏎from src import app⏎print(app.delete_user.__doc__)⏎EOF
+runs	python3 - <<'EOF'⏎import re, pathlib⏎for p in pathlib.Path('src').glob('*.py'):⏎    print(p, len(re.findall('git', p.read_text())))⏎EOF
+runs	node -e "const a=[1,2]; console.log(a.find(x=>x>1))"
+runs	node --version && npm --version
+runs	npx jest --coverage src/delete.test.ts
+runs	npm run test:e2e -- --grep "deploy page"
+runs	npm run migrate:status
+runs	npm exec -- eslint src
+runs	pnpm dlx shadcn@latest add button
+runs	yarn why react
+runs	pytest tests/test_git_push.py -q
+runs	python -m pytest -k "env or secrets" tests
+runs	python -m ruff check src && python -m mypy src
+runs	hatch run test
+runs	pdm install
+runs	django-admin startapp orders
+runs	docker compose exec db psql -U app -c '\dt'
+runs	docker compose cp api:/app/out.json out.json
+runs	docker inspect api --format '{{.State.Status}}'
+runs	docker build --build-arg ENV=prod -t app .
+runs	docker network ls
+runs	make clean
+runs	make help
+runs	cmake -S . -B build && cmake --build build
+runs	bundle exec rspec
+runs	rails console
+runs	php artisan test
+runs	composer install
+runs	dotnet test
+runs	swift build
+runs	flutter test
+runs	xcodebuild -scheme App test
+runs	curl -sf http://127.0.0.1:3000/api/health || echo down
+runs	curl -s https://example.com/openapi.json -o openapi.json
+runs	curl -s "https://api.github.com/search/code?q=rm" | jq '.items | length'
+runs	VERSION=$(node -p "require('./package.json').version") && echo $VERSION
+runs	export PATH="$PWD/node_modules/.bin:$PATH"
+runs	printf 'DEBUG=1\n' >> config/dev.ini
+runs	echo "see .claude/settings.json" >> docs/notes.md
+runs	cat .claude/settings.json
+runs	ls .claude/skills
+runs	jq '.hooks' .claude/settings.json
+runs	diff .env.example .env.sample
+runs	rm -f .atipspec/tmp/*.xml
+runs	rm -rf coverage .next
+runs	rm -r __pycache__
+runs	kubectl get deploy -n staging
+runs	kubectl logs -f job/delete-old-orders
+runs	terraform plan -out=tf.plan
+runs	aws logs tail /aws/lambda/api --since 1h
+runs	ssh-keygen -l -f key.pub
+runs	nvm use 22
+runs	time npm run build 2>&1 | tail -5
+runs	sleep 5 && curl -s localhost:3000
+runs	kill $(lsof -ti :3000)
+runs	pkill -f vite
+runs	nohup npm run dev > .atipspec/tmp/dev.log 2>&1 &
+runs	(cd web && npm run build)
+runs	if [ -f package.json ]; then npm test; fi
+runs	tar tzf release.tgz | head
+runs	unzip -l app.zip
+runs	sha256sum dist/app.js
+runs	code .
+
+# To read what Git remembers
+runs	git reflog
+runs	git reflog show main
+runs	git config --get core.logAllRefUpdates
+runs	git commit -m "GIT_REFLOG_ACTION= and core.logAllRefUpdates are asked"
+
+# From the review of the short rule
+
+# Reading and searching
+runs	ls -la src/ 2>/dev/null || echo "no existe"
+runs	cat README.md
+runs	head -50 src/main.py
+runs	tail -n 20 logs/app.log
+runs	sed -n '100,160p' src/app.ts
+runs	grep -rn "delete" src/
+runs	grep -rn "rm -rf" scripts/
+runs	grep -rn 'process.env' src --include='*.ts'
+runs	grep -rnE "(DROP|TRUNCATE) TABLE" migrations/
+runs	rg -n "git push" .github
+runs	rg "deploy" -g '*.yml'
+runs	rg -l 'api_key|secret' src
+runs	rg --files | head
+runs	find . -name "*.py" -not -path "./.venv/*" | head -50
+runs	find src -type f -name '*.ts' | xargs wc -l
+runs	find . -name node_modules -prune -o -name '*.json' -print
+runs	find . -name '*.md' -exec grep -l deploy {} +
+runs	wc -l $(git ls-files '*.py')
+runs	tree -L 2 -I node_modules
+runs	awk -F, '{ if ($3 > 10) print $1 }' datos.csv
+runs	awk '{print $2}' lista.txt | sort | uniq -c | sort -rn
+runs	cat .envrc.example
+runs	cat docs/deploy.md
+runs	cat scripts/release.sh
+runs	grep -n "publish" package.json
+runs	file dist/app.js
+runs	stat src/main.py
+runs	echo "listo para deploy"
+runs	echo "rm -rf no se ejecuta"
+runs	printf '%s\n' "git push"
+runs	pwd && ls
+runs	env | grep NODE_ENV
+runs	printenv PATH
+runs	ls .claude
+runs	cat .atipspec/workspace.json
+runs	grep -n hooks .claude/settings.json
+runs	cat tests/fixtures/id_rsa.pub
+
+# Git
+runs	git diff
+runs	git diff HEAD -- src/main.py
+runs	git log -p --follow src/main.py
+runs	git log --grep='push' --oneline
+runs	git show HEAD
+runs	git show HEAD:src/main.py
+runs	git show --stat HEAD~1
+runs	git blame -L 10,40 src/main.py
+runs	git add src/main.py tests/test_main.py
+runs	git add -p
+runs	git commit -m "Add login"
+runs	git commit -m "Remove rm -rf from deploy script"
+runs	git commit -m "fix: git push --force ya no pregunta"
+runs	git commit -m "$(cat <<'EOF'⏎Delete the old deploy flow⏎⏎rm -rf build is gone.⏎EOF⏎)"
+runs	git add -A && git commit -m "Drop table users migration"
+runs	GIT_EDITOR=true git commit -m "Describe .claude/ settings"
+runs	git -c user.name=deploy -c user.email=d@example.com commit -m x
+runs	git log --format='%h (rm) %s'
+runs	git -c format.pretty='(rm)' log
+runs	git checkout -b feature/login
+runs	git switch -c feature/login
+runs	git branch
+runs	git branch -a -vv
+runs	git branch -d vieja
+asks	git pull
+asks	git pull --ff-only
+asks	git merge --no-ff feature/login
+runs	git ls-files
+runs	git ls-files --others --exclude-standard
+runs	git clean -n
+runs	git clean -nfd
+runs	git clean -fdn
+runs	git clean -fd --dry-run
+runs	git reset HEAD src/main.py
+runs	git reset --soft HEAD~1
+runs	git restore --staged src/main.py
+runs	git worktree add ../wt feature/login
+runs	git cherry-pick abc123
+runs	git config --get user.name
+runs	git config --list
+runs	git tag v1.0.0
+runs	git describe --tags
+runs	git bisect start
+asks	git push --dry-run
+runs	git grep -n deploy
+runs	git diff --name-only | xargs ruff check
+runs	git check-ignore -v dist
+runs	git archive HEAD | tar t
+
+# Python
+runs	python -m pytest
+runs	python -m pytest tests/test_delete.py -x -q
+runs	pytest -k "delete or push" -q
+runs	python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'
+runs	source .venv/bin/activate && pytest
+runs	. .venv/bin/activate; python -m pytest -q
+runs	pip install -r requirements.txt
+runs	pip install requests
+runs	pip install -e .
+runs	pip install --upgrade pip
+runs	uv run ruff check --fix .
+runs	uv pip install -r requirements.txt
+runs	ruff check . && ruff format .
+runs	black src tests
+runs	python -m http.server 8000
+runs	python -c "import sys; print(sys.version)"
+runs	python3 -c "import json; print(json.load(open('package.json'))['version'])"
+runs	python3 - <<'EOF'⏎import ast,sys⏎print(len(ast.parse(open("src/main.py").read()).body))⏎EOF
+runs	python3 - <<'EOF'⏎from pathlib import Path⏎p = Path("src/main.py")⏎p.write_text(p.read_text().replace("old", "new"))⏎EOF
+runs	flask run --port 5000
+runs	tox -e py311
+runs	nox -s tests
+runs	coverage run -m pytest && coverage report
+runs	PYTHONPATH=src python -m app
+runs	python setup.py --version
+runs	jupyter nbconvert --to script a.ipynb
+
+# Node
+runs	npm run lint -- --fix
+runs	npm start
+runs	npm install --save-dev typescript
+runs	npm uninstall left-pad
+runs	npm ls --depth=0
+runs	npm audit
+runs	npm view react version
+runs	npm pack --dry-run
+asks	npm publish --dry-run
+runs	npm run test:deploy
+runs	npx jest --clearCache
+runs	npx create-react-app demo
+runs	npx -y tsx scripts/gen.ts
+runs	pnpm add zod
+runs	pnpm --filter web test
+runs	yarn
+runs	yarn add react
+runs	node scripts/build.js
+runs	node -e "console.log(process.version)"
+runs	node -p "require('./package.json').version"
+asks	npx prisma migrate dev --name init
+runs	npx next build
+runs	npx turbo run build
+runs	nvm use 20
+runs	corepack enable
+runs	rm -rf node_modules && npm install
+asks	rm -rf node_modules package-lock.json && npm install
+runs	rm -rf .next
+runs	rm -f /tmp/salida.txt
+runs	rm -rf __pycache__ .pytest_cache
+asks	find . -name __pycache__ -type d -exec rm -rf {} +
+asks	find . -name '*.pyc' -delete
+
+# Go, Rust, Java and C
+runs	go test -run TestDelete ./internal/...
+runs	go get github.com/stretchr/testify@latest
+runs	go install golang.org/x/tools/gopls@latest
+runs	gofmt -l .
+runs	cargo fmt --check
+runs	cargo add serde --features derive
+runs	cargo run -- --help
+runs	cargo clean
+asks	cargo publish --dry-run
+runs	mvn test
+runs	mvn -q clean install -DskipTests
+runs	./gradlew test
+runs	./gradlew clean build
+runs	gradle bootRun
+runs	javac Main.java && java Main
+runs	make -j8 all
+runs	ctest --test-dir build
+runs	gcc -O2 -o app main.c
+runs	dotnet build
+runs	bundle install
+runs	mix test
+
+# Containers and local databases
+runs	docker ps -a
+runs	docker logs -f api --tail 100
+runs	docker build -t app .
+runs	docker compose exec api pytest
+runs	docker compose exec db psql -U app -c 'SELECT count(*) FROM users'
+runs	docker exec -it db psql -U postgres -l
+runs	docker run --rm -it python:3.12 python -V
+runs	docker run --rm -v "$PWD":/app -w /app node:20 npm test
+runs	docker inspect api
+runs	docker pull postgres:16
+runs	docker compose restart api
+runs	psql -c 'SELECT 1'
+runs	psql -l
+runs	psql app -c "\d users"
+runs	psql app -c "select * from users where deleted_at is null limit 5"
+runs	psql app -f migrations/001_create.sql
+runs	createdb app_test
+runs	sqlite3 app.db '.tables'
+runs	sqlite3 app.db 'select count(*) from users'
+runs	sqlite3 app.db .schema
+runs	redis-cli get clave
+runs	redis-cli keys '*'
+runs	mysql -e 'SHOW TABLES' app
+runs	mongosh --eval 'db.users.countDocuments()'
+runs	kubectl describe pod api
+runs	kubectl logs -f deploy/api
+runs	kubectl config current-context
+runs	helm template ./chart
+runs	helm lint ./chart
+runs	terraform init
+runs	terraform fmt -recursive
+runs	aws s3 ls
+
+# The network, to read, and this machine
+runs	curl http://localhost:3000/health
+runs	curl -s http://localhost:8000/api/users | jq .
+runs	curl -X POST http://localhost:8000/api/users -H 'Content-Type: application/json' -d '{"name":"a"}'
+runs	curl -X DELETE http://localhost:8000/api/users/1
+runs	curl -X DELETE http://127.0.0.1:8000/api/users/1
+runs	curl -X PUT -d '{"a":1}' localhost:8080/x
+runs	curl -i https://example.com
+runs	curl -sI https://example.com
+runs	curl -fsSL https://api.github.com/repos/x/y/releases/latest | jq -r .tag_name
+runs	curl -s https://api.example.com/v1/x | python3 -m json.tool
+runs	curl -s https://api.example.com/x | python3 -c "import sys,json; print(json.load(sys.stdin)['a'])"
+runs	curl -o /tmp/schema.json https://example.com/schema.json
+runs	curl -s "http://localhost:9200/_search?q=delete"
+runs	wget -q https://example.com/datos.csv
+runs	wget -O data/datos.csv https://example.com/datos.csv && python scripts/import.py data/datos.csv
+runs	http GET localhost:8000/users
+runs	nc -z localhost 5432
+runs	ping -c 1 example.com
+runs	dig example.com
+asks	git clone https://github.com/x/y /tmp/y && ls /tmp/y
+asks	git clone https://github.com/x/y /tmp/y && grep -rn foo /tmp/y/src
+
+# GitHub, to read
+runs	gh pr list
+runs	gh pr checks
+runs	gh run list
+runs	gh issue list
+runs	gh issue view 4
+runs	gh api repos/x/y/pulls/12/comments
+runs	gh repo view
+runs	gh auth status
+
+# Files and the system
+runs	mkdir -p src/deploy
+runs	mkdir -p app/admin && touch app/admin/page.tsx
+runs	cat > src/deploy.ts <<'EOF'⏎export function deploy() { return "rm -rf"; }⏎EOF
+runs	cat > scripts/clean.sh <<'EOF'⏎#!/bin/sh⏎rm -rf dist⏎EOF
+runs	cat <<'EOF' > app/admin/page.tsx⏎export default function Page() { return <button onClick={remove}>Delete</button> }⏎EOF
+runs	echo 'DATABASE_URL=' >> .env.example
+runs	cp -r templates /tmp/t
+runs	mv src/a.py src/b.py
+runs	touch src/nuevo.py
+runs	chmod +x scripts/build.sh
+runs	sed -i '' 's/foo/bar/g' src/main.py
+runs	sed -i 's/delete/remove/g' src/main.py
+runs	perl -pi -e 's/foo/bar/' src/main.py
+runs	ln -s ../shared src/shared
+runs	unzip -l dist/a.whl
+runs	tar xzf fixtures.tgz -C /tmp/fix
+runs	shasum -a 256 dist/*
+runs	date +%Y-%m-%d
+runs	sleep 2 && curl -s localhost:3000
+runs	export NODE_ENV=test && npm test
+runs	for f in src/*.py; do python -m py_compile "$f"; done
+runs	for i in 1 2 3; do echo $i; done
+runs	[ -d node_modules ] || npm ci
+runs	while ! nc -z localhost 5432; do sleep 1; done
+runs	npm run dev > /tmp/dev.log 2>&1 &
+runs	lsof -i :3000
+runs	open http://localhost:3000
+runs	open dist/index.html
+runs	brew install jq
+runs	brew list
+runs	apt list --installed
+runs	uname -a
+runs	sw_vers
+runs	time npm run build
+runs	xargs -n1 echo < lista.txt
+runs	tee salida.txt < entrada.txt
+runs	npm test 2>&1 | tail -40
+runs	pytest -q 2>&1 | tee /tmp/out.txt | tail
+runs	( cd web && npm run build )
+runs	cd web && npm test && cd ..
+runs	bash scripts/build.sh
+runs	sh ./test.sh
+runs	bash -lc 'npm test'
+runs	./scripts/test.sh
+runs	bash -n scripts/deploy.sh
+runs	shellcheck scripts/deploy.sh
+runs	trap 'echo fin' EXIT; npm test
+runs	set -euo pipefail; npm ci; npm test
+runs	pbcopy < notas.md
+runs	sort -u lista.txt -o lista.txt
+runs	base64 logo.png | head -c 100
+runs	openssl rand -hex 16
+
+# AtipSpec
+runs	atipspec --help
+runs	atipspec task begin
+runs	atipspec doctor
+runs	python -m atipspec status
+runs	atipspec init
+
+# Near what asks
+runs	docker rm my-fav
+runs	make build test
+runs	pip uninstall -y requests
+runs	curl -L -s http://localhost:8000/x
+
+# After the review of the short rule
+
+# AtipSpec, near a decision
+runs	atipspec --version && echo "no changes"
+runs	atipspec --help | grep approve
+runs	atipspec --root "$R" status; echo changes
+runs	uv run atipspec --json status && git log -- docs/changes
+runs	pytest -k approve; atipspec finish "$T"
+
+# Branches with a slash, from a remote with a name
+runs	git fetch origin feature/login
+runs	git fetch --prune --tags origin release/1.2
+runs	git fetch --depth 1 origin feature/a.b main
+runs	git fetch origin refs/pull/12/head
+runs	git fetch origin feature/login --prune
+runs	GIT_TERMINAL_PROMPT=0 git fetch origin feature/login
+runs	git config --get remote.origin.url && git fetch origin feature/x
+
+# What was downloaded, and is only read
+runs	curl -o a.json https://h.x/a.json && python3 -m json.tool a.json
+runs	curl -o a.zip https://h.x/a.zip && python3 -m zipfile -l a.zip
+runs	curl -o a.json https://h.x/a.json && npx prettier --write a.json
+runs	curl -o a.tgz https://h.x/a.tgz && python3 -m tarfile -l a.tgz
+runs	curl -o a.json https://h.x/a.json && python3 -m json.tool a.json b.json --indent 2 && python3 train.py b.json
+runs	aws s3 cp s3://b/a.csv a.csv && python3 train.py a.csv
+runs	aws s3 cp s3://b/a.csv a.csv && python3 nuevo.py
+runs	aws s3 ls s3://b/ && sh build.sh
+
+# Near a file of secrets
+runs	echo '!.env' >> .gitignore
+runs	echo .env.example >> .gitignore
+runs	python3 -c "import requests; print(requests.get('https://h.x').text, open('.env.example').read())"
+
+# A copy of `.claude`, to have it
+runs	cp -r .claude /tmp/bak
+runs	cp .claude/settings.json /tmp/bak/
+
+# Near what asks
+runs	http https://api.example.com/users page==2 X-A:b
+runs	http POST localhost:8000/users name=x
+runs	http POST :8000/users name=x
+runs	http_proxy= curl -d @a.json http://localhost:8000
+runs	no_proxy=localhost curl -d @a.json http://localhost:8000
+runs	git branch -M main
+runs	git clean -fdx -e node_modules -n
+runs	sqlite3 app.db <<'EOF'⏎SELECT 1;⏎EOF
+runs	python3 -c "print('DROP TABLE users')"
+runs	declare -x A=1; git commit -m x
+
+# To look at what Git keeps of a repository changes nothing of it
+runs	cat .git/config
+runs	cat .git/HEAD .git/FETCH_HEAD
+runs	tail -5 .git/logs/HEAD > .atipspec/tmp/log.txt
+runs	cat .git/HEAD > head.txt
+runs	ls -la .git/hooks
+runs	grep -rn fetch .git/logs
+runs	sed -n 1,5p .git/logs/HEAD
+runs	test -d .git/rebase-merge && echo rebase
+runs	cp .git/config /tmp/config.bak
+runs	cp -r .git/hooks scripts/hooks
+runs	cat .git/config && npm run build
+runs	find .git/refs -type f
+runs	find .git/refs -type f -exec cat {} +
+runs	find . -path ./.git -prune -o -name '*.py' -exec sed -i 's/a/b/' {} +
+runs	rsync -a --exclude .git src/ copia/
+runs	sed -i '/.git/d' .dockerignore
+runs	sed -i 's/.git//' README.md
+runs	echo '.git/' >> .dockerignore
+runs	touch .gitignore .gitattributes .github/CODEOWNERS
+runs	mkdir -p .github/workflows
+runs	python3 -c "print(open('.git/HEAD').read())"
+runs	git --git-dir=.git log -1
+runs	git --git-dir .git --work-tree . add -A
+runs	curl -s https://e.example/x/.git/config
+runs	cp a.txt "$(cat .git/HEAD).txt"
+runs	mkdir -p `cat .git/HEAD`
+runs	sed -i "s/REV/$(cat .git/HEAD)/" version.txt
+runs	echo x > "$(cat .git/HEAD).txt"
+runs	rsync -a src/ copia/ --exclude=.git
+runs	rsync -a src/ copia/ --exclude .git
+runs	wget --exclude-directories=.git -r https://e.example/x
+runs	wget --exclude-directories .git -r https://e.example/x
+runs	git config remote.origin.url
+runs	git config get remote.origin.url
+runs	git config --get-regexp 'remote\..*\.url'
+runs	git config remote.origin.prune true
+runs	git log --output=out.txt -- .git
+runs	git --git-dir=.git diff --output=d.patch

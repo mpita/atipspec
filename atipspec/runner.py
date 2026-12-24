@@ -88,9 +88,6 @@ def _lock(project):
 
 
 def run_delivery(project, slug, *, resume=False, retry_interrupted=False, budget=900, timeout=300, max_rounds=None):
-    from .trust import selected_policy
-    if selected_policy(project) or project.trust_required:
-        raise AtipSpecError("This runner uses local proposal approval; use the organization's protected workflow with an external trust policy")
     if not POSIX:
         raise AtipSpecError(UNSUPPORTED)
     # Each correction is reviewed again: the first review leaves review_rounds less one.

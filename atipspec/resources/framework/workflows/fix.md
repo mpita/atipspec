@@ -49,8 +49,7 @@ tomorrow, and you change nothing the defect does not require.
 9. Run `atipspec review <slug>` and give the packet to a reviewer in an
    isolated session, as the review workflow says for the delivery's risk.
 10. Present `atipspec report <slug>` for result acceptance, then
-    `atipspec deliver <slug>`. With an external trust policy, follow its
-    authenticated procedure instead.
+    `atipspec deliver <slug>`.
 
 A fix created before 0.3.0 (no `schema: 2` in its `spec.md`) keeps its
 embedded requirement and its spec approval: present `atipspec proposal

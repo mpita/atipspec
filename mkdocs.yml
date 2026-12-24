@@ -1,14 +1,18 @@
 site_name: AtipSpec
-site_description: Spec-driven delivery for LLM coding clients, with a deterministic gate.
+site_description: Talk to your coding assistant; AtipSpec records what you agreed, asks before risky actions and checks the tests.
 site_url: https://mpita.github.io/atipspec/
 repo_url: https://github.com/mpita/atipspec
 repo_name: mpita/atipspec
 edit_uri: edit/main/docs/
 copyright: AtipSpec
 
+validation:
+  anchors: warn
+
 theme:
   name: material
   language: en
+  font: false
   icon:
     repo: fontawesome/brands/github
   features:
@@ -23,20 +27,27 @@ theme:
     - content.tabs.link
     - toc.follow
   palette:
+    - media: "(prefers-color-scheme)"
+      toggle:
+        icon: material/brightness-auto
+        name: Switch to light mode
     - media: "(prefers-color-scheme: light)"
       scheme: default
-      primary: teal
-      accent: indigo
+      primary: custom
+      accent: custom
       toggle:
         icon: material/weather-night
         name: Switch to dark mode
     - media: "(prefers-color-scheme: dark)"
       scheme: slate
-      primary: teal
-      accent: indigo
+      primary: custom
+      accent: custom
       toggle:
         icon: material/weather-sunny
-        name: Switch to light mode
+        name: Follow the system
+
+extra_css:
+  - assets/extra.css
 
 plugins:
   - search
@@ -52,49 +63,115 @@ plugins:
         - locale: es
           name: Español
           build: true
+          theme:
+            palette:
+              - toggle:
+                  name: Cambiar al modo claro
+              - toggle:
+                  name: Cambiar al modo oscuro
+              - toggle:
+                  name: Seguir al sistema
           nav_translations:
             Home: Inicio
-            Start here: Empieza aquí
-            Installation: Instalación
-            Quick start: Primeros pasos
+            Start: Empezar
+            Install once: Instalar una vez
+            First change: Primer cambio
+            First feature: Primera funcionalidad
+            Talk: Trabajar hablando
+            Ask for a change: Pedir un cambio
+            Agree a specification: Acordar una especificación
+            Fix a bug: Corregir un fallo
+            Stop and come back: Dejar y retomar
+            Change the subject: Cambiar de tema
+            You decide: Lo que decides tú
+            What you are asked: Qué se te pregunta
+            Approve and reject: Aprobar y rechazar
+            Quality: Calidad
+            Tests: Pruebas
+            Review and security: Revisión y seguridad
+            Living specifications: Especificaciones vivas
+            Operate: Día a día
+            Dashboard: Tablero
+            Teams and repositories: Equipos y repositorios
+            Configure: Configurar
+            If something fails: Si algo falla
+            Reference: Referencia
+            CLI: CLI
+            Files: Archivos
+            Configuration: Configuración
+            Clients: Clientes
+            Guided delivery: Entrega guiada
             How it works: Cómo funciona
             The flow: El flujo
-            Clients: Clientes
             Teams and scale: Equipos y escala
-            Enterprise acceptance: Aceptación empresarial
-            Reference: Referencia
             Contract rules: Reglas del contrato
             Writing criteria: Escribir criterios
             Artifacts: Artefactos
-            Configuration: Configuración
             Project layout: Estructura del proyecto
             Execution adapter: Adaptador de ejecución
             Legacy deliveries: Entregas antiguas
-            guided delivery: entrega guiada
+            Limits: Límites
+            What it does not guarantee: Qué no garantiza
+            Privacy: Privacidad
+            End to end: De principio a fin
+            Project: Proyecto
             Design: Diseño
             Contributing: Contribuir
         - locale: pt
           name: Português
           build: true
+          theme:
+            palette:
+              - toggle:
+                  name: Mudar para o modo claro
+              - toggle:
+                  name: Mudar para o modo escuro
+              - toggle:
+                  name: Seguir o sistema
           nav_translations:
             Home: Início
-            Start here: Comece aqui
-            Installation: Instalação
-            Quick start: Primeiros passos
+            Start: Começar
+            Install once: Instalar uma vez
+            First change: Primeira mudança
+            First feature: Primeira funcionalidade
+            Talk: Conversar
+            Ask for a change: Pedir uma mudança
+            Agree a specification: Concordar uma especificação
+            Fix a bug: Corrigir um bug
+            Stop and come back: Parar e retomar
+            Change the subject: Mudar de assunto
+            You decide: O que você decide
+            What you are asked: O que perguntam
+            Approve and reject: Aprovar e rejeitar
+            Quality: Qualidade
+            Tests: Testes
+            Review and security: Revisão e segurança
+            Living specifications: Especificações vivas
+            Operate: Dia a dia
+            Dashboard: Painel
+            Teams and repositories: Equipes e repositórios
+            Configure: Configurar
+            If something fails: Se algo falhar
+            Reference: Referência
+            CLI: CLI
+            Files: Arquivos
+            Configuration: Configuração
+            Clients: Clientes
+            Guided delivery: Entrega guiada
             How it works: Como funciona
             The flow: O fluxo
-            Clients: Clientes
             Teams and scale: Equipes e escala
-            Enterprise acceptance: Aceitação empresarial
-            Reference: Referência
             Contract rules: Regras do contrato
             Writing criteria: Escrever critérios
             Artifacts: Artefatos
-            Configuration: Configuração
             Project layout: Estrutura do projeto
             Execution adapter: Adaptador de execução
             Legacy deliveries: Entregas antigas
-            guided delivery: entrega guiada
+            Limits: Limites
+            What it does not guarantee: O que não é garantido
+            Privacy: Privacidade
+            End to end: Do começo ao fim
+            Project: Projeto
             Design: Design
             Contributing: Contribuir
 
@@ -106,6 +183,9 @@ markdown_extensions:
   - toc:
       permalink: true
   - pymdownx.details
+  - pymdownx.emoji:
+      emoji_index: !!python/name:material.extensions.emoji.twemoji
+      emoji_generator: !!python/name:material.extensions.emoji.to_svg
   - pymdownx.highlight:
       anchor_linenums: true
   - pymdownx.inlinehilite
@@ -121,33 +201,56 @@ markdown_extensions:
 
 nav:
   - Home: index.md
-  - Start here:
-      - Installation: getting-started/installation.md
-      - Quick start: getting-started/quick-start.md
-      - How it works: getting-started/how-it-works.md
-  - The flow:
-      - flow/index.md
-      - guided delivery: flow/guided.md
-      - explore: flow/explore.md
-      - spec: flow/spec.md
-      - fix: flow/fix.md
-      - plan: flow/plan.md
-      - build: flow/build.md
-      - review: flow/review.md
-      - deliver: flow/deliver.md
-      - contract: flow/contract.md
-      - curate: flow/curate.md
-  - Clients: clients.md
-  - Teams and scale: teams.md
-  - Enterprise acceptance: enterprise.md
+  - Start:
+      - Install once: getting-started/installation.md
+      - First change: getting-started/quick-start.md
+      - First feature: getting-started/first-feature.md
+  - Talk:
+      - Ask for a change: work/change.md
+      - Agree a specification: work/specification.md
+      - Fix a bug: work/bug.md
+      - Stop and come back: work/resume.md
+      - Change the subject: work/other-topic.md
+  - You decide:
+      - What you are asked: decide/questions.md
+      - Approve and reject: decide/approve.md
+  - Quality:
+      - Tests: quality/tests.md
+      - Review and security: quality/review.md
+      - Living specifications: quality/specs.md
+  - Operate:
+      - Dashboard: dashboard.md
+      - Teams and repositories: repositories.md
+      - Configure: configure.md
+      - If something fails: troubleshooting.md
   - Reference:
       - CLI: reference/cli.md
-      - Artifacts: reference/artifacts.md
-      - Contract rules: reference/contract-rules.md
-      - Writing criteria: reference/spec-quality.md
+      - Files: reference/files.md
       - Configuration: reference/configuration.md
-      - Project layout: reference/layout.md
-      - Execution adapter: reference/execution-adapter.md
-      - Legacy deliveries: reference/legacy.md
-  - Design: design.md
-  - Contributing: contributing.md
+      - Clients: clients.md
+      - Guided delivery:
+          - flow/index.md
+          - How it works: getting-started/how-it-works.md
+          - End to end: flow/guided.md
+          - explore: flow/explore.md
+          - spec: flow/spec.md
+          - fix: flow/fix.md
+          - plan: flow/plan.md
+          - build: flow/build.md
+          - review: flow/review.md
+          - deliver: flow/deliver.md
+          - contract: flow/contract.md
+          - curate: flow/curate.md
+          - Teams and scale: teams.md
+          - Contract rules: reference/contract-rules.md
+          - Writing criteria: reference/spec-quality.md
+          - Artifacts: reference/artifacts.md
+          - Project layout: reference/layout.md
+          - Execution adapter: reference/execution-adapter.md
+          - Legacy deliveries: reference/legacy.md
+  - Limits:
+      - What it does not guarantee: limits.md
+      - Privacy: privacy.md
+  - Project:
+      - Design: design.md
+      - Contributing: contributing.md

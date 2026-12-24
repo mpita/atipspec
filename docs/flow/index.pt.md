@@ -19,6 +19,8 @@ flowchart TB
     K[curate] -. mantém a visão geral, o glossário e as specs pequenos .-> delivery
 ```
 
+Uma entrega passa por explore, spec, plan, build, review e deliver; `contract` e `curate` a atravessam.
+
 | Fase | O que dizer ao seu cliente | Produz | Quem decide |
 | --- | --- | --- | --- |
 | [explore](explore.md) | `/atipspec-explore <slug>: <idea>` | `brief.md` | você: faça a spec, reduza o escopo ou descarte |
@@ -45,7 +47,7 @@ passo e quem o resolve.
 | `atipspec plan <slug>` | entregas guiadas: cenários completos sem um achado de especificação bloqueante (os achados estritos bloqueiam com `strict_criteria: true`), uma intenção declarada, seções de fora do escopo e de qualidade decididas (para um fix, seu defeito declarado e os requisitos que ele corrige listados), e nenhuma pergunta em aberto; entregas antigas: a spec está aceita para seu conteúdo atual (`atipspec accept <slug> spec --code <code>`) |
 | `atipspec build <slug>` | entregas guiadas: a proposta atual está aceita (`atipspec accept <slug> proposal --code <code>`); entregas antigas: um plano com tarefas e sem erros de plano, aceito com `atipspec accept <slug> plan --code <code>` quando `approve_plan` está ativo. Ele nomeia a próxima tarefa |
 | `atipspec review <slug>` | toda tarefa registrada com `task-done` (ou, em uma entrega antiga, um marcador de commit), evidência atualizada, nenhuma violação do contrato, revisões restantes (`review_rounds`, contando a primeira); só então ele escreve o pacote |
-| `atipspec deliver <slug>` | o portão está verde e sua aceitação do resultado atual está registrada (`atipspec accept <slug> result --code <code>`); com uma política de confiança, o portão confiável está `verified` |
+| `atipspec deliver <slug>` | o portão está verde e sua aceitação do resultado atual está registrada (`atipspec accept <slug> result --code <code>`) |
 | `atipspec contract`, `atipspec curate` | nada |
 | `atipspec ship <slug>` | a entrega existe; imprime a próxima fase em que entrar |
 

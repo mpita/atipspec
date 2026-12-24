@@ -9,8 +9,10 @@ from .specs import load_spec
 from pathlib import Path
 
 from .context import decisions_for
-from .delivery import load_evidence, parse_plan, parse_spec
+from .delivery import load_evidence, parse_plan
+from .gitrepo import Git
 from .project import Project, template
+from .trust import read_regular
 
 MAX_UNTRACKED_BYTES = 64_000
 MAX_UNTRACKED_TOTAL = 400_000
@@ -19,6 +21,21 @@ MAX_DIFF_BYTES = 200_000    # the packet's diff, and the dossier's
 
 def _read(path: Path) -> str:
     return path.read_text(encoding="utf-8") if path.is_file() else ""
+
+
+def shown(root: Path, names: dict[str, str | None]) -> list[str]:
+    """The change of each of these files since the commit given with it, and the whole of those that Git does not have."""
+    git, since = Git(root), {}
+    for name, base in names.items() if git.available else ():
+        base = base if base and git.rev_exists(base) else None
+        if git.tracks(name) or base and git.exists_at(base, name):
+            since.setdefault(base, []).append(name)
+    diffs = [git.diff(base, exclude=(), only=tuple(old)).rstrip() for base, old in since.items()]
+    for name in names:
+        if not any(name in old for old in since.values()):
+            text = read_regular(root / name).decode("utf-8", "replace") if (root / name).is_file() else ""
+            diffs.append(f"+++ {name} (whole file)\n" + "\n".join("+" + line for line in text.split("\n")))
+    return diffs
 
 
 def build_packet(project: Project, slug: str) -> str:
@@ -93,9 +110,7 @@ def build_packet(project: Project, slug: str) -> str:
             label = f"base {base[:12]}"
         from .check import outside_scope, touched_files
         from .integration import brought_paths
-        from .trust import selected_policy
-        found, brought, rebased = (brought_paths(project, slug, base, selected_policy(project)) if base
-                                   else (None, set(), set()))
+        found, brought, rebased = brought_paths(project, slug, base) if base else (None, set(), set())
         touched = sorted(set(touched_files(project, base)) - brought | rebased)
         stray = outside_scope(plan, touched, project, base)
         if brought:

@@ -1,0 +1,753 @@
+"""Two local databases: a rebuildable index and a persistent operational state.
+
+``index.db`` holds only derived data (files, graph nodes and edges, search, cache,
+snapshot metadata) and can be deleted or rebuilt at any time. ``state.db`` holds
+what cannot be regenerated from the sources: tasks, sessions, turns, events,
+reservations, idempotency receipts, sealed-record registry and approvals. The
+state database is attached to every connection as schema ``state``. A commit is
+atomic per file: a power loss can leave the index behind, and a refresh repairs it.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import sqlite3
+from contextlib import closing, contextmanager, suppress
+from contextvars import ContextVar
+from datetime import UTC, datetime
+from uuid import uuid4
+
+from ..errors import AtipSpecError
+from ..trust import date_time, timestamp
+from .workspace import Workspace, local, require
+
+INDEX = ".atipspec/index.db"
+STATE = ".atipspec/state.db"
+SIDECARS = ("", "-wal", "-shm", "-journal")
+
+# Index schemas 1..3 (0.3.x and earlier iterations) also held operational tables.
+LEGACY_INDEX = (
+    """
+    CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    CREATE TABLE files(id TEXT PRIMARY KEY, repo TEXT, path TEXT, sha TEXT, stamp TEXT, revision TEXT, issue TEXT);
+    CREATE UNIQUE INDEX location ON files(repo, path);
+    CREATE TABLE nodes(id TEXT PRIMARY KEY, owner TEXT, kind TEXT, state TEXT, scope TEXT,
+                       title TEXT, body TEXT, payload TEXT);
+    CREATE INDEX owned ON nodes(owner);
+    CREATE INDEX by_kind ON nodes(state,kind,scope);
+    CREATE TABLE edges(owner TEXT, source TEXT, target TEXT, type TEXT, provenance TEXT,
+                       revision TEXT, confidence REAL, verified INTEGER,
+                       PRIMARY KEY(owner,source,target,type));
+    CREATE INDEX outbound ON edges(source,type,target);
+    CREATE INDEX inbound ON edges(target,type,source);
+    """,
+    """
+    CREATE TABLE events(seq INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT, topic TEXT, metrics TEXT);
+    CREATE TABLE cache(key TEXT PRIMARY KEY, refs TEXT);
+    """,
+    """
+    ALTER TABLE events ADD COLUMN id TEXT;
+    ALTER TABLE events ADD COLUMN workspace TEXT;
+    ALTER TABLE events ADD COLUMN task_id TEXT;
+    ALTER TABLE events ADD COLUMN execution TEXT;
+    ALTER TABLE events ADD COLUMN provider TEXT;
+    ALTER TABLE events ADD COLUMN source TEXT DEFAULT 'engine';
+    ALTER TABLE events ADD COLUMN confidence TEXT DEFAULT 'UNKNOWN';
+    UPDATE events SET id=lower(hex(randomblob(16)));
+    CREATE UNIQUE INDEX event_id ON events(id);
+    CREATE INDEX event_time ON events(at);
+    CREATE INDEX task_events ON events(task_id,seq);
+    CREATE TABLE tasks(id TEXT PRIMARY KEY,execution TEXT UNIQUE,session TEXT,provider TEXT,
+                       status TEXT, updated TEXT,version INTEGER,body TEXT);
+    CREATE INDEX task_session ON tasks(provider,session,updated);
+    CREATE INDEX task_state ON tasks(status,updated);
+    CREATE TABLE agents(provider TEXT,session TEXT,task_id TEXT,phase TEXT,updated TEXT,status TEXT,
+                        PRIMARY KEY(provider,session));
+    CREATE TABLE reservations(path TEXT PRIMARY KEY, task_id TEXT, sha TEXT);
+    CREATE INDEX task_locks ON reservations(task_id);
+    CREATE TABLE receipts(key TEXT PRIMARY KEY, result TEXT, at TEXT);
+    """,
+)
+INDEX_VERSION = 4
+OPERATIONAL = ("events", "tasks", "agents", "reservations", "receipts")
+INDEX_SCHEMA = LEGACY_INDEX[0] + "CREATE TABLE cache(key TEXT PRIMARY KEY, refs TEXT);"
+# ``{s}`` is the schema prefix of the attached state database.
+STATE_MIGRATIONS = (
+    """
+    CREATE TABLE {s}events(seq INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT, topic TEXT, metrics TEXT,
+                           id TEXT, workspace TEXT, task_id TEXT, execution TEXT, provider TEXT,
+                           source TEXT DEFAULT 'engine', confidence TEXT DEFAULT 'UNKNOWN', session TEXT);
+    CREATE UNIQUE INDEX {s}event_id ON events(id);
+    CREATE INDEX {s}event_time ON events(at);
+    CREATE INDEX {s}task_events ON events(task_id,seq);
+    CREATE TABLE {s}tasks(id TEXT PRIMARY KEY, execution TEXT UNIQUE, session TEXT, provider TEXT,
+                          status TEXT, updated TEXT, version INTEGER, body TEXT);
+    CREATE INDEX {s}task_session ON tasks(provider,session,updated);
+    CREATE INDEX {s}task_state ON tasks(status,updated);
+    CREATE TABLE {s}agents(provider TEXT, session TEXT, task_id TEXT, phase TEXT, updated TEXT, status TEXT,
+                           started TEXT, turns INTEGER DEFAULT 0, turn TEXT, delivered TEXT,
+                           PRIMARY KEY(provider,session));
+    CREATE TABLE {s}turns(id TEXT PRIMARY KEY, provider TEXT, session TEXT, task_id TEXT, started TEXT,
+                          ended TEXT, status TEXT, summary TEXT);
+    CREATE INDEX {s}session_turns ON turns(provider,session,started);
+    CREATE INDEX {s}task_turns ON turns(task_id,started);
+    CREATE TABLE {s}reservations(path TEXT PRIMARY KEY, task_id TEXT, sha TEXT);
+    CREATE INDEX {s}task_locks ON reservations(task_id);
+    CREATE TABLE {s}receipts(key TEXT PRIMARY KEY, result TEXT, at TEXT);
+    CREATE TABLE {s}records(id TEXT PRIMARY KEY, kind TEXT, task_id TEXT, at TEXT, result TEXT, path TEXT);
+    CREATE INDEX {s}record_kind ON records(kind, at);
+    CREATE INDEX {s}record_task ON records(task_id, at);
+    CREATE TABLE {s}approvals(id TEXT PRIMARY KEY, task_id TEXT, action TEXT, subject TEXT, approver TEXT,
+                              requester TEXT, policy TEXT, created TEXT, expires TEXT, status TEXT, body TEXT);
+    CREATE INDEX {s}task_approvals ON approvals(task_id, created);
+    """,
+    # Approvals are human decisions on a task's action and files (no signatures or digests).
+    """
+    ALTER TABLE {s}approvals ADD COLUMN files TEXT;
+    ALTER TABLE {s}approvals ADD COLUMN decision TEXT;
+    ALTER TABLE {s}approvals ADD COLUMN note TEXT;
+    """,
+)
+
+
+class Told(AtipSpecError):
+    """Its text names no path: the client can read it."""
+
+
+class CorruptIndex(AtipSpecError):
+    """Only explicit rebuilds may set a damaged local index aside."""
+
+    def __init__(self):
+        super().__init__("Damaged index. Close clients and run atipspec index --rebuild "
+                         "to preserve the damaged files and regenerate it. Tasks and evidence are kept.")
+
+
+class CorruptState(AtipSpecError):
+    """Operational state is not regenerable. Never move it aside automatically."""
+
+
+def _paths(ws: Workspace, name: str):
+    return [local(ws.root, name + suffix) for suffix in SIDECARS]
+
+
+def preserve_corrupt_index(ws: Workspace):
+    """Move only the derived index aside. The state database is never touched."""
+    target = local(ws.root, ".atipspec/tmp/damaged-index-" + uuid4().hex)
+    target.mkdir(parents=True)
+    for path in _paths(ws, INDEX):
+        if path.is_file():
+            path.rename(target / path.name)
+    return target.relative_to(ws.root).as_posix()
+
+
+def backup_legacy(ws: Workspace, db, version):
+    """Copy an index written by an earlier version before migrating its operational rows."""
+    folder = local(ws.root, ".atipspec/tmp/pre-migration")
+    folder.mkdir(parents=True, exist_ok=True)
+    target = folder / f"index-v{version}-{uuid4().hex[:8]}.db"
+    with closing(sqlite3.connect(target)) as copy:
+        db.backup(copy, name="main")
+    return target
+
+
+def _read_only(path):
+    """A read-only SQLite URI that is valid for any absolute path, Windows drive letters included."""
+    return path.resolve().as_uri() + "?mode=ro"
+
+
+def pending_migration(ws: Workspace):
+    """Read-only preflight: what the next connection would migrate."""
+    path = local(ws.root, INDEX)
+    if not path.is_file():
+        return None
+    try:
+        with closing(sqlite3.connect(_read_only(path), uri=True, timeout=5)) as probe:
+            version = probe.execute("PRAGMA user_version").fetchone()[0]
+            tables = {r[0] for r in probe.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    except sqlite3.DatabaseError:
+        return {"index": "damaged"}
+    if version >= INDEX_VERSION:
+        return None
+    return {
+        "index_schema": version,
+        "target_schema": INDEX_VERSION,
+        "operational_tables": sorted(tables & set(OPERATIONAL)),
+        "backup": ".atipspec/tmp/pre-migration/",
+    }
+
+
+def damaged(ws: Workspace) -> list[str]:
+    """Name the database files whose pages fail an integrity check (read-only)."""
+    result = []
+    for name in (INDEX, STATE):
+        path = local(ws.root, name)
+        if not path.is_file():
+            continue
+        result.append(name)
+        # Closed explicitly even when the check fails: on Windows an open handle stops the
+        # damaged file from being moved aside by index --rebuild.
+        with suppress(sqlite3.DatabaseError), closing(sqlite3.connect(_read_only(path), uri=True, timeout=5)) as probe:
+            if probe.execute("PRAGMA quick_check").fetchone()[0] == "ok":
+                result.remove(name)
+    return result
+
+
+_created: ContextVar[list | None] = ContextVar("created_files", default=None)
+
+
+def created(path):
+    """Register a file published inside the current transaction: rolling back removes it as well,
+    so a failed operation leaves no sealed record that the database does not know."""
+    files = _created.get()
+    if files is not None:
+        files.append(path)
+
+
+def _discard(files, keep=0):
+    while len(files) > keep:
+        files.pop().unlink(missing_ok=True)
+
+
+@contextmanager
+def transaction(db, *, write=False):
+    if db.in_transaction:
+        # A verification may refresh the projection while a coordinator owns the writer.
+        point = "sp_" + uuid4().hex
+        files = _created.get()
+        known = len(files) if files is not None else 0
+        db.execute(f"SAVEPOINT {point}")
+        try:
+            yield
+        except BaseException:
+            db.execute(f"ROLLBACK TO {point}")
+            if files is not None:
+                _discard(files, known)
+            raise
+        finally:
+            db.execute(f"RELEASE {point}")
+        return
+    db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+    files = []
+    token = _created.set(files)
+    try:
+        yield
+        db.commit()
+    except BaseException:
+        db.rollback()
+        _discard(files)
+        raise
+    finally:
+        _created.reset(token)
+
+
+def get(db, key, default=None):
+    row = db.execute("SELECT value FROM main.meta WHERE key=?", (key,)).fetchone()
+    try:
+        return json.loads(row[0]) if row else default
+    except (TypeError, ValueError):
+        raise CorruptIndex from None
+
+
+def put(db, key, value):
+    db.execute("INSERT INTO main.meta VALUES (?,?) ON CONFLICT DO UPDATE SET value=excluded.value "
+               "WHERE value!=excluded.value", (key, json.dumps(value, sort_keys=True)))
+
+
+def fts_available(db):
+    try:
+        db.execute("CREATE VIRTUAL TABLE temp.test_fts USING fts5(body)")
+        db.execute("DROP TABLE temp.test_fts")
+        return True
+    except sqlite3.OperationalError as exc:
+        if "no such module" not in str(exc):
+            raise
+        return False
+
+
+def _script(db, sql: str):
+    for statement in sql.split(";"):
+        if statement.strip():
+            db.execute(statement)
+
+
+def _tables(db, schema):
+    return {row[0] for row in db.execute(f"SELECT name FROM {schema}.sqlite_master WHERE type='table'")}
+
+
+def migrate_state(db):
+    version = db.execute("PRAGMA state.user_version").fetchone()[0]
+    require(version <= len(STATE_MIGRATIONS), "Newer state schema. Upgrade AtipSpec.")
+    if not version:
+        require(not _tables(db, "state"), "Refusing to overwrite an unrecognized state database")
+    for step in STATE_MIGRATIONS[version:]:
+        _script(db, step.format(s="state."))
+    db.execute(f"PRAGMA state.user_version={len(STATE_MIGRATIONS)}")
+
+
+def migrate(db):
+    """Bring the derived index to the current schema, moving legacy operational rows out of it."""
+    version = db.execute("PRAGMA main.user_version").fetchone()[0]
+    require(version <= INDEX_VERSION, "Newer index schema. Upgrade AtipSpec.")
+    if not version:
+        require(not _tables(db, "main"), "Refusing to overwrite an unrecognized database")
+        _script(db, INDEX_SCHEMA)
+    elif version < INDEX_VERSION:
+        for step in LEGACY_INDEX[version:]:
+            _script(db, step)
+        moved = {}
+        for table in OPERATIONAL:
+            moved[table] = db.execute(f"SELECT count(*) FROM main.{table}").fetchone()[0]
+            names = ",".join(row[1] for row in db.execute(f"PRAGMA main.table_info({table})"))
+            db.execute(f"INSERT OR IGNORE INTO state.{table}({names}) SELECT {names} FROM main.{table}")
+            db.execute(f"DROP TABLE main.{table}")
+        for old, new in LEGACY_STATUS.items():
+            db.execute("UPDATE state.tasks SET status=? WHERE status=?", (new, old))
+        put(db, "migrated_operational_state", moved)
+    db.execute(f"PRAGMA main.user_version={INDEX_VERSION}")
+    if fts_available(db):
+        if not get(db, "fts"):
+            db.execute("CREATE VIRTUAL TABLE IF NOT EXISTS main.search USING fts5(id,title,body)")
+            db.execute("DELETE FROM main.search")
+            db.execute("INSERT INTO main.search(rowid,id,title,body) SELECT rowid,id,title,body FROM main.nodes")
+            put(db, "fts", True)
+    elif get(db, "fts") is not False:
+        put(db, "fts", False)
+
+
+def _safe(ws: Workspace):
+    for name in (INDEX, STATE):
+        for target in _paths(ws, name):
+            require(not target.exists() or (target.is_file() and target.stat().st_nlink == 1), "Unsafe database path")
+
+
+def _current(db):
+    return (
+        db.execute("PRAGMA main.user_version").fetchone()[0] == INDEX_VERSION
+        and db.execute("PRAGMA state.user_version").fetchone()[0] == len(STATE_MIGRATIONS)
+        and get(db, "fts") == fts_available(db)
+    )
+
+
+def _private(ws: Workspace):
+    """Operational state (the first line of prompts, decisions, events) is readable by its owner only."""
+    if os.name != "posix":
+        return
+    for name in (INDEX, STATE):
+        for path in _paths(ws, name):
+            if path.is_file() and path.stat().st_mode & 0o077:
+                os.chmod(path, 0o600)
+    for folder in (".atipspec/state", ".atipspec/tmp"):
+        path = local(ws.root, folder)
+        if path.is_dir() and path.stat().st_mode & 0o077:
+            os.chmod(path, 0o700)
+
+
+@contextmanager
+def connect(ws: Workspace):
+    _safe(ws)
+    db = sqlite3.connect(local(ws.root, INDEX), timeout=5, isolation_level=None)
+    db.row_factory = sqlite3.Row
+    try:
+        db.execute("PRAGMA temp_store=MEMORY")
+        db.execute("PRAGMA trusted_schema=OFF")
+        db.execute("ATTACH DATABASE ? AS state", (str(local(ws.root, STATE)),))
+        db.execute("PRAGMA main.journal_mode=WAL")
+        db.execute("PRAGMA state.journal_mode=WAL")
+        _private(ws)
+        legacy = db.execute("PRAGMA main.user_version").fetchone()[0]
+        if 0 < legacy < INDEX_VERSION:
+            backup_legacy(ws, db, legacy)
+        if not _current(db):
+            with transaction(db, write=True):
+                migrate_state(db)
+                migrate(db)
+        with event_scope(
+            workspace=ws.config["id"],
+            retention=ws.config.get("retention", 1000),
+            idle_seconds=ws.config.get("idle_seconds", 120),
+            budgets=ws.config.get("budgets", {}),
+        ):
+            yield db
+    except sqlite3.Error as exc:
+        if getattr(exc, "sqlite_errorcode", 0) & 255 in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB):
+            db.close()
+            broken = damaged(ws)
+            if STATE in broken:
+                raise CorruptState(
+                    "Damaged operational state (.atipspec/state.db). Close clients, copy state.db and its "
+                    "sidecars aside, and restore from a backup. It is never rebuilt automatically."
+                ) from exc
+            raise CorruptIndex from exc
+        if getattr(exc, "sqlite_errorcode", 0) & 255 in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+            raise Told("AtipSpec is busy with another command, try again.") from exc
+        raise AtipSpecError(
+            f"Local index: {exc}. Retry if busy. For corruption run atipspec doctor, "
+            "then atipspec index --rebuild."
+        ) from exc
+    finally:
+        db.close()
+
+
+_context: ContextVar[dict] = ContextVar("event_scope")
+HIDDEN = r"(?!\[(?:\d+ characters hidden|redacted)\])"
+SECRET = re.compile(
+    r"(?i)(?:(?<![\w-])(?=[\w-]*?(?:password|passwd|secret|api[-_]?key|access[-_]?key|token|authorization|credential))"
+    rf"[\w-]++\s*[:=]\s*{HIDDEN}"
+    rf"(?:bearer\s+)?{HIDDEN}\S+|\bbearer\s+{HIDDEN}\S+|(?:sk-|ghp_|github_pat_|AKIA|AIza)[\w.-]{{8,}}|"
+    rf"(?<!\w)\w+://[^\s/]+:{HIDDEN}[^\s/]+@|-----BEGIN [^\n]*PRIVATE KEY-----.*)",
+    re.DOTALL,
+)
+# In a command each pattern takes the secret (`v`) and nothing that a shell reads as more of the line: what a
+# person approves is everything but the secret.
+_SECRET_NAME = r"(?:password|passwd|passphrase|secret|api[-_]?key|access[-_]?key|private[-_]?key|token|credential|(?<![a-z])pass(?![a-z])|_pwd(?![a-z]))"
+_BARE = r"""[^\s;|&<>()`'"$\\\[{},]"""
+_VALUE = rf"""{HIDDEN}(?:'(?P<q>[^']+)'|"(?P<d>[^"$`\\]+)"|(?P<v>{_BARE}+))"""
+_REST = r"[^;|&\n]{0,400}?"  # more of the same command
+COMMAND_SECRETS = [re.compile(pattern, re.IGNORECASE if flags else 0) for pattern, flags in (
+    # A short word that could be the path of a program stays.
+    (r"-----BEGIN [A-Z ]*PRIVATE KEY-----(?:\s|\\n)*(?P<v>(?:(?:[A-Za-z0-9+=][A-Za-z0-9+/=]{39}|/[A-Za-z0-9+/=]{59})[A-Za-z0-9+/=]*"
+     r"(?:\s|\\n)+)*(?:[A-Za-z0-9+=][A-Za-z0-9+/=]*(?=(?:\s|\\n)*-----END))?)", 0),
+    # `NAME= command` runs the command: a value starts right after the sign.
+    (rf"(?<![\w-])(?=[\w-]*{_SECRET_NAME}(?!s\b))(?P<name>[\w-]++)[\"']?(?:\s*:\s*|=|\s*=\s*(?=[\"']))" + _VALUE, 1),
+    # JSON inside double quotes.
+    (rf"\\\"[\w-]*{_SECRET_NAME}[\w-]*\\\"\s*:\s*\\\"{HIDDEN}(?P<v>[^\"\\$`]+)\\\"", 1),
+    (rf"\bgh\s+secret\s+set\b{_REST}\s(?:-b|--body)[\s=]*" + _VALUE, 0),
+    (r"(?<![\w-])(?P<v>eyJ[\w-]{8,}\.[\w-]{8,}(?:\.[\w-]*)?)", 0),
+    (rf"(?<![\w-])--?[\w-]*{_SECRET_NAME}\s+(?!-)" + _VALUE, 1),
+    (rf"\bauthorization[\"']?(?:\s*:\s*|=)[\"']?(?:(?:bearer|basic|token|digest)\s+)?{HIDDEN}(?P<v>{_BARE}+)", 1),
+    (rf"\bbearer\s+{HIDDEN}(?P<v>{_BARE}+)", 1),
+    (r"(?<![\w-])(?P<v>(?:sk-|gh[op]_|github_pat_|glpat-|xox[a-z]-|AKIA|AIza|[sr]k_(?:live|test)_|whsec_)[\w.-]{8,})", 0),
+    (rf"(?<!\w)\w+://[^\s/:@]*:{HIDDEN}(?P<v>[^\s/@;|&<>()`'\"$\\]+)@", 0),
+    (rf"\b(?:mysql\w*|mariadb[\w-]*)\b{_REST}\s-p" + _VALUE, 0),
+    (rf"\b(?:sshpass|(?:docker|podman|buildah|helm|skopeo|oras)\s{_REST}\blogin)\b{_REST}\s-p\s*" + _VALUE, 0),
+    (rf"\bredis-cli\b{_REST}\s-a\s*" + _VALUE, 0),
+    (rf"\bcurl\b{_REST}\s(?:-\w*u|--user|--proxy-user)[\s=]*[\"']?[^\s:;|&\"'$`]+:{HIDDEN}(?P<v>{_BARE}+)", 0),
+)]
+SYNTAX = re.compile(r"[;|&<>()`\n]")
+
+
+def _quote_opens(line, at):
+    """Whether the quote at this place opens a text. After a substitution or a document it is not certain."""
+    before, quote = line[:at], ""
+    if re.search(r"\$\(|`|<<|\$'|#", before):
+        return False
+    for match in re.finditer(r"\\.|['\"]", before, re.DOTALL):
+        if not quote and match[0] in "'\"":
+            quote = match[0]
+        elif match[0] == quote or (quote == "'" and match[0] == "\\'"):
+            quote = ""
+    return not quote
+
+
+def _hide(value: str, mark):
+    """``value`` with ``mark(secret)`` in the place of each secret that a command gives."""
+    for pattern in COMMAND_SECRETS:
+        def replaced(match, line=value):
+            found = match.groupdict()
+            group = next((g for g in ("v", "q", "d") if found.get(g)), None)
+            if not group:
+                return match[0]
+            if group in "qd" and SYNTAX.search(match[group]) and not _quote_opens(line, match.start(group) - 1):
+                return match[0]  # the quote may end a text, and what follows be more of the line
+            if re.search(r"[\s$]", match[group]) and found.get("name") and re.search(
+                    (r"" if SYNTAX.search(match[group]) else
+                     r"(?:(?:^|[;&|(\n`])\s*|\beval\b[^;|&\n]*|sh\s+-\w*c\b[^;|&\n]*|<<<\s*)[\"']*")
+                    + rf"\$\{{?{re.escape(found['name'])}\b", line):
+                return match[0]  # it is used later in the line and may run: it is code, whatever its name
+            start, end = (n - match.start() for n in match.span(group))
+            return match[0][:start] + mark(match[group]) + match[0][end:]
+
+        value = pattern.sub(replaced, value)
+    return value
+
+
+def printable(value: str, limit=None):
+    return "".join(c if c.isprintable() else " " for c in value)[:limit]
+
+
+def clean_text(value: str, limit=320):
+    """Bound untrusted text and remove control characters before terminal or log output."""
+    return printable(_hide(SECRET.sub("[redacted]", value), lambda _: "[redacted]"), limit)
+
+
+def clean_command(value: str):
+    """A command line for a person who decides on it: without its secrets, saying how much is hidden, and
+    with nothing pushed out of sight by spaces."""
+    text = _hide(value, lambda secret: f"[{len(secret)} characters hidden]")
+    text = printable(re.sub(r"\r?\n", " ⏎ ", text))
+    return re.sub(r" {20,}", lambda m: f" [{len(m[0])} spaces] ", text).strip()
+
+
+def bounded_command(value: str, limit):
+    text = clean_command(value[:8 * limit])  # far beyond what is kept
+    return text if len(text) <= limit else text[:limit] + f" [… cut at {limit} characters; ask the person for the rest]"
+
+
+# What comes before a command in every view: see approvals.brief and render.approved.
+RUNNING = " by running: "
+
+
+def view_line(line: str, limit):
+    """A line of a view. The command in it was cleaned when it was stored, and stays as it is."""
+    head, mark, command = line.partition(RUNNING)
+    return (clean_text(head, limit) + mark + printable(command))[:limit]
+
+
+# What is kept of one request: enough for its requirements to survive a handoff.
+REQUEST_LIMIT = 2000
+TITLE_LIMIT = 160
+
+
+def bounded(value: str, limit=REQUEST_LIMIT):
+    """Redacted text that says so when it was cut, so nobody takes a part for the whole."""
+    text = clean_text(value, limit + 1)
+    if len(text) <= limit:
+        return text
+    return text[:limit].rstrip() + f" [… cut at {limit} characters; ask the person for the rest]"
+
+
+def title(value: str, limit=TITLE_LIMIT):
+    """A short form for lists and policy, visibly cut at a word."""
+    text = clean_text(value, limit + 1)
+    if len(text) <= limit:
+        return text
+    head = text[:limit - 1]
+    return (head[: head.rfind(" ")] if " " in head[limit // 2:] else head).rstrip(" ,;:.") + "…"
+
+
+def with_omitted(text, lines):
+    """The stored part of a prompt, stating how much of it was left out."""
+    if not lines:
+        return text
+    return f"{text} [+{lines} more line{'s' if lines > 1 else ''} not stored; ask the person for the full request]"
+
+
+def headline(request):
+    """The objective of a task: the short form of a stored request, without the notes about its limits."""
+    return title(re.sub(r" \[(?:\+\d+ more line|… cut at )[^\]]*\]", "", request))
+
+
+def safe_metrics(data):
+    if isinstance(data, dict):
+        return {
+            k: safe_metrics(v)
+            for k, v in data.items()
+            if not re.search(
+                r"(?i)password|secret|api.?key|auth.?token|access.?token|credential|prompt|conversation|"
+                r"^token$|^command$|^input$|^output$|^goal$|^text$|^body$|^authorization$",
+                k,
+            )
+        }
+    if isinstance(data, (tuple, list)):
+        return [safe_metrics(x) for x in data[:50]]
+    return clean_text(data) if isinstance(data, str) else data
+
+
+@contextmanager
+def event_scope(**values):
+    token = _context.set({**_context.get({}), **{k: v for k, v in values.items() if v is not None}})
+    try:
+        yield
+    finally:
+        _context.reset(token)
+
+
+def emit(
+    db,
+    topic: str,
+    *,
+    event_id=None,
+    at=None,
+    source=None,
+    confidence="CONFIRMED",
+    task_id=None,
+    execution=None,
+    provider=None,
+    **metrics,
+):
+    """Sequence is arrival order. A late observation retains its original timestamp."""
+    require(confidence in ("CONFIRMED", "OBSERVED", "INFERRED", "UNKNOWN"), "Unknown event confidence")
+    info = _context.get({})
+    at = date_time(at).astimezone(UTC).isoformat().replace("+00:00", "Z") if at else timestamp()
+    key = event_id or uuid4().hex
+    require(isinstance(key, str) and re.fullmatch(r"[a-zA-Z0-9_.:-]{1,160}", key), "Invalid event ID")
+    values = (
+        key,
+        info.get("workspace"),
+        task_id or info.get("task_id"),
+        execution or info.get("execution"),
+        provider or info.get("provider"),
+        source or info.get("source", "engine"),
+        confidence,
+    )
+    with transaction(db, write=True):
+        if event_id and db.execute("SELECT 1 FROM events WHERE id=?", (key,)).fetchone():
+            return None
+        latest = db.execute("SELECT max(at) FROM events").fetchone()[0]
+        if latest and date_time(at) < date_time(latest):
+            metrics["late"] = True
+        session = metrics.get("session") if isinstance(metrics.get("session"), str) else info.get("session")
+        cursor = db.execute(
+            """INSERT INTO events(at,topic,metrics,id,workspace,task_id,execution,provider,source,confidence,session)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+            (at, topic, json.dumps(safe_metrics(metrics), sort_keys=True), *values, session),
+        )
+        db.execute("DELETE FROM events WHERE seq<=?", (cursor.lastrowid - info.get("retention", 1000),))
+    return key
+
+
+def metrics_of(row):
+    try:
+        return {**json.loads(row["metrics"])}
+    except (TypeError, ValueError):
+        return {"unreadable": True}
+
+
+def events(db, after=None, limit=50, task_id=None):
+    """Events in arrival order: those that follow a cursor, or the latest ones without a cursor."""
+    require(
+        (after is None or (type(after) is int and after >= 0)) and type(limit) is int and 1 <= limit <= 10000,
+        "Invalid event cursor or limit",
+    )
+    where = "seq>?" if task_id is None else "seq>? AND task_id=?"
+    args = (after or 0, limit) if task_id is None else (after or 0, task_id, limit)
+    source = f"SELECT * FROM events WHERE {where} ORDER BY seq {'DESC' if after is None else 'ASC'} LIMIT ?"
+    return [
+        {
+            **dict(row),
+            "metrics": metrics_of(row),
+            "workspace": row["workspace"] or _context.get({}).get("workspace"),
+        }
+        for row in db.execute(f"SELECT * FROM ({source}) ORDER BY seq", args)
+    ]
+
+
+def records(db, sql, *args):
+    return [dict(row) for row in db.execute(sql, args)]
+
+
+def elapsed(since):
+    return max(0, round((datetime.now(UTC) - date_time(since)).total_seconds(), 3))
+
+
+def agents(db):
+    result = []
+    for row in db.execute("SELECT *,(julianday('now')-julianday(updated))*86400 AS idle FROM agents ORDER BY updated DESC LIMIT 250"):
+        item = dict(row)
+        idle = item.pop("idle")
+        if item["status"] == "active" and (idle is None or idle > _context.get({}).get("idle_seconds", 120)):
+            item["status"] = "unknown"
+        result.append(item)
+    return result
+
+
+LEGACY_STATUS = {"active": "in_progress", "paused": "interrupted", "observed": "cancelled"}
+
+
+def legacy_rejection(task):
+    """Earlier versions recorded a person's rejection only inside the reason text."""
+    for part in str(task.get("reason") or "").split(" | "):
+        if part.startswith("rejected: "):
+            task.setdefault("rejected", part)
+    return task
+
+
+def public_task(row):
+    from .specs import stage
+
+    task = legacy_rejection(json.loads(row["body"]))
+    task["status"] = LEGACY_STATUS.get(task["status"], task["status"])
+    task.setdefault("turns", 0)
+    if task["status"] in ("created", "ready", "in_progress"):
+        task["usage"]["seconds"] = round(
+            task.get("_prior_seconds", 0) + elapsed(task.get("_started", task["created"])), 3
+        )
+    return {**{k: v for k, v in task.items() if not k.startswith("_")}, "stage": stage(task)}
+
+
+UNREADABLE = "This task could not be read"
+UNKNOWN = "Its rules are not known: until it is corrected, a person decides on every change"
+
+
+def listed(row):
+    """A task for the views that show them all: one that cannot be read says so and hides no other."""
+    try:
+        task = public_task(row)
+        return {**{k: task[k] for k in ("id", "goal", "created", "updated", "phase", "risk", "mode", "files")}, **task, "usage": {**task["usage"]}}
+    except Exception:  # noqa: BLE001 - whatever is wrong in its record
+        from .specs import stage
+
+        return {**{k: row[k] for k in ("id", "execution", "session", "provider", "status", "updated")}, "created": row["updated"],
+                "goal": UNREADABLE, "phase": "unknown", "risk": "UNKNOWN", "mode": "unknown", "files": [], "turns": 0, "usage": {},
+                "stage": stage({"status": row["status"]}), "unreadable": True}
+
+
+def unread(db):
+    """The files that could not be analysed, and why. Each one matters only to who changes it."""
+    return dict(tuple(row) for row in db.execute("SELECT id,issue FROM files WHERE issue IS NOT NULL ORDER BY id"))
+
+
+def conflicts(db):
+    """What the records of the workspace say that cannot be true at once, or do not let read, whatever is being done."""
+    alone = {f"{path}: {why}" for path, why in unread(db).items() if ":.atipspec/memory/" not in path}
+    return [issue for issue in get(db, "issues", []) if issue not in alone]
+
+
+def unseen(db, files):
+    """What the index could not see, if it is in one of these files or in a repository that they are in or depend on."""
+    named = {n for f in files for n in (f.split(":", 2)[2], "mem:" + f.rpartition("/")[2].removesuffix(".json"))}
+    for repo in {f.split(":")[1] for f in files}:
+        named.update((repo, *(((get(db, "coverage") or {}).get(repo) or {}).get("dependencies") or ())))
+    # What each one says that it is about: a document, who cites one that is here, or repositories. Any other is of all.
+    about = re.compile(r"(?:file:[^:]+:|mem:[^:]+: )([^:]+): |Not verified \(\S+ is present here\).* e\.g\. (.+)|"
+                       r"Not verified \((\S+) is |Incomplete repository coverage: (.+)")
+    said = [(limit, about.match(limit)) for limit in get(db, "limits", [])]
+    return [limit for limit, of in said if not of or not named.isdisjoint(of[of.lastindex].split(", "))]
+
+
+def tasks(db, *, status=None, limit=250):
+    """The most recently updated tasks; ``limit=None`` gives every one (the CLI's own answers)."""
+    require(limit is None or (type(limit) is int and 1 <= limit <= 10000), "Invalid task limit")
+    limit = -1 if limit is None else limit  # SQLite: no limit
+    return [public_task(row) for row in db.execute(
+        "SELECT body FROM tasks WHERE status=coalesce(?,status) ORDER BY updated DESC LIMIT ?", (status or None, limit))]
+
+
+def monitor(db, *, limit=250):
+    counts = {row[0]: row[1] for row in db.execute("SELECT kind, count(*) FROM nodes GROUP BY kind")}
+    info = _context.get({})
+    visible = [listed(row) for row in db.execute("SELECT * FROM tasks ORDER BY updated DESC LIMIT ?", (-1 if limit is None else limit,))]
+    usage = {"limits": info.get("budgets", {})}
+    for key in ("tools", "retries", "delegations", "estimated_tokens", "seconds", "tokens", "cost"):
+        values = [task["usage"][key] for task in visible if task["usage"].get(key) is not None]
+        usage[key] = sum(values) if values or key not in {"tokens", "cost"} else None
+    sequence = db.execute("SELECT coalesce(max(seq),0) FROM events").fetchone()[0]
+    from .usage import accounting
+
+    usage["context"] = accounting(db)
+    return {
+        "workspace": info.get("workspace"),
+        "snapshot": get(db, "snapshot"),
+        "repositories": get(db, "coverage", {}),
+        "limits": get(db, "limits", []),
+        "nodes": counts,
+        "fts5": get(db, "fts"),
+        "files": db.execute("SELECT count(*) FROM files").fetchone()[0],
+        "relations": db.execute("SELECT count(*) FROM edges").fetchone()[0],
+        "issues": get(db, "issues", []),
+        "recent": list(reversed(events(db, max(0, sequence - 12)))),
+        "sequence": sequence,
+        "tasks": visible,
+        "agents": agents(db),
+        "usage": usage,
+        "idle_seconds": info.get("idle_seconds", 120),
+        **{f"{name}_bytes": db.execute(f"PRAGMA {file}.page_size").fetchone()[0] * db.execute(f"PRAGMA {file}.page_count").fetchone()[0]
+           for name, file in (("database", "main"), ("state", "state"))},
+        "records": records(
+            db, "SELECT id,kind,task_id,at,result FROM records WHERE kind='evidence' ORDER BY at DESC LIMIT 50"),
+        "approvals": records(
+            db, """SELECT id,task_id,action,decision,approver,requester,created,status,note FROM approvals
+                   ORDER BY created DESC LIMIT 50"""),
+    }

@@ -1,16 +1,15 @@
 # deliver
 
 **Mescla os requisitos na spec viva e arquiva a entrega.** Somente quando o
-portão está verde e você aceitou o resultado atual: localmente, o registro
-que `atipspec accept <slug> result` escreve após sua aprovação; com uma
-política de confiança, o portão confiável verificado com aprovações
-assinadas. O resultado que você aceita é o que `atipspec report <slug>`
-mostra: os critérios com sua evidência e os vereditos do review, e os
-arquivos alterados desde o commit base com o diff.
+portão está verde e você aceitou o resultado atual: o registro que
+`atipspec accept <slug> result` escreve após sua aprovação. O resultado que
+você aceita é o que `atipspec report <slug>` mostra: os critérios com sua
+evidência e os vereditos do review, e os arquivos alterados desde o commit
+base com o diff.
 
 | | |
 | --- | --- |
-| Quem decide | Você aceita o resultado revisado na conversa: **ponto de parada 2**. Sob uma política de confiança, a aceitação assinada de QA, e `atipspec check --policy` precisa sair com 0. O merge segue a política do seu repositório, depois do `merge-check`. |
+| Quem decide | Você aceita o resultado revisado na conversa: **ponto de parada 2**. O merge segue a política do seu repositório, depois do `merge-check`. |
 | Produz | `.atipspec/specs/<capability>.md` atualizado, `.atipspec/archive/<slug>/` com o recibo |
 
 ## Como executar
@@ -25,7 +24,7 @@ A skill executa `atipspec check password-reset`, apresenta
 
 ```bash
 git add -A && git commit -m "feat: password reset"   # when the repository's policy commits: the accepted code first
-atipspec deliver password-reset                      # --policy /secure/company.toml under a trust policy
+atipspec deliver password-reset
 ```
 
 ```text
@@ -95,10 +94,9 @@ está aceita, quando o código no head não é o código que um recibo aceitou,
 quando uma spec viva ou o contrato aceito mudaram fora da sua aceitação, ou
 quando o branch altera um arquivo fora de `.atipspec/` que nenhuma entrega
 dele alterou depois de seu commit base, como o código commitado antes de
-`atipspec new`, e que `exempt_paths` no branch de destino não isenta. Os
-exemplos de CI o executam como o check do pull request, cujo resumo lista
-cada entrega com seu estado e seu ticket (veja
-[aceitação empresarial](../enterprise.md#ci-antes-do-merge)). Abra o pull
+`atipspec new`, e que `exempt_paths` no branch de destino não isenta. Faça
+dele o check do pull request, cujo resumo lista cada entrega com seu estado
+e seu ticket (veja [pull requests](../teams.md#pull-requests)). Abra o pull
 request com o ticket e a saída de `atipspec report <slug> --format markdown`
 na descrição, e faça o merge dele. Depois do merge, `atipspec status` na main
 mostra a entrega em `delivered`, e a fase [curate](curate.md) atualiza o

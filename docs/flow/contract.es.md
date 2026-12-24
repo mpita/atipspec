@@ -37,7 +37,7 @@ atipspec decision stack --title "Django, PostgreSQL and React" --affects contrac
 ```
 
 Luego solo pregunta lo que afecta a las reglas: cómo hablan el front y el
-back, dónde viven los contratos de API, la autenticación, los comandos de
+back, dónde viven los contratos de API, la autenticación, las órdenes de
 calidad, qué está prohibido. Rellena `contract.md`:
 
 ````markdown
@@ -69,8 +69,8 @@ require-command "ruff check ."
 Las specs vivas se crean cuando se definen sus requisitos. El asistente
 ejecuta el audit y presenta el contrato y las decisiones incluidas. Elige
 **Aprobar y continuar**, **Pedir cambios** o **Cancelar** en el selector del
-cliente, si está disponible, o responde en la conversación. Estos comandos
-los ejecuta el asistente; `accept`, solo después de tu aprobación explícita,
+cliente, si está disponible, o responde en la conversación. Estas órdenes
+las ejecuta el asistente; `accept`, solo después de tu aprobación explícita,
 con el código que presentó:
 
 ```bash
@@ -90,7 +90,7 @@ atrás un audit en rojo.
 ## Cambiar el contrato
 
 El contrato solo cambia con una decisión, y la puerta lo impone: una entrega
-cuyo diff toca `contract.md` sin un fichero nuevo en `.atipspec/decisions/`
+cuyo diff toca `contract.md` sin un archivo nuevo en `.atipspec/decisions/`
 está en rojo.
 
 ```bash
@@ -108,9 +108,9 @@ que el contrato se vuelva a aceptar.
 
 !!! info "Qué pueden y no pueden comprobar las reglas"
     Las reglas son estructurales a propósito: rutas prohibidas, patrones
-    prohibidos, dependencias declaradas por manifiesto, comandos
-    obligatorios. Capturan la deriva que realmente ocurre en proyectos
-    largos: una librería nueva, un cruce de capas, un comando de test que se
+    prohibidos, dependencias declaradas por manifiesto, órdenes
+    obligatorias. Capturan la deriva que realmente ocurre en proyectos
+    largos: una librería nueva, un cruce de capas, una orden de test que se
     salta. El juicio de diseño se queda con el revisor, que recibe el
     contrato completo en el paquete. Consulta la
     [referencia de reglas](../reference/contract-rules.md).

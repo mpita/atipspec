@@ -19,12 +19,12 @@ El skill ejecuta `atipspec plan password-reset`. Una entrega guiada puede
 planificarse antes de su aprobación, en cuanto sus escenarios están
 completos sin un hallazgo bloqueante, su intención está declarada, sus
 secciones de fuera de alcance y de calidad están decididas y no queda
-ninguna pregunta abierta; el comando se niega con lo primero que falte y, si
+ninguna pregunta abierta; la orden se niega con lo primero que falte y, si
 no, imprime el workflow, las reglas y el contexto.
 
 ## Qué hace el modelo
 
-1. Lee el contexto que imprimió el comando, y las áreas de código
+1. Lee el contexto que imprimió la orden, y las áreas de código
    implicadas.
 2. Comprueba el contrato. Si los escenarios necesitan algo que el contrato
    prohíbe, se detiene: eso necesita una
@@ -89,30 +89,30 @@ no, imprime el workflow, las reglas y el contexto.
 - Todo requisito activo está cubierto por al menos una tarea (`Covers:`), y
   todo criterio está listado una vez bajo `Tests:` o `Manual:`, según su
   marca `[manual]` en la spec; hasta entonces `atipspec build` se niega.
-- Todo `require-command` del contrato aparece en los comandos de
+- Todo `require-command` del contrato aparece en las órdenes de
   `## Final verification` o, en un plan sin esa sección, en el `Verify:` de
   al menos una tarea.
-- Los comandos son comandos reales del proyecto. `verify` los ejecuta desde
+- Las órdenes son órdenes reales del proyecto. `verify` las ejecuta desde
   la raíz del proyecto a través del shell: la verificación final, una vez
   para el candidato terminado; el `Verify:` propio de una tarea es una
   comprobación de desarrollo.
 - Una tarea con solo criterios `Manual:` puede decir `Verify: none`, con una
   nota de lo que el revisor debe observar.
 - Un `Report:` nombra una ruta que git ignora, como
-  `.atipspec/tmp/junit.xml`, y que escriben los comandos Verify. Con
+  `.atipspec/tmp/junit.xml`, y que escriben las órdenes Verify. Con
   `require_proof: true` o `risk: high`, todo criterio bajo `Tests:` tiene una
   entrada `Proof:` que nombra su test, y su verificación tiene un `Report:`;
   `proposal` muestra ese requisito junto a la comprobación de los criterios
   (consulta [build](build.md)). Con `risk: low`, un criterio bajo `Tests:`
   cuyo test nombrado en `Proof:` pasó no necesita veredicto del revisor
   (consulta [riesgo](spec.md#riesgo)).
-- `scope` nombra los ficheros que las tareas van a cambiar, con la sintaxis
+- `scope` nombra los archivos que las tareas van a cambiar, con la sintaxis
   de glob de las [reglas del contrato](../reference/contract-rules.md#globs):
   `**` cruza directorios, `*` no. Con `strict_scope: true`, el valor por
   defecto, o con `risk: high`, un plan sin `scope`, o con globs que juntos
   coinciden con cualquier ruta (`**`, `**/*`, `*` con `*/**`), es un error
   que bloquea la aprobación, para que veas el alcance antes de aprobar. Un
-  fichero tocado fuera de él, incluida una eliminación, es un error (un
+  archivo tocado fuera de él, incluida una eliminación, es un error (un
   warning con `strict_scope: false` y un riesgo distinto de `high`); el
   paquete de revisión los lista siempre que se escribe. Los skills y las
   reglas de permisos que instala AtipSpec no cuentan mientras contengan solo

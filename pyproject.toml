@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "atipspec"
-version = "0.3.1"
-description = "Spec-driven delivery for LLM coding clients, with a deterministic gate."
+version = "0.5.0rc1"
+description = "Local-first engineering harness for coding agents: memory, context, policy, verification and continuity, with optional spec-driven delivery."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -33,20 +33,23 @@ Issues = "https://github.com/mpita/atipspec/issues"
 
 [project.optional-dependencies]
 docs = ["mkdocs-material>=9.5", "mkdocs-static-i18n>=1.3"]
+# Optional: read OpenAPI contracts written in YAML (safe loader only). JSON needs nothing.
+openapi = ["PyYAML>=6"]
 
 [project.scripts]
 atipspec = "atipspec.cli:main"
 
 [tool.setuptools]
-packages = ["atipspec"]
+packages = ["atipspec", "atipspec.harness"]
 
 [tool.setuptools.package-data]
 atipspec = [
     "resources/skills/*/SKILL.md",
+    "resources/daily/SKILL.md",
+    "resources/dashboard/*",
     "resources/framework/*.md",
     "resources/framework/workflows/*.md",
     "resources/framework/templates/*.md",
-    "resources/enterprise/*",
 ]
 
 [tool.uv]

@@ -19,6 +19,8 @@ flowchart TB
     K[curate] -. keeps overview, glossary and specs small .-> delivery
 ```
 
+A delivery goes explore, spec, plan, build, review, deliver; `contract` and `curate` apply across it.
+
 | Phase | Say to your client | Produces | Who decides |
 | --- | --- | --- | --- |
 | [explore](explore.md) | `/atipspec-explore <slug>: <idea>` | `brief.md` | you: spec it, narrow it or drop it |
@@ -44,7 +46,7 @@ missing, it exits 1 with a single line naming the step and who resolves it.
 | `atipspec plan <slug>` | guided deliveries: complete scenarios without a blocking specification finding (strict findings block with `strict_criteria: true`), a stated intent, decided out-of-scope and quality sections (for a fix, its defect stated and the requirements it corrects listed), and no open question; legacy deliveries: the spec is accepted for its current content (`atipspec accept <slug> spec --code <code>`) |
 | `atipspec build <slug>` | guided deliveries: the current proposal is accepted (`atipspec accept <slug> proposal --code <code>`); legacy deliveries: a plan with tasks and no plan errors, accepted with `atipspec accept <slug> plan --code <code>` when `approve_plan` is on. It names the next task |
 | `atipspec review <slug>` | every task recorded with `task-done` (or, in a legacy delivery, a commit marker), evidence fresh, no contract violation, reviews left (`review_rounds`, the first included); only then it writes the packet |
-| `atipspec deliver <slug>` | the gate is green and your acceptance of the current result is recorded (`atipspec accept <slug> result --code <code>`); with a trust policy, the trusted gate is `verified` |
+| `atipspec deliver <slug>` | the gate is green and your acceptance of the current result is recorded (`atipspec accept <slug> result --code <code>`) |
 | `atipspec contract`, `atipspec curate` | nothing |
 | `atipspec ship <slug>` | the delivery exists; prints the next phase to enter |
 

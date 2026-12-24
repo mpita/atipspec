@@ -19,15 +19,12 @@ from .contract import Contract, evaluate, matches, missing_commands, parse_contr
 from .delivery import REQ_ID, Plan, load_evidence, parse_deferred, parse_plan, parse_review, parse_spec, verification_task
 from .project import Project
 from .errors import AtipSpecError
-from . import frontmatter
-from .assurance import evidence_problems, check_assurance
+from .assurance import evidence_problems
 from .pointers import observation, resolve
-from .trust import approvals_for, selected_policy
 
 _UNSET = object()
 GIT_REQUIRED = ("git is required: the base commit, contract rules and evidence freshness come from git; run "
                 "`git init` and commit, or check a clone")
-STATUSES = ("draft", "ready", "planned", "in_progress", "implemented", "checked", "verified")
 SESSIONS = ("isolated", "shared")
 
 
@@ -53,7 +50,7 @@ class Report:
 
     def add(self, level: str, text: str, source: str | None = None) -> None:
         """Record an item; `source` names the part of the delivery it comes from
-        (policy, spec, plan, contract, violation, base, tasks, evidence, deferred, review, rounds, trust)."""
+        (policy, spec, plan, contract, violation, base, tasks, evidence, deferred, review, rounds, acceptance)."""
         self.items.append(Item(level, text, source or self.source))
 
     def of(self, level: str) -> list[str]:
@@ -141,12 +138,12 @@ def fresh_reports(record) -> bool:
     return all(isinstance(entry, dict) and entry.get("fresh") is True for entry in record.data.get("reports") or [])
 
 
-def review_isolation_required(project: Project, spec, policy=None) -> str | None:
+def review_isolation_required(project: Project, spec) -> str | None:
     """What requires the review to come from an isolated session, or None."""
     from .risk import level
     if level(spec) == "high":
         return "risk: high"
-    if project.requirement("require_isolated_review", policy):
+    if project.requirement("require_isolated_review"):
         return "require_isolated_review"
     return None
 
@@ -202,29 +199,24 @@ def drift_text(project: Project, slug: str, phase: str) -> str:
     return ", ".join(changed) if changed else "the approved content"
 
 
-def _preview_proposal(report: Report, project: Project, slug: str, policy) -> None:
+def _preview_proposal(report: Report, project: Project, slug: str) -> None:
     """In a guided draft, what the proposal still lacks in the plan and the
     contract, and their warnings, such as its size: errors as pending work, so
     `check` names them before `proposal` does."""
-    for item in check_delivery(project, slug, policy=policy, preapproval=True).items:
+    for item in check_delivery(project, slug, preapproval=True).items:
         level = "warning" if item.level == "warning" else "todo" if item.level in ("error", "todo") else None
         if level and item.source in ("plan", "contract") and item.text not in report.of(level):
             report.add(level, item.text, item.source)
 
 
-def check_delivery(project: Project, slug: str, fingerprint=_UNSET, policy=None, *, preapproval=False) -> Report:
+def check_delivery(project: Project, slug: str, fingerprint=_UNSET, *, preapproval=False) -> Report:
     directory = project.delivery_dir(slug)
     report = Report(slug)
-    policy = policy or selected_policy(project)
-    if policy is None and project.trust_required:
-        report.add("error", "this project requires an external trust policy (`trust: required` in "
-                            ".atipspec/config.yaml): set ATIPSPEC_TRUST_POLICY or pass --policy; local "
-                            "acceptance is disabled", "policy")
     report.source = "spec"
     spec = load_spec(project, slug)
     report.title = spec.title
     from .status import lead_time
-    clock = _clock(report, project, lead_time(project, slug, spec, policy))
+    _clock(report, project, lead_time(project, slug, spec))
     from .risk import describe, level
     guided = spec.meta.get("schema") == 2
     risk = level(spec)
@@ -255,7 +247,7 @@ def check_delivery(project: Project, slug: str, fingerprint=_UNSET, policy=None,
     if guided:
         from .specs import compared
         try:
-            reference = compared(project, slug, spec, policy)
+            reference = compared(project, slug, spec)
         except AtipSpecError as exc:
             report.add("error", str(exc))
     if fix:
@@ -283,13 +275,13 @@ def check_delivery(project: Project, slug: str, fingerprint=_UNSET, policy=None,
     if spec.assumptions and spec.status == "draft":
         report.add("info", f"{len(spec.assumptions)} assumption(s) for the user to confirm at acceptance")
     if spec.meta.get("schema") == 2:
-        _check_decisions(report, project, slug, spec, policy, preapproval)
+        _check_decisions(report, project, slug, spec, preapproval)
     from .lint import lint_spec
     level = "error" if project.policy("strict_criteria") else "warning"
     for finding in lint_spec(spec, project.language, str(project.policy("criteria_syntax"))):
         report.add(level if finding.strict else "warning", finding.text)
     if reference is not None:
-        _check_unlisted(report, project, slug, spec, risk, reference, policy)
+        _check_unlisted(report, project, slug, spec, risk, reference)
     for name in spec.impact:
         if not (project.specs / f"{name}.md").is_file() and name != spec.capability:
             report.add("warning", f"impact names {name!r}, which is not a living spec in .atipspec/specs/")
@@ -300,10 +292,7 @@ def check_delivery(project: Project, slug: str, fingerprint=_UNSET, policy=None,
     from .accept import describe_contract, contract_acceptance, is_current, read_record
     if guided and project.contract.is_file() and contract_acceptance(project).state != "accepted":
         report.add("warning", f"contract: {describe_contract(project)}", "contract")
-    if policy is None and project.trust_required:
-        approval = (f"each approver inspects `atipspec approval-subject {slug} spec` (and `plan`) and signs it with "
-                    "`atipspec approve` under the organization's trust policy")
-    elif guided:
+    if guided:
         approval = (f"present `atipspec proposal {slug}` and, after explicit human approval in the conversation, "
                     f"record it with `atipspec accept {slug} proposal --code <code>`")
     else:
@@ -319,24 +308,24 @@ def check_delivery(project: Project, slug: str, fingerprint=_UNSET, policy=None,
             report.status = "draft"
             todo = Item("todo", approval[0].upper() + approval[1:], report.source)
             report.items.append(todo)
-            _preview_proposal(report, project, slug, policy)
+            _preview_proposal(report, project, slug)
             if spec.open_questions or any(item is not todo and item.level in ("error", "todo")
                                           and item.source in ("spec", "plan", "contract") for item in report.items):
                 todo.text = "Finish the scenarios, approach and tests; " + approval
             return report
-        if policy is None and not preapproval and not is_current(project, slug, "proposal"):
+        if not preapproval and not is_current(project, slug, "proposal"):
             report.status = "draft"
             changed = read_record(project, slug, "proposal") is not None
             report.add("todo", (f"{drift_text(project, slug, 'proposal')} changed after the proposal's acceptance" if changed
                                 else "the proposal is not accepted for its current content") + "; " + approval)
-            _preview_proposal(report, project, slug, policy)
+            _preview_proposal(report, project, slug)
             return report
     else:
         if spec.status != "ready" and not preapproval:
             report.status = "draft"
             report.add("todo", "Finish the spec phase; " + approval)
             return report
-        if policy is None and not preapproval and not is_current(project, slug, "spec"):
+        if not preapproval and not is_current(project, slug, "spec"):
             report.status = "draft"
             changed = read_record(project, slug, "spec") is not None
             report.add("todo", (f"{drift_text(project, slug, 'spec')} changed after the acceptance" if changed
@@ -400,7 +389,7 @@ def check_delivery(project: Project, slug: str, fingerprint=_UNSET, policy=None,
     if fix and spec.requirements and not set(methods) & {ident for task in plan.tasks for ident in task.tests}:
         report.add("error", "a fix needs an automated regression criterion: list a criterion of the corrected "
                             "requirement under Tests, with a test that fails before the fix and passes after it")
-    required = ("require_proof is on" if project.requirement("require_proof", policy)
+    required = ("require_proof is on" if project.requirement("require_proof")
                 else "risk is high" if risk == "high" else None)
     reported: set[str] = set()
     for task in plan.tasks:
@@ -436,7 +425,7 @@ def check_delivery(project: Project, slug: str, fingerprint=_UNSET, policy=None,
     commands = plan.final.verify if plan.final else [command for task in plan.tasks for command in task.verify]
     for rule in missing_commands(contract, commands):
         report.add("error", f"contract requires every plan to verify with `{rule.args[0]}` (contract.md line {rule.line})")
-    if (policy is None and not preapproval and not guided and project.policy("approve_plan") and spec.kind != "fix"
+    if (not preapproval and not guided and project.policy("approve_plan") and spec.kind != "fix"
             and not is_current(project, slug, "plan")):
         changed = read_record(project, slug, "plan") is not None
         report.add("todo", (f"{drift_text(project, slug, 'plan')} changed after the plan's acceptance" if changed
@@ -451,7 +440,7 @@ def check_delivery(project: Project, slug: str, fingerprint=_UNSET, policy=None,
         problem = base_problem(project, spec, slug)
         label = None if problem else spec.meta["base"]
         from .integration import brought_paths
-        found, brought, rebased = brought_paths(project, slug, label, policy)
+        found, brought, rebased = brought_paths(project, slug, label)
         # Every path the delivery touched since its base (HEAD when the base is unusable), deleted ones included.
         since_base = set(git.changed(label))
         changed = since_base | set(git.untracked(include_atipspec=True)) | rebased
@@ -482,7 +471,7 @@ def check_delivery(project: Project, slug: str, fingerprint=_UNSET, policy=None,
                        f"files outside the declared scope: {', '.join(stray)}; widen `scope` in plan.md "
                        "with the task that needs them, or revert them", "violation")
         if guided and label:
-            _check_other_specs(report, project, slug, spec, risk, label, changed, policy)
+            _check_other_specs(report, project, slug, spec, risk, label, changed)
         contract_path = ".atipspec/contract.md"
         existed = git.head() is not None and git.exists_at(label or "HEAD", contract_path)
         if contract_path in changed and existed and risk == "low":
@@ -492,34 +481,17 @@ def check_delivery(project: Project, slug: str, fingerprint=_UNSET, policy=None,
             new = [name for name in sorted(changed)
                    if name.startswith(".atipspec/decisions/DEC-") and name.endswith(".md")
                    and not git.exists_at(label or "HEAD", name) and (project.root / name).is_file()]
-            if policy:
-                accepted = []
-                for name in new:
-                    try:
-                        meta, _ = frontmatter.split((project.root / name).read_text(encoding="utf-8"))
-                        affects = meta.get("affects", [])
-                        affects = affects if isinstance(affects, list) else [affects]
-                        if meta.get("status") == "accepted" and any(str(x).split(":")[0] == "contract" for x in affects):
-                            if not approvals_for(project, slug, "decision:" + str(meta.get("id")), policy, spec.meta.get("owner")):
-                                continue
-                            accepted.append(name)
-                    except (ValueError, OSError, AtipSpecError):
-                        continue
-                if not accepted:
-                    report.add("error", "contract.md changed without a new decision that is accepted, affects contract, "
-                                        "and has required approval", "violation")
-            else:
-                # A status written by hand is not an acceptance: the new decision
-                # must be in the contract's recorded acceptance of this content.
-                acceptance = contract_acceptance(project)
-                included = acceptance.record["content"] if acceptance.state == "accepted" else {}
-                if not any(name in included for name in new):
-                    # Name what is missing: accepting the same content again adds no decision.
-                    report.add("error", "contract.md changed without a new decision included in the contract's "
-                                        "recorded acceptance: add one with `atipspec decision <slug> --title \"...\" "
-                                        "--affects contract` that says why, then present `atipspec proposal contract` "
-                                        "and, after the human approves it, record `atipspec accept contract --code "
-                                        "<code>`", "violation")
+            # A status written by hand is not an acceptance: the new decision
+            # must be in the contract's recorded acceptance of this content.
+            acceptance = contract_acceptance(project)
+            included = acceptance.record["content"] if acceptance.state == "accepted" else {}
+            if not any(name in included for name in new):
+                # Name what is missing: accepting the same content again adds no decision.
+                report.add("error", "contract.md changed without a new decision included in the contract's "
+                                    "recorded acceptance: add one with `atipspec decision <slug> --title \"...\" "
+                                    "--affects contract` that says why, then present `atipspec proposal contract` "
+                                    "and, after the human approves it, record `atipspec accept contract --code "
+                                    "<code>`", "violation")
 
     else:
         done = {}
@@ -579,7 +551,7 @@ def check_delivery(project: Project, slug: str, fingerprint=_UNSET, policy=None,
     from .rounds import FILE as ROUNDS, missing, read as read_rounds, used_up
     rounds = None
     recorded = (directory / ROUNDS).exists()
-    lost = missing(project, slug) if policy is None else None
+    lost = missing(project, slug)
     if lost:
         report.add("error", lost, "rounds")
     if recorded:
@@ -619,7 +591,7 @@ def check_delivery(project: Project, slug: str, fingerprint=_UNSET, policy=None,
             declared = "says session: shared" if "session" in review.meta else "declares no session, so it counts as shared"
             text = (f"review.md {declared}: verdicts from a session that saw the author's conversation are not "
                     "independent; give the packet to a reviewer in an isolated session (a subagent or a new session)")
-            reason = review_isolation_required(project, spec, policy)
+            reason = review_isolation_required(project, spec)
             report.add("error" if reason else "warning", text + (f"; {reason} requires it" if reason else ""))
         cases = review_cases(project, plan, evidence, current)
         # A stale review is done again; until the evidence is current, a test it names cannot be found.
@@ -658,20 +630,13 @@ def check_delivery(project: Project, slug: str, fingerprint=_UNSET, policy=None,
         finding_ids = {finding.id for finding in review.findings}
         for finding in review.findings:
             label = f"{finding.id} [{finding.severity}] {finding.text}"
-            if finding.id in deferred:
-                approved = []
-                if policy:
-                    try:
-                        approved = approvals_for(project, slug, "exception:" + finding.id, policy, spec.meta.get("owner"))
-                    except (OSError, AtipSpecError):
-                        pass
-                if finding.severity in ("blocker", "major") and not approved:
-                    report.add("error", f"{label}: deferral needs a trusted risk approval with expiry")
-                else:
-                    report.add("info", f"{label} (deferred: {deferred[finding.id]})")
+            if finding.id in deferred and finding.severity in ("blocker", "major"):
+                # Only a minor finding is deferred: a blocker or a major one is fixed.
+                report.add("error", f"{label}: a {finding.severity} finding cannot be deferred; fix it")
+            elif finding.id in deferred:
+                report.add("info", f"{label} (deferred: {deferred[finding.id]})")
             elif finding.severity in ("blocker", "major"):
-                # Only a minor finding is deferred without a policy: a deferral of these needs a risk exception.
-                report.add("error", f"{label}; fix it, or under a trust policy obtain a risk exception with expiry")
+                report.add("error", f"{label}; fix it")
             else:
                 report.add("info", label)
         for ident in deferred:
@@ -699,25 +664,16 @@ def check_delivery(project: Project, slug: str, fingerprint=_UNSET, policy=None,
                                     f"delivery: run `{system_pin_command(slug)}`", "coordination")
         except (AtipSpecError, OSError, ValueError, TypeError) as exc:
             report.add("error", str(exc), "coordination")
-    report.source = "trust"
-    if policy:
-        from .status import created_at
-        accepted = check_assurance(project, slug, policy, report, spec, plan, evidence)
-        signed = [approval["approved_at"] for approval in accepted if created_at(approval.get("approved_at"))]
-        if signed:
-            # Under a policy the result is accepted when its acceptance is signed.
-            for item in clock:
-                report.items.remove(item)
-            _clock(report, project, lead_time(project, slug, spec, policy, max(signed, key=created_at)))
-    else:
-        report.add("info", "Local mode: acceptance records detect drift; identity and evidence provenance are not externally authenticated")
+    report.source = "acceptance"
+    report.add("info", "Acceptance records the human's decision and detects later drift; it does not authenticate "
+                       "who approved or where the evidence ran")
     if report.tasks_done == 0:
         report.status = "planned"
     elif report.tasks_done < report.tasks_total:
         report.status = "in_progress"
     else:
-        report.status = ("verified" if policy else "checked") if report.ok else "implemented"
-    if policy is None and report.ok and is_current(project, slug, "result"):
+        report.status = "checked" if report.ok else "implemented"
+    if report.ok and is_current(project, slug, "result"):
         report.status = "accepted"
     return report
 
@@ -757,21 +713,18 @@ def _clock(report: Report, project: Project, lead: dict) -> list[Item]:
 DECIDED = {"out_of_scope": "Out of scope", "quality": "Quality attributes"}
 
 
-def _check_decisions(report: Report, project: Project, slug: str, spec, policy, preapproval: bool) -> None:
+def _check_decisions(report: Report, project: Project, slug: str, spec, preapproval: bool) -> None:
     """A guided delivery's spec.md states its intent and decides what it
     leaves out and which limits it must hold, `- None` included. Until the
     proposal is approved, a missing decision is pending work; afterwards a
     warning to settle when the proposal next changes, since editing spec.md
     voids its approval. Approved means a local record of this content,
-    whatever the status line says; under a trust policy, whose signatures are
-    the approval, the status the people set by hand, except on the way to a
-    local record (`proposal`, `accept proposal`), where only such a record
-    counts. A section a delivery was not created with, as in 0.2.0, is a
-    warning when missing."""
+    whatever the status line says. A section a delivery was not created with,
+    as in 0.2.0, is a warning when missing."""
     from .accept import is_current
     from .delivery import EMPTY_ITEM, LIST_ITEM, PLACEHOLDER
     from .specs import baseline_sections
-    approved = spec.status == "ready" if policy and not preapproval else is_current(project, slug, "proposal")
+    approved = is_current(project, slug, "proposal")
     pending = "warning" if approved else "todo"
     later = ", the next time the proposal changes: editing spec.md only for this voids its approval" if approved else ""
     if spec.kind == "fix":
@@ -913,8 +866,7 @@ def _remedy(action: str, committed: bool) -> str:
             "delivery of its own") if committed else action
 
 
-def _check_unlisted(report: Report, project: Project, slug: str, spec, risk: str, reference: str,
-                    policy=None) -> None:
+def _check_unlisted(report: Report, project: Project, slug: str, spec, risk: str, reference: str) -> None:
     """Requirements of the capability that the delivery adds, changes or
     removes in specs/ without listing them, compared with `reference`: an
     error at every risk, since the approval does not hash them and
@@ -961,7 +913,7 @@ def _check_unlisted(report: Report, project: Project, slug: str, spec, risk: str
         return
     listed = listed_elsewhere(project, slug, spec.capability) | {req.id for req in spec.requirements}
     now = outside(current, listed)
-    found = point(project, slug, spec.meta.get("base"), policy)
+    found = point(project, slug, spec.meta.get("base"))
     merged, forked = ([outside(project.git.blob_text(rev, "./" + path) or "", listed)
                        for rev in (found.commit, found.fork)] if found else (None, None))
     if merged != forked:
@@ -977,7 +929,7 @@ def _check_unlisted(report: Report, project: Project, slug: str, spec, risk: str
 
 
 def _check_other_specs(report: Report, project: Project, slug: str, spec, risk: str, base: str,
-                       changed: set[str], policy=None) -> None:
+                       changed: set[str]) -> None:
     """Requirements the delivery adds, changes or removes in the living specs
     of other capabilities, among the `changed` paths: it does not deliver
     them, so they are an error, as merge-check blocks them."""
@@ -985,7 +937,7 @@ def _check_other_specs(report: Report, project: Project, slug: str, spec, risk: 
     path = project.rel(canonical_path(project, spec))
     fix = spec.kind == "fix"
     strict = fix or risk == "low"
-    for name, before in other_changes(project, slug, spec, base, changed, policy):
+    for name, before in other_changes(project, slug, spec, base, changed):
         for ident, (change, committed) in unlisted_changes(project, slug, spec, before, name).items():
             undo = "remove it" if change == "added" else "restore it"
             if strict:

@@ -115,7 +115,7 @@ class LocalApprovalTests(GuidedCase):
         self.assertEqual(subject(project, "password-reset", "plan"),
                          digest(canonical({"delivery": "password-reset", "phase": "plan",
                                            "content": subject_content(project, "password-reset", "plan")})),
-                         "per-file digests keep the subject that existing records and signatures name")
+                         "per-file digests keep the subject that existing records name")
 
 
 class ChannelTests(GuidedCase):

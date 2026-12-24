@@ -1,9 +1,22 @@
 ---
 name: atipspec
-description: Spec-driven delivery in a project with .atipspec/. Use for status, questions about the flow, or when the user names AtipSpec without a phase. Each phase has its own skill (atipspec-spec, atipspec-plan, ...).
+description: Local engineering workspace and optional guided delivery. Use for status, context, impact, verification or questions about AtipSpec.
 ---
 
 # AtipSpec
+
+When `.atipspec/workspace.json` exists, use `atipspec workspace status` and
+`atipspec task assess "objective" --file file:root:path` for ordinary work.
+Read the relevant context and coverage. Respect blocks and isolation requests.
+Use `atipspec begin` with the goal and files before a scoped edit,
+then `atipspec finish EXECUTION` with real reports when required.
+Update current entities for significant changes. Never grant permissions,
+invent evidence or assume control over tools outside the workspace.
+
+## Guided delivery
+
+Use the following phases for an existing guided delivery or when requested.
+Keep the project's mandatory gates in effect.
 
 The developer leads, you propose, the CLI guarantees. `atipspec` owns what must
 not depend on judgment: which phase may start, contract rules, evidence,
@@ -101,11 +114,10 @@ never set the status of a spec, the contract or a contract decision by hand
 fabricate approval or infer it from silence, and never require the user to
 execute approval commands.
 
-## Trusted acceptance
+## Acceptance
 
-Local `check` produces `checked`; only a gate with an external organization
-policy, signed CI evidence and content-bound human approvals produces
-`verified`. Local `deliver` requires result acceptance; a configured external
-policy requires authenticated acceptance. Never sign on behalf of a human or
-fabricate approval metadata. `report <slug>` exports the acceptance dossier;
-`enterprise-init` writes reviewable CI and policy examples.
+A green `check` produces `checked`; the human's result acceptance makes it
+`accepted`, and `deliver` requires it. An acceptance records the human's
+decision and the content it approved, so the gate detects later changes; it is
+not a cryptographic guarantee and does not prove who approved. Never fabricate
+approval metadata. `report <slug>` exports the acceptance dossier.

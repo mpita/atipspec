@@ -20,7 +20,6 @@ import re
 import shlex
 import tomllib
 
-RULE_KINDS = ("forbid-path", "forbid-pattern", "dependencies", "require-command")
 BLOCK = re.compile(r"^```rules[^\n]*\n(.*?)^```", re.M | re.S)
 REQUIREMENT_NAME = re.compile(r"^\s*([A-Za-z0-9][A-Za-z0-9._-]*)")
 

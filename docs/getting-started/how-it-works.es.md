@@ -10,7 +10,7 @@
 
 El contrato dice cómo está construido el sistema: stack, estructura, policy
 de dependencias, convenciones, quality gates y un bloque de reglas que el
-CLI evalúa. Las specs vivas dicen qué hace el producto, un fichero por
+CLI evalúa. Las specs vivas dicen qué hace el producto, un archivo por
 capacidad. Una entrega es la unidad de cambio: su propia spec, plan,
 evidencia, revisión y hallazgos aplazados, creada, verificada y archivada
 como un todo.
@@ -29,19 +29,18 @@ página.
 | ¿Está terminada una tarea? | El asistente lo declara con `atipspec task-done`, atado al acuerdo aprobado; una declaración de avance, no una prueba |
 | ¿Pasa sus comprobaciones? | `atipspec verify`, que ejecuta la verificación final y registra los códigos de salida y el hash del árbol |
 | ¿Cumple la spec? | Un revisor en una sesión aislada, declarada en `review.md`, con un veredicto por criterio y un puntero que la puerta resuelve |
-| ¿Se acepta el resultado? | Tú, aceptando el resultado revisado que muestra `atipspec report`; o, bajo una policy de confianza, `check --policy` con evidencia de CI de confianza y aprobaciones de producto, ingeniería y QA (`verified`) |
-| ¿Cuándo se fusiona? | La política de tu repositorio; antes, `atipspec merge-check` confirma la branch |
+| ¿Se acepta el resultado? | Tú, aceptando el resultado revisado que muestra `atipspec report` |
+| ¿Cuándo se fusiona? | La política de tu repositorio; antes, `atipspec merge-check` confirma la rama |
 
 El asistente presenta el acuerdo con su código de aprobación y ofrece
 **Aprobar y continuar**, **Pedir cambios** o **Cancelar**, con el selector del
 cliente o una respuesta escrita. Tras tu aprobación explícita, ejecuta
 `atipspec accept ... --code <code>` y continúa. Claude Code, configurado por
-`init` y abierto en la raíz del proyecto, te pregunta antes de que ese comando
-se ejecute; ese aviso confirma la misma aprobación. No tienes que ejecutar comandos ni editar estados. El
+`init` y abierto en la raíz del proyecto, te pregunta antes de que esa orden
+se ejecute; ese aviso confirma la misma aprobación. No tienes que ejecutar órdenes ni editar estados. El
 verificador registra la evidencia y el revisor registra los veredictos;
 ninguno puede sustituir tu decisión. Un acuerdo que cambia necesita una nueva
-aprobación. Las policies de confianza externas conservan su procedimiento
-autenticado.
+aprobación.
 
 ## Una aceptación que puedes comprobar
 
@@ -57,23 +56,23 @@ contenido en base32 de Crockford):
 
 `accept` se niega cuando el código no corresponde al contenido actual, así que
 el registro ata la versión que viste. Escribe un hash de ese contenido, los
-digests por fichero, el código y el canal en `approvals/local-<phase>.json`
+digests por archivo, el código y el canal en `approvals/local-<phase>.json`
 (el del contrato, en `.atipspec/approvals/contract.json`). `check` compara el
-hash con los ficheros en disco en cada ejecución; un solo byte editado después
+hash con los archivos en disco en cada ejecución; un solo byte editado después
 de tu aceptación devuelve la entrega a `draft` con un `todo` que nombra el
-fichero que cambió. Las entregas guiadas, fixes incluidos, necesitan el
+archivo que cambió. Las entregas guiadas, fixes incluidos, necesitan el
 registro de la propuesta; un par de spec y plan no lo sustituye. Las entregas
 antiguas aprueban su spec, y su plan cuando `approve_plan` está activado, con
 `accept <slug> spec|plan --code <code>`; un fix creado antes de 0.3.0 aprueba
 solo su spec.
 
-El canal dice cómo te llegó el comando:
+El canal dice cómo te llegó la orden:
 
 | Canal | Significado |
 | --- | --- |
 | `terminal` | El código se tecleó en la solicitud del CLI, en una terminal sin marcadores de agente |
 | `client-permission` | Claude Code ejecutó `atipspec accept` por sí mismo, y las reglas de este proyecto, intactas, hacen que te pregunte antes en una sesión abierta en la raíz del proyecto |
-| `assistant` | Nada te preguntó: un cliente sin reglas de permisos, reglas alteradas, el marcador de otro agente junto al de Claude Code, Claude Code ejecutado con el Agent SDK o con `claude -p`, o una línea de comandos que la regla no reconoce, como `python -m atipspec.cli` |
+| `assistant` | Nada te preguntó: un cliente sin reglas de permisos, reglas alteradas, el marcador de otro agente junto al de Claude Code, Claude Code ejecutado con el Agent SDK o con `claude -p`, o una línea de órdenes que la regla no reconoce, como `python -m atipspec.cli` |
 
 El CLI solo ve su propio proceso, así que cada canal es lo que declara ese
 proceso. No puede ver si la sesión cargó las reglas: una sesión abierta en
@@ -87,15 +86,13 @@ solicitud del CLI desde una terminal que él crea, lo que registra
 `terminal`.
 
 Esto es detección de deriva, no autenticación: el registro demuestra qué se
-aceptó y cómo se ejecutó el comando, no quién eres. Las aprobaciones firmadas
-bajo una policy externa son la forma autenticada, y cuando hay una policy
-configurada, la puerta ignora los registros locales. Consulta [aceptación
-empresarial](../enterprise.md).
+aceptó y cómo se ejecutó la orden, no quién eres. Una aprobación es tu
+decisión, registrada como tal; no es una garantía criptográfica.
 
 ## Las fases que abre el CLI
 
-Una fase empieza con su comando: `atipspec spec <slug>`,
-`atipspec plan <slug>`, y así sucesivamente. El comando comprueba qué exige
+Una fase empieza con su orden: `atipspec spec <slug>`,
+`atipspec plan <slug>`, y así sucesivamente. La orden comprueba qué exige
 la fase y se niega con una línea cuando falta algo: los escenarios
 incompletos, la propuesta sin aprobar, una tarea sin registrar. Si no,
 imprime el workflow, las reglas y el contexto, para que el modelo trabaje a
@@ -105,9 +102,8 @@ entrar. Consulta [el flujo](../flow/index.md#que-requiere-cada-fase).
 
 ## La puerta
 
-`atipspec check <slug>` comprueba la consistencia local. La aceptación de
-confianza exige además `--policy`. Lee los ficheros y git, e informa de tres
-tipos de cosas:
+`atipspec check <slug>` comprueba la consistencia local. Lee los archivos y
+git, e informa de tres tipos de cosas:
 
 - **error**: algo está mal o falló. La puerta está en rojo.
 - **todo**: algo todavía no ha pasado. La puerta todavía no está en verde.
@@ -125,39 +121,37 @@ Next: Fix: AC-003 FAIL: the link never expires
 El código de salida 0 significa que las comprobaciones seleccionadas
 pasaron, 1 significa errores y 2 significa incompleto. La puerta falla de
 forma cerrada: sin git está en rojo, porque el commit base, las reglas del
-contrato y la frescura de la evidencia vienen de git. Sin una policy, el
-verde es solo `checked`, y `deliver` exige además tu aceptación registrada
-del resultado; con la [policy externa](../enterprise.md), exige una puerta de
-confianza en verde. Antes de la fusión, `atipspec merge-check --base <target>`
-comprueba la branch entera: cada entrega que toca está aceptada, y el código
+contrato y la frescura de la evidencia vienen de git. El verde es solo
+`checked`, y `deliver` exige además tu aceptación registrada del resultado.
+Antes de la fusión, `atipspec merge-check --base <target>`
+comprueba la rama entera: cada entrega que toca está aceptada, y el código
 sigue siendo el que aceptó cada recibo.
 
 ## Evidencia atada al árbol
 
-`atipspec verify` ejecuta los comandos que declara una tarea y escribe un
-fichero JSON con los comandos, los códigos de salida, las colas de salida, la
+`atipspec verify` ejecuta las órdenes que declara una tarea y escribe un
+archivo JSON con las órdenes, los códigos de salida, las colas de salida, la
 duración y la **huella del árbol de trabajo**: un hash de contenido calculado
 a través de un índice de git temporal, idéntico antes y después de hacer
 commit del mismo contenido. La revisión registra la misma huella. Cuando el
 árbol cambia, ambas quedan obsoletas y la puerta las vuelve a pedir;
 renombrar una tarea en el plan es el único cambio que sobreviven. Integrar
 main también cambia el árbol, que es justo el objetivo: no existe eso de
-«funcionaba en mi branch». Un informe JUnit solo cuenta cuando lo escribió
+«funcionaba en mi rama». Un informe JUnit solo cuenta cuando lo escribió
 esa ejecución: `verify` lo borra primero, y `check` nunca ejecuta los tests
 por sí mismo.
 
 ## Estado derivado
 
 El estado nunca se almacena: `status` y `check` calculan en qué punto está
-una entrega a partir de sus ficheros y de git en cada ejecución. Lo que leen
+una entrega a partir de sus archivos y de git en cada ejecución. Lo que leen
 son registros en el repositorio: las aprobaciones, `progress.json`, la
 evidencia, `review.md` y el recibo.
 
 `draft` → `planned` → `in_progress` → `implemented` → `checked` → `accepted` → `delivered`
 
 `checked` es la puerta local en verde; `accepted` añade tu aceptación
-registrada de ese resultado; bajo una policy de confianza, `verified` es la
-puerta de confianza en verde. Una entrega antigua pasa también por `ready`,
+registrada de ese resultado. Una entrega antigua pasa también por `ready`,
 su spec aceptada antes de que exista un plan. `atipspec accept` mueve una
 spec a `ready`, y el contrato y sus decisiones a `accepted`. La puerta trata
 un `ready` escrito a mano sin un registro de aceptación correspondiente como
@@ -173,7 +167,7 @@ seguirán la implementación y la revisión.
 `atipspec context <slug>` reúne exactamente lo que una fase necesita: el
 contrato, el overview, el glosario, las specs vivas que nombra la lista
 `impact` de la entrega, las decisiones aceptadas que las afectan y los
-propios ficheros de la entrega. Nunca `archive/`. Imprime el tamaño contra
+propios archivos de la entrega. Nunca `archive/`. Imprime el tamaño contra
 `context_budget`, y `audit` avisa cuando un documento supera su tope para que
 la fase **curate** pueda reducirlo.
 

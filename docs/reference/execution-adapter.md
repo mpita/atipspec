@@ -3,8 +3,7 @@
 The guided skills work within the user's active coding assistant. For resumable
 execution, `atipspec run <slug>` uses an explicitly configured process adapter.
 It never accepts the proposal or the result, and never commits, pushes, merges
-or deploys. It runs guided deliveries only, and refuses under an external
-trust policy, selected or required.
+or deploys. It runs guided deliveries only.
 
 The process runner needs a POSIX system to stop an adapter's processes: Linux,
 macOS or WSL. Elsewhere `run` refuses before it reads the delivery or writes anything;
@@ -94,9 +93,7 @@ are the human's decision. The reviews the runner asks for count in
 candidate, the first included; once `review_rounds` are counted the runner
 stops at `needs_decision`.
 
-External trust policies use their protected execution/acceptance workflow;
-this initial runner does not bypass them with local approval records. Token and
-cost metrics are reported as unavailable, not zero.
+Token and cost metrics are reported as unavailable, not zero.
 
 ## Validation limits
 

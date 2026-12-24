@@ -26,9 +26,7 @@
   the user to accept the proposal, and `atipspec report <slug>` with the result
   and its evidence before result acceptance. Follow the protocol below.
 - Commits, pushes, merge and deployment follow the user's repository policy.
-  No approval grants them, and the local delivery flow requires none. External
-  trust is opt-in; when a command reports `trust: required`, follow the
-  organization's authenticated procedure instead of `atipspec accept`.
+  No approval grants them, and the delivery flow requires none.
 - Prefer relevant context and risk-based checks. Ask only unresolved decisions
   that affect the agreement; do not repeat an interview that existing docs answer.
 - Report actual command results and review limitations. A phase refusal means
@@ -80,8 +78,8 @@ one exception is typing the code at the CLI prompt (step 6).
    note names, since Claude Code then loaded no rules. Then continue within the
    approved scope; do not ask again for the same unchanged content.
 
-Local acceptance records the approved content and how the command ran, not an
-authenticated identity. Do not invent an approver identity. With an external
-trust policy, follow its authenticated procedure; a conversational confirmation
-does not replace that policy. Proposal approval permits implementation, tests
-and review; result acceptance remains a separate decision.
+An acceptance is the human's decision, recorded with the approved content and
+how the command ran; it is not a cryptographic guarantee and does not prove who
+approved. Do not invent an approver identity. Proposal approval permits
+implementation, tests and review; result acceptance remains a separate
+decision.

@@ -59,7 +59,7 @@ Reproduction: `python -m pytest tests/auth/test_reset.py -k expired`
 
 El plan tiene una tarea, `T1: Regression test and fix`, y una
 `## Final verification` cuyo `Verify:` lista todos los `require-command` del
-contrato y un marcador de posición para el comando que ejecuta el test de
+contrato y un marcador de posición para la orden que ejecuta el test de
 regresión.
 
 ## Qué hace el modelo
@@ -85,7 +85,7 @@ regresión.
     ```
 
 3. Rellena el plan: `scope`, el enfoque, `Covers: REQ-002`, los criterios del
-   requisito bajo `Tests:`, incluido el de regresión, y el comando de test
+   requisito bajo `Tests:`, incluido el de regresión, y la orden de test
    bajo `Verify:` en lugar del marcador de posición.
 4. Propone el [riesgo](#riesgo) en `spec.md`.
 5. Presenta `atipspec proposal bug-123`, que muestra `Kind: fix · Risk: ...`,
@@ -99,14 +99,14 @@ regresión.
    `deliver` escribe el requisito corregido en la spec viva. La historia del
    defecto queda en la entrega archivada.
 
-Unos diez comandos: `new`, `fix`, `proposal`, `accept proposal`,
+Unas diez órdenes: `new`, `fix`, `proposal`, `accept proposal`,
 `task-done`, `verify`, `review`, `report`, `accept result`, `deliver`.
 
 ## Qué exige `check` de un fix
 
 - `base` en `spec.md` es el id completo del commit que registró
   `atipspec new`: un commit de la historia de `HEAD`, y el head que registra
-  `baseline.json`. Un nombre como `HEAD` o una branch, u otro commit, es un
+  `baseline.json`. Un nombre como `HEAD` o una rama, u otro commit, es un
   error: uno posterior dejaría los commits entre el registrado y él fuera de
   la comparación, de la comprobación del alcance y del diff del dosier, y uno
   anterior compararía con requisitos que todavía no estaban aceptados. Una
@@ -114,11 +114,11 @@ Unos diez comandos: `new`, `fix`, `proposal`, `accept proposal`,
   ser posterior a ese head.
 - `requirements` lista al menos un requisito, y cada uno está entre los
   requisitos que contenía `specs/<capability>.md` en el commit base de la
-  entrega, o que llegaron a ella después a través de la branch de
+  entrega, o que llegaron a ella después a través de la rama de
   integración (consulta [equipos](../teams.md#cuando-main-avanza)) o de una
-  entrega archivada en la branch tras la base, tal como su recibo registra que
+  entrega archivada en la rama tras la base, tal como su recibo registra que
   esa entrega lo escribió: un fix corrige un requisito que la capacidad ya
-  aceptó. El fichero de trabajo y `baseline.json` no
+  aceptó. El archivo de trabajo y `baseline.json` no
   cambian esa lista, y `capability` es la que nombra `spec.md`, aunque a
   `new` se le diera otra. Un requisito que no está ahí es un error, porque un
   comportamiento que ningún requisito cubre es una entrega de funcionalidad.
@@ -131,13 +131,13 @@ Unos diez comandos: `new`, `fix`, `proposal`, `accept proposal`,
   de su capacidad sin estar listado es un error, igual que uno listado
   marcado `[remove]` o cualquier requisito cambiado en la spec viva de otra
   capacidad, que la propuesta también muestra como diff. Lo que trajo la
-  branch de integración o una entrega archivada desde la base no es cambio
-  del fix; lo que trae una fusión de cualquier otra branch sí lo es. Cuando
-  el cambio tiene commit en la branch, el mensaje dice que puede haberlo
+  rama de integración o una entrega archivada desde la base no es cambio
+  del fix; lo que trae una fusión de cualquier otra rama sí lo es. Cuando
+  el cambio tiene commit en la rama, el mensaje dice que puede haberlo
   hecho otro cambio, que entonces necesita su propia entrega.
-- `merge-check` comprueba lo mismo contra la branch de destino: un fix
-  archivado en la branch cuyo requisito no estaba en la spec viva en la base
-  de la fusión, ni lo escribió una entrega anterior de la branch, bloquea la
+- `merge-check` comprueba lo mismo contra la rama de destino: un fix
+  archivado en la rama cuyo requisito no estaba en la spec viva en la base
+  de la fusión, ni lo escribió una entrega anterior de la rama, bloquea la
   fusión, y lo mismo hace un requisito cambiado fuera de las entregas que lo
   listan.
 - Al menos un criterio de los requisitos corregidos está bajo `Tests:`: el

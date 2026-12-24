@@ -19,12 +19,12 @@ FINGERPRINT_EXCLUDES = ("evidence", "review.md", "deferred.md", "approvals", "re
 PLANS = ":(glob).atipspec/deliveries/*/plan.md"
 DEFAULT_POLICIES = {"approve_plan": True, "review_rounds": 3, "context_budget": 800, "strict_scope": True,
                     "criteria_syntax": "ears", "strict_criteria": True,
-                    "max_requirements": 5, "max_tasks": 8, "max_age_hours": 8, "trust": "optional",
+                    "max_requirements": 5, "max_tasks": 8, "max_age_hours": 8,
                     "require_proof": False, "require_isolated_review": False, "exempt_paths": []}
 # The values a text policy accepts; the others take their default's type, and
 # numbers must be positive. Hours may be fractional, as 0.2.x read them. A list
 # holds globs.
-POLICY_CHOICES = {"criteria_syntax": ("ears", "free"), "trust": ("optional", "required")}
+POLICY_CHOICES = {"criteria_syntax": ("ears", "free")}
 FRACTIONAL = ("max_age_hours",)
 
 
@@ -67,7 +67,8 @@ class Project:
                 project = cls(candidate, data)
                 project.validate()
                 return project
-        raise AtipSpecError("AtipSpec is not initialized here. Run: atipspec init")
+        raise AtipSpecError("AtipSpec is not initialized here. Run: atipspec init. Only the commands of guided "
+                            "delivery (new, check…) need: atipspec init --guided")
 
     # Layout ---------------------------------------------------------------
     @property
@@ -156,15 +157,9 @@ class Project:
         for key in DEFAULT_POLICIES:
             self.policy(key)
 
-    def requirement(self, key: str, policy=None) -> bool:
-        """A boolean requirement, on when config.yaml or the selected trust
-        policy sets it: the organization's policy cannot be relaxed here."""
-        return bool(self.policy(key)) or (policy is not None and policy.data.get(key) is True)
-
-    @property
-    def trust_required(self) -> bool:
-        """`trust: required`: the gate, acceptance and delivery need an external trust policy."""
-        return self.policy("trust") == "required"
+    def requirement(self, key: str) -> bool:
+        """A boolean requirement, on when config.yaml sets it."""
+        return bool(self.policy(key))
 
     @property
     def system(self) -> Path | None:

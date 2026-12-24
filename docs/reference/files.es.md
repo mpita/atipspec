@@ -1,0 +1,34 @@
+# Qué guarda cada archivo
+
+Todo está en tu proyecto. Esto es el trabajo diario; la [entrega guiada tiene más](layout.md).
+
+```mermaid
+flowchart LR
+    subgraph G["En Git"]
+      S[".atipspec/specs/<br>qué hace el producto"]
+      W[".atipspec/workspace.json<br>ajustes del equipo"]
+    end
+    subgraph L["Solo en tu máquina"]
+      DB[".atipspec/state.db<br>tareas, aprobaciones"]
+      IX[".atipspec/index.db<br>mapa del código"]
+    end
+    S --> IX
+```
+
+Las especificaciones y los ajustes van a Git; las tareas y el mapa del código se quedan en tu máquina.
+
+| Ruta | Guarda | Git |
+|---|---|---|
+| `.atipspec/specs/` | una página por capacidad | sí |
+| `.atipspec/memory/` | decisiones y contratos que registres | sí |
+| `.atipspec/workspace.json` | repositorios, reglas, `approvals`, `tdd` | sí |
+| `.atipspec/local.json` | dónde están tus repositorios | no |
+| `.atipspec/state.db`, `.atipspec/state/` | tareas, peticiones, aprobaciones, puntos de control, evidencias | no |
+| `.atipspec/index.db` | el mapa del código, reconstruible | no |
+| `.atipspec/tmp/` | informes de pruebas y paquetes de revisión | no |
+| `CLAUDE.md`, `AGENTS.md` | un bloque corto | sí |
+| `.claude/`, `.codex/`, `.agents/` | hooks, la skill y las reglas del cliente | sí |
+
+## Reconstruir o borrar
+
+`index.db` se reconstruye con `atipspec index --rebuild`. Borrar `state.db` o `state/` pierde tus tareas y aprobaciones.

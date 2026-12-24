@@ -30,3 +30,11 @@ Thumbs.db
 *.swp
 *.swo
 *~
+
+# Local workspace index and ephemeral transfers
+.atipspec/index.db
+.atipspec/index.db-*
+.atipspec/tmp/
+
+# Local release checks: they record paths of the machine
+.audit/

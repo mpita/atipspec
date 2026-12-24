@@ -71,8 +71,8 @@ The spec does not say whether a used link may be reused; assumed no.
       again.
     - A minor finding you decide not to fix now goes to `deferred.md` with
       a reason: `- F2: cosmetic, handled in the docs cleanup delivery`. A
-      blocker or major finding is fixed: only a risk exception under a trust
-      policy defers it. Criteria can never be deferred.
+      blocker or major finding is fixed; it cannot be deferred. Criteria can
+      never be deferred.
 5. When `atipspec review` refuses because the review rounds are used up, the
    model stops and presents `atipspec check password-reset` with the
    findings that remain. You decide.
@@ -88,7 +88,7 @@ The spec does not say whether a used link may be reused; assumed no.
 - `session:` is `isolated` (the reviewer never saw the author's
   conversation) or `shared`. A review that leaves it out counts as `shared`.
   A shared review is a warning, and an error when the spec says `risk: high`
-  or `require_isolated_review` is on in `config.yaml` or in the trust policy.
+  or `require_isolated_review` is on in `config.yaml`.
   Any other value is an error. In the guided flow the reviewer declares the
   session; the declaration is recorded, shown in the dossier and acted on by
   the gate, but nothing measures it. The [process runner](../reference/execution-adapter.md)
@@ -142,9 +142,8 @@ so in a guided delivery created since 0.3.0 a missing file was deleted:
 `review` refuses and `check` fails until you decide, by restoring it from git
 or approving the proposal again, which starts a new count. The Claude Code
 rules keep the client's edit tools off that file, not a shell command. When
-the file is missing in a delivery approved under a trust policy, `atipspec
-review` counts again from the `review.md` in the folder, as the first review;
-in one created before 0.3.0 it counts from the next packet, since a
+the file is missing in a delivery created before 0.3.0, `atipspec review`
+counts from the next packet, since a
 `review.md` written before names a tree of the earlier fingerprint. Raising `review_rounds` in a guided delivery changes `config.yaml`,
 which the proposal's approval hashes, so the proposal is presented again. In a
 legacy delivery (a fix created before 0.3.0 included), whose approval is the
@@ -164,8 +163,7 @@ the only ones the gate accepts, and the gate rejects them as soon as the code
 changes, unless only task titles in a plan changed. A contract violation is
 always a blocker.
 
-Blocker and major findings require resolution or a trusted risk exception.
-Local green is `checked`: the assistant then presents `atipspec report <slug>`
-for your acceptance of the result, and `deliver` requires it. Under
-[trusted acceptance](../enterprise.md), green is `verified`, and QA's signed
-approval binds the review, exceptions and evidence.
+Blocker and major findings require resolution. Green is `checked`: the
+assistant then presents `atipspec report <slug>` for your acceptance of the
+result, and `deliver` requires it. That acceptance binds the tree, the review
+and the deferral terms.

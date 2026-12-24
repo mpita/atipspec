@@ -21,6 +21,5 @@ report its result. When the user asks you to open a pull request, include the
 delivery's ticket and the output of `atipspec report <slug> --format markdown`
 in its description.
 
-When an external policy is configured, use its authenticated acceptance procedure.
-Do not substitute a local declaration for corporate approval. Commits, push, merge
-and deployment require the authorization defined for this repository.
+Commits, push, merge and deployment require the authorization defined for this
+repository.

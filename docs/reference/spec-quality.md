@@ -258,11 +258,8 @@ the actor, the trigger, the observable result and how the user will know it
 worked. An Out of scope or Quality attributes section with no item is
 undecided, and a todo too: list the items, or write `- None`. Deleting one of
 those headings is a todo as well. Approved means a local approval record of
-the current content; editing the `status` line changes nothing. Under a trust
-policy, whose signatures are the approval, `check` counts the `status` the
-people set instead; `proposal` and `accept proposal` still count only the
-local record. A delivery created before 0.3.0 without those two sections gets
-a warning only, and so does a delivery whose proposal is approved for its
+the current content; editing the `status` line changes nothing. A delivery
+created before 0.3.0 without those two sections gets a warning only, and so does a delivery whose proposal is approved for its
 current content. Those warnings on an approved delivery wait for the next
 change to its proposal: editing `spec.md` only for them voids the approval.
 

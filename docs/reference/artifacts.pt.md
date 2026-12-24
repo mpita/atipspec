@@ -1,9 +1,8 @@
 # Artefatos
 
 Especificações e planos usam Markdown com um pequeno frontmatter YAML.
-Evidência, registros de aprovação e recibos de relatório usam JSON;
-assinaturas são arquivos SSH destacados. A CLI analisa algumas formas de
-linha e ignora comentários HTML e blocos de código, então os templates podem
+Evidência, registros de aprovação e recibos de relatório usam JSON. A CLI
+analisa algumas formas de linha e ignora comentários HTML e blocos de código, então os templates podem
 carregar orientações que o modelo apaga ao escrever.
 
 ## Identificadores
@@ -117,10 +116,7 @@ português (`Observado`, `Esperado`, `Reprodução`), e o cabeçalho como
 para o que `check` pede de seus requisitos e de seu plano.
 
 Aprovado significa que o registro de aprovação local corresponde ao conteúdo
-atual; a linha `status` não conta. Sob uma política de confiança, cujas
-assinaturas são a aprovação, `check` considera em vez disso o `status` que as
-pessoas definem, enquanto `proposal` e `accept proposal` continuam
-considerando apenas o registro local. Uma entrega criada com essas seções,
+atual; a linha `status` não conta. Uma entrega criada com essas seções,
 que `baseline.json` lista sob `sections`, as mantém: apagar uma delas é uma
 pendência, como uma seção indecidida. Uma entrega criada antes da 0.3.0 sem
 `## Out of scope` ou `## Quality attributes` recebe um aviso. Em uma entrega
@@ -232,8 +228,7 @@ precisa de seu motivo. `reviewer:` é obrigatório. `session:` é `isolated` ou
 `shared`: uma revisão compartilhada é um aviso, e um erro com `risk: high` ou
 `require_isolated_review`. Com `risk: low`, um critério cujo teste nomeado em
 `Proof:` passou na evidência atual pode ficar sem veredito. Achados blocker e
-major bloqueiam; adiar qualquer um deles exige uma aprovação de risco
-confiável com expiração. Achados minor apenas informam. Veja
+major bloqueiam e não podem ser adiados. Achados minor apenas informam. Veja
 [review](../flow/review.md#o-que-o-portao-verifica-em-reviewmd).
 
 ## `deferred.md`
@@ -261,13 +256,7 @@ log; com um `Report:`, o XML JUnit copiado com seu hash, o caminho de onde
 foi lido e `fresh: true` (os comandos o escreveram depois que `verify` o
 apagou), e cada caso de teste com seu status. Conta o arquivo mais recente
 por tarefa. Evidência com relatório mas sem a marca `fresh`, escrita pela
-0.2.x, é uma pendência até que `verify` rode de novo. A atestação confiável
-de CI adiciona signatário, repositório, digest da política, URL da execução e
-uma assinatura destacada `.json.sig`. Arquivos não assinados são apenas
-evidência local. No modo provider o arquivo não é alterado: uma atestação de
-artefato do GitHub feita pelo workflow de evidência confiável cobre seu hash,
-e seu `head` deve ser o commit do qual o worker protegido fez checkout. Os
-caminhos de log e de relatório são escritos com `/` em toda plataforma.
+0.2.x, é uma pendência até que `verify` rode de novo. Os caminhos de log e de relatório são escritos com `/` em toda plataforma.
 
 ## `review-rounds.json`
 
@@ -280,9 +269,7 @@ digital, e as regras de permissão do Claude Code negam sua edição com as
 ferramentas de edição do cliente; elas não impedem que um comando de shell o
 apague. Em uma entrega guiada criada desde a 0.3.0 um arquivo que falta foi
 apagado, então `review` recusa e `check` falha até a pessoa decidir; em uma
-aprovada sob uma política de confiança, `atipspec review` conta de novo a
-partir do `review.md` na pasta, como primeira revisão, e em uma criada antes
-da 0.3.0, cujo `review.md` nomeia uma árvore da impressão digital anterior, a
+criada antes da 0.3.0, cujo `review.md` nomeia uma árvore da impressão digital anterior, a
 partir do próximo pacote. Veja [rodadas de revisão](../flow/review.md#rodadas-de-revisao).
 
 ## `specs/<capability>.md`
@@ -328,6 +315,31 @@ remove um requisito marcado `[remove]`. Todo requisito e critério de
 aceitação da spec viva tem um ID desde o início. O `requirements` de uma
 entrega guiada lista os que ela escreve; veja [escrever
 critérios](spec-quality.md) para o que `check` espera deles.
+
+O trabalho diário usa o mesmo arquivo, um por capacidade. Um novo tem também as seções Objetivo, Fora do escopo, Onde
+se encaixa e Riscos (ou os seus nomes em inglês), e cada critério nomeia o seu teste, e o seu código se você quiser
+saber quando se separam:
+
+```markdown
+## Where it fits
+
+`app/search.py`, behind the contract `mem:notes`.
+
+## Risks
+
+Slow with many notes.
+
+## Requirements
+
+### REQ-001: Find notes
+
+- AC-001: when the text is empty, the search returns 0 notes
+  - Test: tests/test_search.py::test_empty
+  - Code: app/search.py
+```
+
+`Test:` aceita `CAMINHO::NOME` como o relatório o nomeia, ou só `NOME`, e ambos aceitam `REPOSITÓRIO:CAMINHO` para outro repositório
+do workspace. `status: retired` ou `superseded` no início tira o arquivo do que um agente recebe.
 
 ## `baseline.json`, `progress.json` e `run.json`
 
@@ -412,7 +424,6 @@ entrega é derivado: pending, seu status atual, ou delivered.
 | `implemented` | todas as tarefas registradas, portão ainda não verde |
 | `checked` | checks locais verdes; o resultado não está aceito |
 | `accepted` | checks locais verdes e a aceitação do resultado atual registrada; `deliver` pode rodar |
-| `verified` | portão confiável verde com política aprovada, evidência de CI assinada e aprovações humanas |
 | `delivered` | mesclado na spec viva e arquivado |
 
 ## Aprovações e recibos
@@ -438,18 +449,17 @@ guiada, apenas cada requisito que a entrega lista, como
 mudança de qualquer outro, então incorporar a main não anula nenhuma
 aprovação (veja [quando a main avança](../teams.md#quando-a-main-avanca)). De
 `teams.json`, inclui no hash apenas os donos da capacidade e `integration`,
-também sob uma política de confiança, e de `spec.md`, tudo exceto `status` e
-`ticket`. A aceitação de um resultado também inclui no hash, como
-`integrated`, a base de merge com o branch de integração (o da política sob
-uma política) quando a entrega devolve o que esse branch alterou: o seu
+e de `spec.md`, tudo exceto `status` e `ticket`. A aceitação de um resultado
+também inclui no hash, como `integrated`, a base de merge com o branch de
+integração quando a entrega devolve o que esse branch alterou: o seu
 dossiê mostra esses arquivos em relação a esse commit, então integrar o
 branch de novo depois anula a aceitação, mesmo mantendo a árvore. A versão 1 calculava o hash dos dois arquivos inteiros; `check`
 compara cada registro com a versão com que foi escrito. Os registros escritos
 pela 0.2.x (schema 1, sem code, files, channel nem `subject_version`)
 continuam válidos enquanto seu conteúdo não mudar; `status` os mostra como
-`channel not recorded`. Eles são detecção de desvio para o portão local e são
-ignorados sob uma política. Os registros `task-done` de `progress.json` e as
-aprovações assinadas carregam `subject_version` da mesma forma.
+`channel not recorded`. Eles são detecção de desvio para o portão local. Os
+registros `task-done` de `progress.json` carregam `subject_version` da mesma
+forma.
 
 `.atipspec/approvals/contract.json` é escrito por `atipspec accept contract`:
 kind `contract-acceptance`, o hash do subject, o código, `content` (o digest
@@ -459,18 +469,11 @@ adicionada, editada, retirada ou marcada como aceita à mão depois disso deixa
 a aceitação desatualizada até que o contrato seja apresentado e aceito de
 novo.
 
-Os registros assinados `approvals/*.json` gravam fase, identidade, papel,
-timestamp da aprovação, hash do subject, repositório, digest da política e
-expiração opcional. Cada um tem uma assinatura SSH `.json.sig`. Os registros
-de provedor também carregam a identidade do PR/MR e a URL de origem, e são
-revalidados contra o provedor no momento da aceitação e por `merge-check`.
 `reports/acceptance.json` é o recibo arquivado e o índice de artefatos:
-`accepted`, `acceptance_mode` (`local` ou `trusted`), as verificações do
-portão, a matriz de rastreabilidade, as aprovações, os digests dos
+`accepted`, `acceptance_mode` (`local`), as verificações do portão, a matriz de rastreabilidade, as aprovações, os digests dos
 artefatos, `kind`, `risk`, `lead_time` (`created`, `proposal_accepted_at`,
 `result_accepted_at`, `hours` e `complete`: as horas de relógio desde a
-criação da entrega até a aceitação de seu resultado; sob uma política, até a
-última aceitação assinada), `tree` (a impressão digital da entrega), `review`
+criação da entrega até a aceitação de seu resultado), `tree` (a impressão digital da entrega), `review`
 (revisor, sessão e árvore), `changes` (o commit base, cada arquivo alterado
 com seu status, linhas e id de objeto, `outside_scope`, `diff_bytes` e
 `diff_sha256` do diff, cujo texto fica no histórico do git, e `integrated`, a
@@ -488,12 +491,8 @@ que `living_requirements` registra, tal como o commit que arquivou a entrega
 o adicionou, mesmo quando o texto que `deliver` escreveu nunca foi commitado
 inteiro; `check` também compara com esses textos a spec viva de uma entrega
 aberta, para os requisitos que o `spec.md` arquivado lista. Recibos escritos
-antes da 0.3.0 não têm `code_tree` e bloqueiam um branch que os adiciona. Com
-uma política de confiança, `merge-check` não aceita a palavra do recibo para
-uma aceitação confiável: verifica a entrega de novo no commit anterior ao
-commit de arquivamento, com os arquivos arquivados com ela, e compara a spec
-viva, e cada requisito que a entrega lista, com o que `deliver` escreve a
-partir desse commit. Do código, `merge-check` toma como da entrega os
-arquivos que `changes` lista e os que nomeia como `integrated`, tal como
-estavam ao ser entregue (com uma política, os que o seu dossiê mostra nesse
-commit). Veja [aceitação empresarial](../enterprise.md).
+antes da 0.3.0 não têm `code_tree` e bloqueiam um branch que os adiciona. Do
+código, `merge-check` toma como da entrega os arquivos que `changes` lista e
+os que nomeia como `integrated`, tal como estavam ao ser entregue. Um recibo
+é um arquivo no branch: `merge-check` detecta desvios em relação a ele, não o
+autentica. Veja [pull requests](../teams.md#pull-requests).

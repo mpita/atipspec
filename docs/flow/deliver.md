@@ -1,16 +1,15 @@
 # deliver
 
 **Merge the requirements into the living spec and archive the delivery.**
-Only when the gate is green and you accepted the current result: locally,
-the record `atipspec accept <slug> result` writes after your approval; with a
-trust policy, the trusted gate verified with signed approvals. The result you
+Only when the gate is green and you accepted the current result: the record
+`atipspec accept <slug> result` writes after your approval. The result you
 accept is what `atipspec report <slug>` shows: the criteria with their
 evidence and review verdicts, and the files changed since the base commit with
 the diff.
 
 | | |
 | --- | --- |
-| Who decides | You accept the reviewed result in the conversation: **stop point 2**. Under a trust policy, the signed QA acceptance, and `atipspec check --policy` must exit 0. The merge follows your repository's policy, after `merge-check`. |
+| Who decides | You accept the reviewed result in the conversation: **stop point 2**. The merge follows your repository's policy, after `merge-check`. |
 | Produces | `.atipspec/specs/<capability>.md` updated, `.atipspec/archive/<slug>/` with the receipt |
 
 ## How to run it
@@ -25,7 +24,7 @@ password-reset result --code <code>`. Then:
 
 ```bash
 git add -A && git commit -m "feat: password reset"   # when the repository's policy commits: the accepted code first
-atipspec deliver password-reset                      # --policy /secure/company.toml under a trust policy
+atipspec deliver password-reset
 ```
 
 ```text
@@ -92,9 +91,9 @@ a living spec or the accepted contract changed outside their acceptance, or
 when the branch changes a file outside `.atipspec/` that no delivery of it
 changed after its base commit, such as code committed before `atipspec new`,
 and that `exempt_paths` on the target branch does not exempt.
-The CI examples run it as the pull request's check, whose summary lists each
-delivery with its state and ticket (see
-[enterprise](../enterprise.md#ci-before-the-merge)). Open the pull request with
+Make it the pull request's check, whose summary lists each delivery with its
+state and ticket (see [pull requests](../teams.md#pull-requests)). Open the
+pull request with
 the ticket and the output of `atipspec report <slug> --format markdown` in its
 description, and merge it. After the merge, `atipspec status` on main shows the delivery under
 `delivered`, and the [curate](curate.md) phase refreshes the overview.

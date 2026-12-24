@@ -1,4 +1,4 @@
-"""Run the Verify commands of a plan and write local evidence. Protected CI signs it separately.
+"""Run the Verify commands of a plan and write local evidence.
 
 Each evidence file records the commands, their exit codes, output tails and the
 working-tree fingerprint they ran against. `atipspec check` accepts evidence
@@ -11,7 +11,6 @@ from datetime import datetime, timezone
 import json
 import os
 import platform
-import shutil
 import uuid
 from . import __version__
 from pathlib import Path
@@ -38,8 +37,8 @@ def _tail(text: str) -> str:
     return "\n".join(lines)[-TAIL_CHARS:]
 
 
-# Credentials the candidate's commands never get: provider tokens, an approver's SSH agent (it signs with
-# the enrolled key), CI job and OIDC tokens, and credential helpers; every ATIPSPEC_ variable too.
+# Credentials the candidate's commands never get: provider tokens, the SSH agent, CI job and OIDC tokens,
+# and credential helpers; every ATIPSPEC_ variable too.
 WITHHELD = ("GITHUB_TOKEN", "GH_TOKEN", "GITLAB_TOKEN", "SSH_AUTH_SOCK", "SSH_AGENT_PID", "SSH_ASKPASS",
             "GIT_ASKPASS", "CI_JOB_TOKEN", "CI_JOB_JWT", "CI_JOB_JWT_V2", "CI_REGISTRY_PASSWORD",
             "CI_DEPLOY_PASSWORD", "ACTIONS_RUNTIME_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_TOKEN",
@@ -104,26 +103,6 @@ def report_path_problem(project: Project, report: str) -> str | None:
         return (f"test report {report} must be a path git ignores, such as .atipspec/tmp/junit.xml: verify deletes "
                 "it before the commands run")
     return None
-
-
-def clear_evidence(project: Project) -> list[str]:
-    """Delete the evidence/ folder of every active delivery, so only records a
-    run writes next can be attested: the trusted evidence workflow runs it
-    before verifying and before taking that run's records, the protected worker
-    before downloading them. Returns the deliveries it cleared."""
-    cleared = []
-    for slug in project.list_deliveries():
-        folder = project.delivery_dir(slug) / "evidence"
-        if any(part.is_symlink() for part in (folder, *folder.parents)):
-            raise AtipSpecError(f"Refusing a symlinked evidence folder: {project.rel(folder)}")
-        if folder.is_dir():
-            shutil.rmtree(folder)
-        elif folder.exists():
-            folder.unlink()
-        else:
-            continue
-        cleared.append(slug)
-    return cleared
 
 
 def verify_delivery(project: Project, slug: str, tasks: list[str] | None = None, timeout: int = 1800,

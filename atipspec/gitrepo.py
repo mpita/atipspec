@@ -12,11 +12,38 @@ import re
 import shutil
 import subprocess
 import tempfile
+from functools import lru_cache
 from pathlib import Path
 
 from .errors import AtipSpecError
 
 _HUNK = re.compile(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+_CONFLICT = re.compile(r"(?:<{7}|={7}|>{7})(?=[ \r]|$)")
+_FENCE = re.compile(r"[ \t]*(`{3,}(?=[^`]*$)|~{3,})(.*)")
+# What the reflog says of a commit made in this clone. The others came from elsewhere, or made already.
+_MADE = r"^(commit|cherry-pick|revert|am)[: ]|\((pick|reword|squash|fixup|continue)\)"
+
+
+def conflict(text: str) -> int | None:
+    """The line where a conflict that nobody resolved starts, by the marks that Git leaves. One that is whole inside a
+    fence is an example, and is not one."""
+    fence, start, inside, divided, example = "", None, False, False, None
+    for number, line in enumerate(text.split("\n"), 1):
+        if mark := _CONFLICT.match(line):
+            if mark[0][0] == "<":
+                start, inside, divided = number, bool(fence), False
+            elif mark[0][0] == "=":
+                divided = True
+            elif start and divided and not inside:
+                return start
+            else:
+                example, start = example or (start if divided else None), None
+        elif (inside or not start) and (edge := _FENCE.match(line)):
+            if not fence:
+                fence = edge[1]
+            elif edge[1].startswith(fence) and not edge[2].strip():  # what goes on after it is no example
+                fence, inside, example = "", False, None
+    return example  # in a fence that nobody closed
 
 
 class Git:
@@ -343,3 +370,126 @@ class Git:
 
     def create_branch(self, name: str) -> None:
         self.run("switch", "-c", name)
+
+
+def git(root, *argv, data: bytes | None = None):
+    """Git as the workspace runs it, whatever it answers: no status refresh, external diffs, fsmonitor, network or
+    lazy partial-clone fetch."""
+    return subprocess.run(
+        ["git", "-c", "core.fsmonitor=false", *argv],
+        cwd=root,
+        env={
+            **os.environ,
+            "GIT_OPTIONAL_LOCKS": "0",
+            "GIT_NO_LAZY_FETCH": "1",
+            "GIT_ALLOW_PROTOCOL": "",
+            "GIT_TERMINAL_PROMPT": "0",
+        },
+        capture_output=True,
+        check=False,
+        **({"stdin": subprocess.DEVNULL} if data is None else {"input": data}),
+        timeout=30,
+    )
+
+
+def contents(root, names) -> dict[str, bytes]:
+    """What each of these blobs holds, also as `commit:./path`, of those that this clone has. One question to Git for all."""
+    asked = [name for name in names if "\n" not in name]
+    data, at, found = git(root, "cat-file", "--batch", data="".join(f"{name}\n" for name in asked).encode("utf-8", "surrogateescape")).stdout, 0, {}
+    for name in asked:
+        end = data.index(b"\n", at)
+        size, at = data[at:end].split()[-1], end + 1
+        if size.isdigit():
+            found[name], at = data[at:at + int(size)], at + int(size) + 1
+    return found
+
+
+def earlier(root, name) -> list[bytes] | None:
+    """What the last commits left in this file, the latest first. None if no commit has it, empty if Git did not say."""
+    if not kept(root) or not _head(root):
+        return None
+    try:
+        said = git(root, "rev-list", "-n", "20", "HEAD", "--", name)
+        made = said.stdout.decode().split()
+        return [*contents(root, [f"{commit}:./{name}" for commit in made]).values()] if made or said.returncode else None
+    except (subprocess.TimeoutExpired, ValueError):
+        return []
+
+
+@lru_cache(maxsize=64)
+def blobs(root, ids) -> dict[str, str]:
+    """The text of each of these blobs that this clone has."""
+    return {blob: raw.decode("utf-8", "replace") for blob, raw in contents(root, ids).items()}
+
+
+@lru_cache(maxsize=64)
+def texts(root, revision, folder) -> dict[str, str]:
+    """What each file of `folder` holds in a commit, by its path."""
+    listed = git(root, "ls-tree", "-r", "-z", revision, "--", folder).stdout.decode("utf-8", "replace").split("\0")
+    entries = {path: meta.split()[2] for meta, _, path in (line.partition("\t") for line in listed if line)}
+    held = blobs(root, frozenset(entries.values()))
+    return {path: held.get(blob, "") for path, blob in entries.items()}
+
+
+@lru_cache(maxsize=64)
+def _ours(root, head):
+    """The commits of `head` that this clone made or that no branch of a remote has. None when there is no remote: all."""
+    if not git(root, "for-each-ref", "--count=1", "refs/remotes").stdout:
+        return None
+    return {*git(root, "log", "-g", "--all", "--format=%H", "-E", f"--grep-reflog={_MADE}").stdout.decode().split(),
+            *git(root, "rev-list", head, "--not", "--remotes").stdout.decode().split()}
+
+
+@lru_cache(maxsize=64)
+def lineage(root, starts, head) -> tuple[list[str], str, dict[str, list[str]]]:
+    """Those of ``starts`` that this clone still has, the last commit that all of them come from, and the tree and the parents
+    of each commit from that one to them and to ``head``, the first ones first."""
+    known, common = [*starts], git(root, "merge-base", "--octopus", *starts)
+    if common.returncode:  # Git may have thrown some of them away
+        known = git(root, "rev-list", "--no-walk", "--ignore-missing", *starts).stdout.decode().split()
+        if not known:
+            return [], "", {}
+        common = git(root, "merge-base", "--octopus", *known)
+    first = common.stdout.decode().strip()
+    lines = git(root, "log", "--topo-order", "--reverse", "--format=%H %T %P", head, *known, *[f"{first}^!"] * bool(first)).stdout.decode()
+    return known, first, {commit: made for commit, *made in map(str.split, lines.splitlines())}
+
+
+@lru_cache(maxsize=64)
+def _head(root):
+    return git(root, "rev-parse", "--verify", "--quiet", "HEAD").stdout.decode().strip() or None
+
+
+def kept(root):
+    """Where Git keeps this checkout: its `.git`, or the folder that this file names in a linked worktree. None without one."""
+    place = root / ".git"
+    if place.is_file() and not place.is_symlink():
+        place = root / (place.read_text(encoding="utf-8", errors="replace").partition("gitdir:")[2].strip() or place)
+    return place if place.is_dir() and not place.is_symlink() and shutil.which("git") else None
+
+
+def around(root):
+    """The commit of the Git that this folder is a part of, or None when it has its own, or is in none."""
+    top = next((p for p in (root, *root.parents) if (p / ".git").exists()), root)
+    return _head(top) if top != root and (top / ".git").is_dir() else None
+
+
+def forget():
+    """What Git says may be another thing now, but for what its commits hold."""
+    for question in (history, _ours, _head):
+        question.cache_clear()
+
+
+@lru_cache(maxsize=64)
+def history(root, folder, head, *span) -> dict[str, list[tuple]]:
+    """What the commits of `span` did to each file of `folder`, the latest first: (commit, whether it is of somebody else, the
+    blob that each parent had, the one that it left). The only rule of whose a commit is: of somebody else when a branch of a
+    remote has it and this clone did not make it. One question to Git for all the files."""
+    ours, found = _ours(root, head), {}
+    log = git(root, "log", "-z", "-c", "--no-renames", "--relative", "--raw", "--no-abbrev", "--format=%x01%H", *span, "--", folder)
+    for commit, _, changes in (entry.partition("\0") for entry in log.stdout.decode("utf-8", "replace").split("\1")):
+        for meta, name in re.findall(r":([0-9a-f ]+) [A-Z]+\0([^\0]+)", changes):
+            sides = meta.split()  # the mode of the file on each side, and then its blob
+            *before, after = sides[len(sides) // 2:]
+            found.setdefault(name, []).append((commit, ours is not None and commit not in ours, before, after))
+    return found

@@ -70,7 +70,10 @@ PERMISSION_RULES = {
 }
 PROJECT_FOLDERS = ("specs", "deliveries", "archive", "decisions", "initiatives")
 PROJECT_DOCUMENTS = ("contract.md", "overview.md", "glossary.md")
-DOT_GITIGNORE = "# AtipSpec: review packets and other scratch files\ntmp/\n"
+DOT_GITIGNORE = (
+    "# AtipSpec: scratch files, derived index and local operational state\n"
+    "tmp/\n/index.db\n/index.db-*\nstate/\n/state.db\n/state.db-*\n"
+)
 FRAMEWORK = ".atipspec/framework"
 
 
@@ -94,10 +97,6 @@ def shipped_skills() -> dict[str, bytes]:
     if "atipspec" not in skills:
         raise AtipSpecError(f"Skill resources are missing from {source}.")
     return skills
-
-
-def shipped_skill() -> bytes:
-    return shipped_skills()["atipspec"]
 
 
 def client_files(root: Path, client: str) -> dict[Path, bytes]:
@@ -699,14 +698,31 @@ def install_clients(root: Path, clients: list[str] | None, update: bool = False)
     next_steps(clients)
 
 
+def _retire_daily(root: Path) -> None:
+    if (root / ".atipspec/workspace.json").is_file():
+        from .harness.integrations import retire_daily
+
+        for line in retire_daily(root):
+            ui.step(line)
+
+
 def init_project(root: Path, *, clients: list[str] | None = None, name: str | None = None,
                  language: str | None = None) -> None:
     destination = root / ".atipspec"
     if destination.is_symlink():
         raise AtipSpecError(".atipspec must not be a symlink.")
-    if destination.exists():
+    workspace_only = (destination / "workspace.json").is_file() and not (destination / "config.yaml").exists()
+    if workspace_only:
+        from .harness.workspace import Workspace, local
+
+        Workspace.load(root)
+        for name in (*PROJECT_FOLDERS, *PROJECT_DOCUMENTS, "config.yaml", "framework"):
+            if local(destination, name).exists():
+                raise AtipSpecError(f"Cannot add guided delivery over existing .atipspec/{name}.")
+    elif destination.exists():
         if not (destination / "config.yaml").is_file():
             raise AtipSpecError(".atipspec exists but has no config.yaml. Remove it or restore the file.")
+        _retire_daily(root)  # also for a run that stopped before it did
         manage_project(root, clients=clients, name=name, language=language)
         return
     ui.banner(__version__, TAGLINE)
@@ -722,14 +738,15 @@ def init_project(root: Path, *, clients: list[str] | None = None, name: str | No
     elif clients:
         ui.answered("Clients", _labels(clients))
     try:
-        destination.mkdir()
+        destination.mkdir(exist_ok=workspace_only)
     except FileExistsError as exc:
         raise AtipSpecError(".atipspec already exists. Nothing was overwritten.") from exc
     try:
         for folder in PROJECT_FOLDERS:
             (destination / folder).mkdir()
         write_config(root, name, language)
-        (destination / ".gitignore").write_text(DOT_GITIGNORE, encoding="utf-8", newline="\n")
+        if not workspace_only:
+            (destination / ".gitignore").write_text(DOT_GITIGNORE, encoding="utf-8", newline="\n")
         for document in PROJECT_DOCUMENTS:
             (destination / document).write_text(template(document).replace("{{name}}", name), encoding="utf-8",
                                                 newline="\n")
@@ -738,8 +755,10 @@ def init_project(root: Path, *, clients: list[str] | None = None, name: str | No
         ui.step("Contract, overview and glossary skeletons ready for the contract phase")
         _install(root, clients)
     except BaseException:
-        shutil.rmtree(destination)
+        if not workspace_only:
+            shutil.rmtree(destination)
         raise
+    _retire_daily(root)
     if not Git(root).available:
         ui.warn("Not a git repository. Run `git init` and commit: the gate needs git for the base commit, "
                 "contract rules and evidence freshness, and stays red without it.")
@@ -765,6 +784,8 @@ def manage_project(root: Path, *, clients: list[str] | None, name: str | None, l
     ui.intro("Existing project")
     ui.step(f"Already initialized: {ui.paint(current_name, ui.BOLD)}, output language {ui.paint(current_language, ui.BOLD)}")
     _summary(root)
+    if not (root / ".atipspec" / "workspace.json").is_file():  # set up before 0.4, that also follows daily work
+        ui.line("To follow daily work here too: atipspec init --workspace, then atipspec connect claude --probe (or codex)")
     ui.line()
     changed = False
     if name or language:

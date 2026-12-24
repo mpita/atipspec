@@ -4,8 +4,7 @@ As skills guiadas funcionam dentro do assistente de programação ativo do
 usuário. Para uma execução retomável, `atipspec run <slug>` usa um adaptador
 de processo configurado explicitamente. Ele nunca aceita a proposta nem o
 resultado, e nunca faz commit, push, merge ou deploy. Executa apenas entregas
-guiadas, e recusa sob uma política de confiança externa, selecionada ou
-exigida.
+guiadas.
 
 O executor de processo precisa de um sistema POSIX para encerrar os processos
 de um adaptador: Linux, macOS ou WSL. Em outros sistemas, `run` recusa antes de ler
@@ -104,10 +103,8 @@ revisões que o executor pede contam em `review-rounds.json`, como
 primeira; quando `review_rounds` já foram contadas, o executor para em
 `needs_decision`.
 
-As políticas de confiança externas usam seu workflow protegido de execução e
-aceitação; este executor inicial não as contorna com registros de aprovação
-locais. As métricas de tokens e de custo são reportadas como indisponíveis,
-não como zero.
+As métricas de tokens e de custo são reportadas como indisponíveis, não como
+zero.
 
 ## Limites da validação
 

@@ -460,20 +460,20 @@ def _current(project, rel: str) -> dict[str, Requirement]:
         return {}
 
 
-def reached(project, slug, rel: str, text: str, base: str, policy=None) -> str:
+def reached(project, slug, rel: str, text: str, base: str) -> str:
     """`text`, the living spec `rel` as the delivery `slug` started from it at
     the commit `base`, with what reached it since from elsewhere: the
     requirements the integration branch brought (see integration.py), then
     those the deliveries archived in the branch wrote."""
     from .integration import brought_requirements, point
-    found = point(project, slug, base, policy)
+    found = point(project, slug, base)
     changes = later_changes(project, rel, base, *([found.commit] if found else []))
     if found is not None:
         changes.insert(0, Change(found.ref, False, brought_requirements(project, found, rel)))
     return applied(text, changes)
 
 
-def compared(project, slug, spec, policy=None) -> str:
+def compared(project, slug, spec) -> str:
     """What `check` and the proposal compare the capability's living spec
     with: the requirements accepted before the delivery, as its base commit
     has them, with what reached the capability from elsewhere since (see
@@ -492,10 +492,10 @@ def compared(project, slug, spec, policy=None) -> str:
         raise AtipSpecError(problem)
     else:
         text = project.git.blob_text(spec.meta["base"], "./" + rel) or ""
-    return text if problem else reached(project, slug, rel, text, spec.meta["base"], policy)
+    return text if problem else reached(project, slug, rel, text, spec.meta["base"])
 
 
-def other_changes(project, slug, spec, base: str, changed=None, policy=None) -> list[tuple[str, str]]:
+def other_changes(project, slug, spec, base: str, changed=None) -> list[tuple[str, str]]:
     """The living specs of other capabilities whose requirements differ from
     the commit `base`, the delivery's, apart from what reached them from
     elsewhere since then: each path with the text it is compared with. Only
@@ -508,7 +508,7 @@ def other_changes(project, slug, spec, base: str, changed=None, policy=None) -> 
         if name == own or not LIVING.fullmatch(name):
             continue
         current = _current(project, name)
-        before = reached(project, slug, name, git.blob_text(base, "./" + name) or "", base, policy)
+        before = reached(project, slug, name, git.blob_text(base, "./" + name) or "", base)
         if ({ident: row(req) for ident, req in requirements_of(before).items()}
                 != {ident: row(req) for ident, req in current.items()}):
             found.append((name, before))

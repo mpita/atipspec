@@ -1,4 +1,4 @@
-"""Exercise a non-editable installed CLI, including disposable trusted acceptance."""
+"""Exercise a non-editable installed CLI, from the contract to a delivered and merge-checked result."""
 import json
 import os
 from pathlib import Path
@@ -17,21 +17,6 @@ def approval_code(output):
     raise SystemExit("Expected an approval code in:\n" + output)
 
 
-def template_step(path, step):
-    """The shell script of the `run: |` block that follows the line naming `step` in a CI template."""
-    lines = path.read_text(encoding="utf-8").splitlines()
-    start = next(index for index, line in enumerate(lines) if step in line)
-    run = next(index for index in range(start, len(lines)) if lines[index].strip() == "run: |")
-    indent = len(lines[run]) - len(lines[run].lstrip())
-    body = []
-    for line in lines[run + 1:]:
-        if line.strip() and len(line) - len(line.lstrip()) <= indent:
-            break
-        body.append(line)
-    margin = min(len(line) - len(line.lstrip()) for line in body if line.strip())
-    return "\n".join(line[margin:] for line in body) + "\n"
-
-
 def main():
     executable = shutil.which("atipspec")
     if executable is None:
@@ -43,8 +28,6 @@ def main():
         env = {**os.environ, "GIT_CONFIG_GLOBAL": str(outer / ".empty"), "GIT_CONFIG_NOSYSTEM": "1",
                "GIT_AUTHOR_NAME": "smoke", "GIT_AUTHOR_EMAIL": "smoke@example.com",
                "GIT_COMMITTER_NAME": "smoke", "GIT_COMMITTER_EMAIL": "smoke@example.com"}
-        env.pop("ATIPSPEC_TRUST_POLICY", None)
-        env.pop("ATIPSPEC_POLICY_SHA256", None)
         for marker in ("CLAUDECODE", "CODEX_SANDBOX", "CODEX_THREAD_ID", "COPILOT_CLI", "CURSOR_AGENT", "GEMINI_CLI",
                        "AI_AGENT", "CLAUDE_CODE_ENTRYPOINT"):
             env.pop(marker, None)
@@ -103,27 +86,12 @@ def main():
         git("remote", "add", "origin", str(outer / "origin.git"))
         git("push", "-q", "origin", "main")
         git("switch", "-q", "-c", "delivery/smoke")
-        run(executable, "enterprise-init", "--out", str(outer / "enterprise"))
-        ci_step = template_step(outer / "enterprise/github-local.yml", "- name: Gate the deliveries")
-        ci_env = {"BASE": "main", "RUNNER_TEMP": str(outer), "GITHUB_STEP_SUMMARY": str(outer / "summary.md")}
 
         def gate(expect=0):
-            """The merge-check step of github-local.yml, run with bash as its ubuntu runner does; its command on Windows."""
-            if os.name != "nt":
-                return run("bash", "-eo", "pipefail", "-c", ci_step, expect=expect, extra=ci_env)
-            output = run(sys.executable, "-I", "-m", "atipspec", "merge-check", "--base", "origin/main", "--format",
-                         "markdown", expect=expect)
+            """merge-check as a CI job runs it, its Markdown kept as the job summary."""
+            output = run(executable, "merge-check", "--base", "origin/main", "--format", "markdown", expect=expect)
             (outer / "summary.md").write_text(output, encoding="utf-8", newline="\n")
             return output
-        policy = outer / "policy.toml"
-        policy_text = 'schema = 1\nversion = "smoke"\nrepository = "example/smoke"\n'
-        keys = {}
-        for role in ("product", "engineering", "qa", "ci"):
-            keys[role] = outer / role
-            run("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(keys[role]))
-            public = keys[role].with_suffix(".pub").read_text(encoding="utf-8").strip()
-            policy_text += f'\n[[signers]]\nidentity = "{role}"\nroles = ["{role}"]\npublic_key = {json.dumps(public)}\n'
-        policy.write_text(policy_text, encoding="utf-8", newline="\n")
         run(executable, "initiative", "launch", "--title", "Launch")
         # A title no Windows code page encodes: the CLI writes UTF-8 to a pipe whatever the locale.
         run(executable, "new", "smoke", "--title", "Smoke → navegación", "--capability", "smoke", "--owner", "author",
@@ -165,7 +133,7 @@ Verify:
 ''', encoding="utf-8", newline="\n")
         git("add", "-A")
         git("commit", "-q", "-m", "smoke draft")
-        gate(expect=1)   # the local CI template blocks a draft
+        gate(expect=1)   # merge-check blocks a draft
         if "smoke [draft]" not in (outer / "summary.md").read_text(encoding="utf-8"):
             raise SystemExit("The merge-check job summary must name the draft delivery")
         if "| smoke | SMOKE-1 | draft |" not in (outer / "summary.md").read_text(encoding="utf-8"):
@@ -193,14 +161,7 @@ Verify:
         git("commit", "-q", "-m", "smoke [smoke:T1]")
         if "Next task: all tasks are complete" not in run(executable, "build", "smoke", "--no-context"):
             raise SystemExit("The build phase must report that every task is complete")
-        run(executable, "approve", "smoke", "spec", "--identity", "product", "--key", str(keys["product"]), "--policy",
-            str(policy), expect=1)   # refused: the product approver confirms the owner
-        run(executable, "approve", "smoke", "spec", "--identity", "product", "--key", str(keys["product"]), "--policy",
-            str(policy), "--owner", "author")
-        run(executable, "approve", "smoke", "plan", "--identity", "engineering", "--key", str(keys["engineering"]),
-            "--policy", str(policy))
-        run(executable, "verify", "smoke", "--policy", str(policy))
-        run(executable, "attest", "smoke", "--identity", "ci", "--key", str(keys["ci"]), "--policy", str(policy), "--run-url", "https://ci.example/runs/smoke")
+        run(executable, "verify", "smoke")
         run(executable, "review", "smoke")
         packet = (project / ".atipspec/tmp/smoke-review-packet.md").read_text(encoding="utf-8")
         tree = next(line for line in packet.splitlines() if line.startswith("tree: ")).split(" ", 1)[1]
@@ -208,29 +169,27 @@ Verify:
         (change / "review.md").write_text(f'---\ntree: {tree}\nreviewer: smoke-reviewer\nsession: isolated\n---\n'
                                           f'# Review\n\n- AC-001: PASS. {log}:1\n', encoding="utf-8", newline="\n")
         if "[checked]" not in run(executable, "check", "smoke"):
-            raise SystemExit("Local check must not claim trusted verification")
+            raise SystemExit("A green check is checked until the human accepts the result")
         dossier = run(executable, "report", "smoke")
         if "Cambios respecto al commit base" not in dossier or f"remite a: file {log}:1" not in dossier:
             raise SystemExit("The dossier must show the changes and what each review pointer resolved to")
-        run(executable, "deliver", "smoke", expect=1)
-        run(executable, "approve", "smoke", "acceptance", "--identity", "qa", "--key", str(keys["qa"]), "--policy", str(policy))
-        if "[verified]" not in run(executable, "check", "smoke", "--policy", str(policy)):
-            raise SystemExit("Expected verified signed delivery")
-        run(executable, "report", "smoke", "--format", "html", "--out", str(outer / "report.html"), "--policy", str(policy))
-        run(executable, "deliver", "smoke", "--policy", str(policy))
+        run(executable, "deliver", "smoke", expect=1)   # refused: the result is not accepted
+        result_code = json.loads(run(executable, "report", "smoke", "--format", "json"))["approval_code"]
+        run(executable, "accept", "smoke", "result", "--code", result_code, "--by", "qa@example.com")
+        if "[accepted]" not in run(executable, "check", "smoke"):
+            raise SystemExit("Expected the accepted result")
+        run(executable, "report", "smoke", "--format", "html", "--out", str(outer / "report.html"))
+        run(executable, "deliver", "smoke")
         git("add", "-A")
         git("commit", "-q", "-m", "deliver smoke")
         gate()
         if "smoke: delivered; the head matches the accepted code" not in (outer / "summary.md").read_text(encoding="utf-8"):
             raise SystemExit("merge-check must accept a delivered branch whose code is the accepted code")
-        if "smoke: delivered; its trusted check passes at" not in run(
-                executable, "merge-check", "--base", "origin/main", "--policy", str(policy)):
-            raise SystemExit("merge-check --policy must check the archived delivery where it was delivered from")
         (project / "late.py").write_text("print('unreviewed')\n", encoding="utf-8", newline="\n")
         git("add", "-A")
         git("commit", "-q", "-m", "late change")
         if "the code changed after `atipspec deliver` (late.py)" not in run(
-                executable, "merge-check", "--base", "origin/main", "--policy", str(policy), expect=1):
+                executable, "merge-check", "--base", "origin/main", expect=1):
             raise SystemExit("merge-check must block code changed after delivery")
         git("revert", "--no-edit", "HEAD")
         living = (project / ".atipspec/specs/smoke.md").read_text(encoding="utf-8")
@@ -241,15 +200,10 @@ Verify:
         run(executable, "audit")
         if "launch 1/1" not in run(executable, "status"):
             raise SystemExit("Expected completed initiative")
-        run(executable, "enterprise-init")
-        for resource in ("policy.example.toml", "policy.provider.example.toml", "github-local.yml", "gitlab-local.yml",
-                         "github-evidence-trusted.yml", "github-evidence-caller.yml", "ADOPTION.md"):
-            if not (project / ".atipspec/enterprise" / resource).is_file():
-                raise SystemExit(f"Missing installed enterprise resource {resource}")
         run(executable, "pilot", "init", "quality")
         if json.loads(run(executable, "pilot", "report", "quality"))["observations"] != 0:
             raise SystemExit("Pilot must start without fabricated observations")
-    print("Installed CLI smoke test passed (signed approvals, CI evidence, merge check, dossier, stable IDs and pilot).")
+    print("Installed CLI smoke test passed (local approvals, evidence, merge check, dossier, stable IDs and pilot).")
 
 
 if __name__ == "__main__":

@@ -7,9 +7,7 @@ from pathlib import Path
 from atipspec.check import check_delivery
 from atipspec.errors import AtipSpecError
 from atipspec.project import Project
-from atipspec.trust import TrustPolicy
 from tests.helpers import GuidedSteps, ProjectCase, junit_command, python_command
-from tests.trust_helpers import TrustedCase
 
 PLANTED = ('<testsuite><testcase classname="tests.test_reset" name="test_link"/>'
            '<testcase classname="tests.test_reset" name="test_unknown"/>'
@@ -140,30 +138,11 @@ class CommandEnvironmentTests(ProjectCase):
         from unittest.mock import patch
         from atipspec.verify import run_command
         names = ("SSH_AUTH_SOCK", "CI_JOB_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_TOKEN", "GIT_ASKPASS", "GITHUB_TOKEN",
-                 "ATIPSPEC_TRUST_POLICY", "KEPT")
+                 "ATIPSPEC_ANYTHING", "KEPT")
         script = python_command(f"import os\nprint(sorted(name for name in os.environ if name in {names!r}))")
         with patch.dict("os.environ", {name: "set" for name in names}):
             result = run_command(script, self.root, 60)
-        self.assertEqual(result["output_tail"].strip(), "['KEPT']", "an approver's SSH agent signs with their key")
-
-
-class FreshAttestationTests(TrustedCase):
-    def test_attest_refuses_a_report_without_fresh_marker(self):
-        from atipspec.assurance import attest
-        self.write_contract('require-command "true"')
-        self.commit("accepted architecture")
-        self.new_delivery()
-        self.write_spec()
-        (self.delivery() / "plan.md").write_text(REPORT_PLAN.format(report=".atipspec/tmp/junit.xml",
-                                                                    command=PASSING, proof=FULL_PROOF))
-        self.assertEqual(self.run_cli("verify", "password-reset")[0], 0)
-        path = next((self.delivery() / "evidence").glob("T1-*.json"))
-        data = json.loads(path.read_text())
-        del data["reports"][0]["fresh"]
-        path.write_text(json.dumps(data))
-        with self.assertRaises(AtipSpecError) as caught:
-            attest(self.project, "password-reset", self.policy, "ci", self.keys["ci"], "https://ci.example/runs/9")
-        self.assertIn("predates the report freshness check", str(caught.exception))
+        self.assertEqual(result["output_tail"].strip(), "['KEPT']", "no credential and no ATIPSPEC_ variable")
 
 
 class ProofPolicyTests(GuidedSteps, ProjectCase):
@@ -214,27 +193,6 @@ Report: .atipspec/tmp/junit.xml
         self.run_cli("verify", "password-reset")
         report = check_delivery(Project.find(self.root), "password-reset")
         self.assertTrue(any("AC-001: the named test test_link skipped" in e for e in report.errors), report.render())
-
-
-class TrustedProofTests(TrustedCase):
-    def test_trust_policy_imposes_require_proof(self):
-        self.write_contract('require-command "true"')
-        self.commit("accepted architecture")
-        self.new_delivery()
-        self.write_spec()
-        self.write_plan()
-        text = self.policy_path.read_text()
-        self.policy_path.write_text(text.replace("contract_rules", "require_proof = true\ncontract_rules", 1))
-        policy = TrustPolicy.load(self.policy_path, self.root)
-        project = Project.find(self.root)
-        self.assertFalse(project.requirement("require_proof"))
-        self.assertTrue(project.requirement("require_proof", policy))
-        report = check_delivery(project, "password-reset", policy=policy)
-        self.assertTrue(any("AC-001: require_proof is on" in e for e in report.errors), report.render())
-        self.assertFalse(any("require_proof" in e for e in check_delivery(project, "password-reset").errors))
-        self.policy_path.write_text(text.replace("contract_rules", 'require_proof = "yes"\ncontract_rules', 1))
-        with self.assertRaisesRegex(AtipSpecError, "require_proof must be true or false"):
-            TrustPolicy.load(self.policy_path, self.root)
 
 
 class PointerTests(ProjectCase):

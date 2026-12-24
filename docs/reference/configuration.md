@@ -14,7 +14,6 @@ strict_criteria: true
 max_requirements: 5
 max_tasks: 8
 max_age_hours: 8
-trust: optional
 require_proof: false
 require_isolated_review: false
 exempt_paths: []
@@ -33,9 +32,8 @@ exempt_paths: []
 | `max_requirements` | `5` | `check` warns when a spec has more requirements: a delivery should fit in a working day |
 | `max_tasks` | `8` | `check` warns when a plan has more tasks |
 | `max_age_hours` | `8` | `check`, `status` and the dossier warn when a delivery's lead time is longer than this: wall-clock hours from its creation (`created`, written by `new`) to the acceptance of its result, or to now until then. A warning, never a block |
-| `require_proof` | `false` | `true`: every criterion under `Tests:` needs a `Proof:` entry naming its test, and the verification that runs it a `Report:`; a missing one is an error that blocks the proposal. A trust policy can set it too, and then the project cannot turn it off. See [build](../flow/build.md) |
-| `require_isolated_review` | `false` | `true`: a review with `session: shared`, or none, is an error instead of a warning, as it already is for `risk: high`. A trust policy can set it too |
-| `trust` | `optional` | `required`: the project needs an external trust policy. Without one, `check` and `merge-check` are red, `accept` refuses every local form but `contract`, `deliver` refuses and `run` does not start; `proposal` shows no local code. `merge-check` applies it when the head, the target branch or the merge base sets it, so a branch cannot drop it for its own merge, even one forked before it |
+| `require_proof` | `false` | `true`: every criterion under `Tests:` needs a `Proof:` entry naming its test, and the verification that runs it a `Report:`; a missing one is an error that blocks the proposal. See [build](../flow/build.md) |
+| `require_isolated_review` | `false` | `true`: a review with `session: shared`, or none, is an error instead of a warning, as it already is for `risk: high` |
 | `exempt_paths` | `[]` | globs of files outside `.atipspec/` that a branch may change with no delivery covering them, such as `["docs/**", "*.md"]`: `**` crosses directories, `*` and `?` do not. `merge-check` reads them from the target branch's `config.yaml` (the `--base` revision), never from the branch it judges, so a branch cannot exempt its own changes, and warns on a branch that changes them. The user decides it. No approval hashes it. See [merge-check](cli.md#atipspec-merge-check) |
 | `system` | unset | path to a checkout of the system repository. `atipspec new` pins its `contract.md`, and its `glossary.md` when it has one, at the checkout's current commit in the guided delivery's `contracts.json`, and that delivery's context reads them from there; legacy deliveries read the checkout as it is. See [several repositories](../teams.md#several-repositories) |
 
@@ -45,9 +43,8 @@ hand. `init --language en` on an existing project keeps the other keys.
 Every command but `init` validates the policies first and stops with
 `Invalid .atipspec/config.yaml: <key> must be ...`: booleans are `true` or
 `false`, numbers are positive whole numbers (`max_age_hours` may have a
-fraction, such as `7.5`), `criteria_syntax` is `ears` or `free`, `trust` is
-`optional` or `required`, `exempt_paths` is a list of globs. A key left out
-takes its default.
+fraction, such as `7.5`), `criteria_syntax` is `ears` or `free`,
+`exempt_paths` is a list of globs. A key left out takes its default.
 
 Defaults apply only where a key is missing. Projects created before 0.3.0 have
 `strict_scope: false`, `strict_criteria: false` and `max_age_hours: 48`
@@ -81,6 +78,29 @@ Everything else under `.atipspec/` is meant to be committed: the contract,
 the living specs, the deliveries with their evidence and reviews, the
 archive.
 
+## `.atipspec/workspace.json`
+
+Written by `atipspec workspace init`: the [agent
+workspace](cli.md#atipspec-workspace). `approvals` says when a person decides:
+
+| Value | Effect |
+| --- | --- |
+| `"risk"` (default) | when the risk is HIGH or CRITICAL |
+| `"all"` | on every task as well: one decision before its first edit or action with an effect, which covers the whole task and not one file. What the risk asks about keeps its own decision. Reading and analysing ask nobody |
+
+`tdd` says whether each new or changed criterion needs a test seen failing before its code: `true` (default) or
+`false`. An agent cannot edit this file alone, but it can ask you for [one task](cli.md#atipspec-approve).
+
+Any other value is an error. It belongs to the team configuration: `.atipspec/local.json` cannot
+change it.
+
+## `.codex/rules/atipspec.rules`
+
+Written by `atipspec connect codex` and removed by `atipspec disconnect codex`. Its rules make
+Codex ask before `atipspec approve` and `atipspec task approve`. Rules are an experimental feature
+of Codex. The file is protected like the client's hook configuration; do not edit it. See
+[`atipspec connect`](cli.md#atipspec-connect).
+
 ## `.claude/settings.json`
 
 Written or merged by `init` and `install` when Claude Code is a client: `ask`
@@ -96,34 +116,16 @@ See [approval permission rules](../clients.md#approval-permission-rules).
 | --- | --- |
 | `NO_COLOR` | disables colors in the terminal output |
 | `TERM=dumb` | same |
-| `ATIPSPEC_TRUST_POLICY` | path of the external trust policy; every command uses it, as `--policy` does (see [organization trust](#organization-trust)) |
-| `ATIPSPEC_POLICY_SHA256` | the SHA-256 the policy must have, as `--policy-sha256` |
-| `ATIPSPEC_PR_NUMBER` | the pull request a policy in provider mode reads, as `--number` |
-| `GITHUB_TOKEN`, `GITLAB_TOKEN` | read-only tokens of the provider adapters, on the protected worker only; `verify` removes them, the SSH agent and the CI job and OIDC tokens from the commands it runs |
+| `GITHUB_TOKEN`, `GITLAB_TOKEN` | `verify` removes them, the SSH agent and the CI job and OIDC tokens from the commands it runs |
 | `CLAUDECODE`, `CODEX_SANDBOX`, `CODEX_THREAD_ID`, `COPILOT_CLI`, `CURSOR_AGENT`, `GEMINI_CLI`, `AI_AGENT` | set by coding agents; `accept` never records channel `terminal` while one is set, nor `client-permission` while one names an agent other than Claude Code (values `0`, `false`, `no` and `off` are ignored) |
 | `CLAUDE_CODE_ENTRYPOINT` | set by Claude Code; `sdk-ts` and `sdk-py` (the Agent SDK) and `sdk-cli` (`claude -p`) make `accept` record channel `assistant` |
 
-## Organization trust
+## Keys from earlier versions
 
-Local project settings guide the assistant; they cannot relax trusted acceptance.
-`approve_plan: false` skips a legacy delivery's plan approval, not the trusted
-engineering approval requirement. The external TOML policy controls roles, public keys,
-corporate rules and provider identities. It must live outside the candidate.
-Its `require_proof` and `require_isolated_review` add to the project's: the
-gate applies a requirement when either sets it to `true`. Its optional
-`integration`, a full ref name such as `refs/remotes/origin/main`, names the
-branch whose history counts as integrated, so that what a delivery takes in
-from it is not the delivery's change in `check`, the review packet and the
-dossier; under a policy, teams.json's `integration` names no branch, though
-approvals still hash it. See [when main
-moves](../teams.md#when-main-moves). In provider mode (GitHub only), its
-`[attestation]` block names the trusted evidence workflow, `signer_workflow`,
-in another repository of the same organization, and pins its commit,
-`signer_digest`; a policy without them does not load. See [two trust
-modes](../enterprise.md#two-trust-modes).
-
-`ATIPSPEC_TRUST_POLICY` selects that policy; `ATIPSPEC_POLICY_SHA256` pins its
-contents. Use protected organization configuration, not project-provided values.
-GitHub/GitLab adapters use read-only `GITHUB_TOKEN` / `GITLAB_TOKEN` in the trusted
-collector. The verification runner removes those credentials from command
-environments. See [enterprise acceptance](../enterprise.md).
+`trust` belonged to the cryptographic acceptance that AtipSpec no longer has. It is not part of the
+configuration and is never written. Without it everything works normally. `trust: optional` blocks
+nothing; `atipspec doctor` reports it as obsolete. `trust: required` stops `check`, `accept`,
+`deliver`, `merge-check` and the workspace operations that accept or integrate work (`finish`,
+`task approve` and integration actions through the hooks) with a migration message; queries,
+diagnostics, indexing and context keep working. Review the change with your team and delete the
+line yourself: AtipSpec never edits it, and nothing replaces it.

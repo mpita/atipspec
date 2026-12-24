@@ -92,7 +92,7 @@ A test id is the case's name, `Class.name`, `module.Class.name` or
 `path/to/file.py::Class::name`. When it names several cases (a parametrized
 test, or the same name in several classes), all of them must pass. Without
 `Proof:`, a criterion under `Tests:` is proven by the reviewer, unless the
-project sets `require_proof: true` (or the trust policy does), or the delivery
+project sets `require_proof: true`, or the delivery
 sets `risk: high`: then every criterion under `Tests:` needs its `Proof:`
 entry and the verification needs a `Report:`, an error that blocks the
 proposal until the plan names them.

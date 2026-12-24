@@ -4,39 +4,32 @@ file of code the branch changes is one the dossier of a delivery of the
 branch shows as its change, or one `exempt_paths` on the target branch
 exempts.
 
-It runs no command from the candidate: it reads git and committed files (with
-a trust policy, it checks an archived delivery in a temporary clone), so a
-pull-request job can run it without credentials. Exit codes: 0 ready,
+It runs no command from the candidate: it reads git and committed files, so
+a pull-request job can run it without credentials. Exit codes: 0 ready,
 1 blocked.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 import html
 import json
-import os
-from pathlib import Path
 import re
-import shutil
-import tempfile
 
 from . import frontmatter
 from .check import Report, check_delivery
-from .deliver import delivered_spec, written_requirements
 from .errors import AtipSpecError
-from .gitrepo import Git
-from .project import FINGERPRINT_EXCLUDES, SLUG, Project, globs
+from .project import SLUG, Project, globs
 from .specs import COMMIT
 from .trust import digest, read_regular
 
-READY = ("accepted", "verified")
+READY = ("accepted",)
 TREE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 SHOWN_FILES = 10
 CONTRACT = ".atipspec/contract.md"
 DECISION = re.compile(r"\.atipspec/decisions/DEC-[^/]*\.md")
 # The policies of config.yaml a branch can relax; the summary shows it.
 RELAXABLE = ("strict_scope", "strict_criteria", "criteria_syntax", "review_rounds", "max_tasks", "max_requirements",
-             "max_age_hours", "require_proof", "require_isolated_review", "trust")
+             "max_age_hours", "require_proof", "require_isolated_review")
 
 
 @dataclass
@@ -70,24 +63,8 @@ def _ticket(project: Project, rev: str, path: str) -> str | None:
 class Delivered:
     """What a receipt archived in the branch vouches for."""
     living_spec: dict[str, str]     # living spec path to the digest of the text `deliver` wrote
-    commit: str | None = None       # with a policy: the commit it was delivered from, checked there
     base: str | None = None         # the delivery's base commit
-    requirements: dict | None = None   # and living spec path to the text `deliver` writes of each listed requirement
     files: set[str] = field(default_factory=set)   # the files its dossier showed when it was delivered
-
-
-def required_at(project: Project, rev: str) -> bool:
-    """Whether the configuration committed at `rev` requires a trust policy, so
-    a branch cannot turn the requirement off for its own merge. A configuration
-    that cannot be read counts as requiring it."""
-    path = ".atipspec/config.yaml"
-    if not project.git.exists_at(rev, path):
-        return False
-    try:
-        value = frontmatter.parse(project.git.run("show", f"{rev}:{path}")).get("trust")
-    except (ValueError, AtipSpecError):
-        return True
-    return value not in (None, "optional")
 
 
 def exempt_paths(project: Project, rev: str) -> tuple[list[str], str | None]:
@@ -106,16 +83,16 @@ def exempt_paths(project: Project, rev: str) -> tuple[list[str], str | None]:
     return [], f"exempt_paths in {path} on {rev} is not a list of globs, so it exempts nothing"
 
 
-def dossier_files(project: Project, slug: str, base: str, policy=None) -> set[str]:
+def dossier_files(project: Project, slug: str, base: str) -> set[str]:
     """The files the dossier of the delivery `slug` shows at the head: each
     one that changed between its base and the head, or that the integration
     branch brought and the head holds otherwise (see `brought_paths`)."""
     from .integration import brought_paths
     since = set(_paths(project, base, "HEAD", "--", ".", ":(exclude).atipspec"))
-    return since | brought_paths(project, slug, base, policy)[2]
+    return since | brought_paths(project, slug, base)[2]
 
 
-def covered_code(project: Project, bases: dict[str, str], point: str, policy=None,
+def covered_code(project: Project, bases: dict[str, str], point: str,
                  shown: dict[str, set[str]] | None = None) -> tuple[set[str], dict[str, str]]:
     """The files the deliveries of `bases` (slug to base commit) cover, as
     their dossiers show them (see `dossier_files`): one open at the head as
@@ -139,7 +116,7 @@ def covered_code(project: Project, bases: dict[str, str], point: str, policy=Non
                 taken = project.git.run("merge-base", archive_commit(project, slug) or "HEAD", point).strip()
                 files = shown[slug] - set(_paths(project, taken, point, "--", ".", ":(exclude).atipspec"))
             else:
-                files = dossier_files(project, slug, base, policy)
+                files = dossier_files(project, slug, base)
         except AtipSpecError:
             continue
         covered |= files - before
@@ -199,8 +176,6 @@ def _relaxes(key: str, before, after) -> bool:
     from .project import DEFAULT_POLICIES
     default = DEFAULT_POLICIES[key]
     before, after = (default if value is None else value for value in (before, after))
-    if key == "trust":
-        return before == "required" and after != "required"
     if key == "criteria_syntax":
         return before == "ears" and after != "ears"
     if isinstance(default, bool):
@@ -341,72 +316,25 @@ def changed_code(project: Project, slug: str, accepted: str, head: str) -> list[
     return []
 
 
-def verify_delivered(project: Project, slug: str, policy, head: str) -> Delivered:
-    """A delivery archived in this branch, checked under the trust policy as
-    `deliver` found it: the commit before the one that archived it, checked out
-    in a temporary clone with the repository's refs, with the files the archive
-    keeps outside commits (evidence, review, deferral terms, approvals,
-    progress) restored from the archive; not its reports, which hold the
-    receipt `deliver` wrote after its check. Its check must be verified and that
-    commit must hold the code at the head; what it vouches for includes the
-    files its dossier shows there. Raises with the reason it is not."""
-    git = project.git
-    if any(name in os.environ for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE")):
-        raise AtipSpecError("GIT_DIR, GIT_WORK_TREE or GIT_INDEX_FILE is set, as inside a git hook: run merge-check "
-                            "outside it, so the delivery can be checked in a temporary clone")
-    archived = archive_commit(project, slug)
-    if not archived or not git.rev_exists(f"{archived}^"):
-        raise AtipSpecError("no commit before the one that archived it holds the delivery")
-    commit = git.run("rev-parse", f"{archived}^").strip()
-    if project.code_fingerprint(commit) != head:
-        raise AtipSpecError(f"the code at the head is not the code delivered from {commit[:12]}, the commit before "
-                            "the one that archived it")
-    with tempfile.TemporaryDirectory(prefix="atipspec-merge-") as temp:
-        root = Path(temp).resolve() / "checkout"
-        git.run("clone", "-q", "--mirror", "--shared", str(project.root), str(root / ".git"))
-        Git(root).run("config", "core.bare", "false")
-        Git(root).run("checkout", "-q", "--detach", commit)
-        directory = root / ".atipspec" / "deliveries" / slug
-        if any(path.is_symlink() for path in (directory, *directory.parents) if path.is_relative_to(root)):
-            raise AtipSpecError(f"{commit[:12]}, the commit before the one that archived it, links the delivery's "
-                                "folder elsewhere")
-        if not (root / ".atipspec" / "config.yaml").is_file() or not (directory / "spec.md").is_file():
-            raise AtipSpecError(f"{commit[:12]}, the commit before the one that archived it, has no active delivery "
-                                f"{slug}")
-        for name in (name for name in FINGERPRINT_EXCLUDES if name != "reports"):
-            source, target = project.archive / slug / name, directory / name
-            if target.is_dir() and not target.is_symlink():
-                shutil.rmtree(target)
-            elif target.exists() or target.is_symlink():
-                target.unlink()
-            if source.is_symlink():
-                continue
-            if source.is_dir():
-                shutil.copytree(source, target, symlinks=True)
-            elif source.is_file():
-                shutil.copyfile(source, target)
-        clone = replace(Project.find(root), cloned_from=project.root)
-        report = check_delivery(clone, slug, policy=replace(policy, pull_head=git.head()))
-        if not report.ok or report.status != "verified":
-            blocking = "; ".join((report.errors + report.todos)[:3])
-            raise AtipSpecError(f"its check at {commit[:12]}, the commit it was delivered from, is "
-                                f"{report.status}" + (f": {blocking}" if blocking else ""))
-        living, text = delivered_spec(clone, slug)
-        meta, _ = frontmatter.split((directory / "spec.md").read_text(encoding="utf-8"))
-        base = meta.get("base") if isinstance(meta.get("base"), str) else None
-        files = set()
-        if base and COMMIT.fullmatch(base) and clone.git.is_ancestor(base, "HEAD"):
-            files = dossier_files(clone, slug, base, policy)
-        return Delivered({clone.rel(living): digest(text.encode("utf-8"))}, commit, base,
-                         {clone.rel(living): written_requirements(clone, slug, text)}, files)
+def delivered(root, name: str) -> bool:
+    """Whether a guided delivery wrote this living spec for the code that there is: its own gate asked for the rest."""
+    project, path = Project(root), root / name
+    sha = digest(read_regular(path)) if path.is_file() else None
+    for receipt in project.root.glob(".atipspec/archive/*/reports/acceptance.json") if sha else ():
+        report = Report(receipt.parent.parent.name)
+        try:
+            found = sha.encode() in read_regular(receipt) and check_receipt(project, report.slug, project.code_fingerprint(), report)
+        except (OSError, ValueError, AtipSpecError):
+            continue
+        if found and not report.errors and found.living_spec.get(name) == sha:
+            return True
+    return False
 
 
-def check_receipt(project: Project, slug: str, head: str, trusted: bool, report: Report,
-                  policy=None) -> Delivered | None:
+def check_receipt(project: Project, slug: str, head: str, report: Report) -> Delivered | None:
     """A delivery archived in this branch: its receipt records an accepted result
-    whose code tree is the head's, and a policy verifies a trusted one where it
-    was delivered from. Returns what the receipt vouches for: its own word where
-    the receipt blocks or no policy judges it, None when it is unreadable."""
+    whose code tree is the head's. Returns what the receipt vouches for, None
+    when it is unreadable."""
     try:
         data = json.loads(read_regular(project.archive / slug / "reports" / "acceptance.json"))
     except (OSError, ValueError, AtipSpecError) as exc:
@@ -430,11 +358,7 @@ def check_receipt(project: Project, slug: str, head: str, trusted: bool, report:
     receipt = f".atipspec/archive/{slug}/reports/acceptance.json"
     added = archive_commits(project, slug)
     commit = added[0] if added else "HEAD"
-    if trusted and data.get("acceptance_mode") != "trusted":
-        report.add("error", f"{slug}: accepted locally, but with `trust: required` or a trust policy the merge "
-                            "needs a trusted acceptance: reopen the delivery (revert the commit that archived it) and "
-                            "deliver it under the policy")
-    elif not isinstance(accepted, str) or not TREE.fullmatch(accepted):
+    if not isinstance(accepted, str) or not TREE.fullmatch(accepted):
         report.add("error", f"{slug}: the receipt has no code_tree (delivered before AtipSpec 0.3.0), so the head "
                             "cannot be compared with the accepted code; reopen the delivery (revert the commit that "
                             "archived it) and deliver it again")
@@ -447,34 +371,24 @@ def check_receipt(project: Project, slug: str, head: str, trusted: bool, report:
                             "it again; reverting just those files fixes it only when this branch made the change, "
                             "not when it came from the target branch. To avoid it, take the target branch in before "
                             "`atipspec deliver`")
-    elif policy is None and _blob(project, commit, receipt) != _blob(project, "HEAD", receipt):
-        # Locally the receipt is the record the head is compared with: rewriting its code_tree after a
-        # change of the code must show. A policy checks the delivery again where it was delivered from.
+    elif _blob(project, commit, receipt) != _blob(project, "HEAD", receipt):
+        # The receipt is the record the head is compared with: rewriting its code_tree after a
+        # change of the code must show.
         report.add("error", f"{slug}: the receipt changed after {commit[:12]}, the commit that archived the "
                             "delivery; an archive records a past acceptance and does not change: restore the receipt "
                             "and revert the code changed since, or reopen the delivery (revert the commit that "
                             "archived it), then verify, review, accept and deliver it again")
-    elif policy is None and not _archived(project, slug, added):
+    elif not _archived(project, slug, added):
         report.add("error", f"{slug}: the receipt was removed and added again in {commit[:12]}, whose parent has no "
                             f"open delivery {slug}, and no earlier archive added that receipt; a delivery is archived "
                             "again after reverting the commit that archived it, which reopens it: revert the commits "
                             "that removed the receipt and added it again, or reopen the delivery that way, then "
                             "verify, review, accept and deliver it again")
-    elif policy is None and accepted not in {project.code_fingerprint(rev) for rev in (commit, f"{commit}^")
-                                             if git.rev_exists(rev)}:
+    elif accepted not in {project.code_fingerprint(rev) for rev in (commit, f"{commit}^") if git.rev_exists(rev)}:
         report.add("error", f"{slug}: neither {commit[:12]}, the commit that archived the delivery, nor the commit "
                             "before it holds the code its receipt records; commit the delivered code before or with "
                             "the archive, or reopen the delivery (revert the commit that archived it) and deliver "
                             "it again")
-    elif policy is not None:
-        try:
-            delivered = verify_delivered(project, slug, policy, head)
-        except (AtipSpecError, OSError, ValueError) as exc:
-            report.add("error", f"{slug}: the trust policy does not authenticate this receipt: {exc}")
-        else:
-            report.add("info", f"{slug}: delivered; its trusted check passes at {delivered.commit[:12]}, the commit "
-                               "it was delivered from, which holds the code at the head")
-            return delivered
     else:
         report.add("info", f"{slug}: delivered; the head matches the accepted code{_channels(data.get('approvals'))}")
     return declared
@@ -507,15 +421,9 @@ def contract_changes(project: Project, point: str) -> list[str]:
                                                                   or _contract_level_at(project, "HEAD", path)))]
 
 
-def check_contract(project: Project, point: str, report: Report, policy=None,
-                   judged: list[tuple[str | None, str]] = ()) -> None:
+def check_contract(project: Project, point: str, report: Report) -> None:
     """A branch that changes the accepted contract, or a decision that affects it,
-    carries the contract's acceptance of the new content. Under a trust policy
-    they change only in a delivery whose verified check judged the change: its
-    base has the content of the merge base, and the commit it was checked at
-    (`judged`: base and commit pairs) the content of the head. A contract not
-    accepted at the merge base needs only the latter: the delivery's approved
-    plan names the contract it accepts."""
+    carries the contract's acceptance of the new content."""
     from .accept import contract_acceptance, describe_contract
     git = project.git
     try:
@@ -524,23 +432,6 @@ def check_contract(project: Project, point: str, report: Report, policy=None,
         meta = {}
     accepted = meta.get("status") == "accepted"
     changed = contract_changes(project, point)
-    if policy is not None:
-        for path in changed:
-            before, after = _blob(project, point, path), _blob(project, "HEAD", path)
-            if any(_blob(project, rev, path) == after and (not accepted or _blob(project, base, path) == before)
-                   for base, rev in judged):
-                continue
-            name = path.removeprefix(".atipspec/")
-            if accepted:
-                report.add("error", f"contract: this branch changes {name} outside a delivery the trust policy "
-                                    "verifies; under a policy the contract and the decisions that affect it change in "
-                                    "a delivery, and contract.md with a new decision that affects it, accepted and "
-                                    "approved by engineering")
-            else:
-                report.add("error", f"contract: this branch changes {name}, and no delivery the trust policy verifies "
-                                    "was checked with that content; under a policy a draft contract is first accepted, "
-                                    "with the decisions that affect it, in a branch with such a delivery")
-        return
     if not accepted or not changed:
         return
     if contract_acceptance(project).state != "accepted":
@@ -549,18 +440,14 @@ def check_contract(project: Project, point: str, report: Report, policy=None,
 
 
 def check_living_specs(project: Project, point: str, recorded: dict[str, set[str]],
-                       opened: dict[str, list[tuple[str, bool, list[str]]]], report: Report,
-                       verified: dict[str, dict] | None = None) -> None:
+                       opened: dict[str, list[tuple[str, bool, list[str]]]], report: Report) -> None:
     """Living specs change in a branch only through `atipspec deliver` (the receipt
     records what it wrote) or as an open guided delivery's approved proposal,
     and requirement by requirement: the head holds each one as the merge base
     had it, as the last delivery of this branch that lists it wrote it, or as
     an open delivery of `opened` (capability -> slug, whether it is a fix, the
-    requirements it lists) lists it. Under a trust policy, `verified` (slug ->
-    living spec path -> requirement ID -> text) holds what it found each
-    delivery it authenticated writes, not its receipt's word, and no other
-    delivery counts. A guided fix corrects a requirement that was there before
-    it."""
+    requirements it lists) lists it. A guided fix corrects a requirement that
+    was there before it."""
     git = project.git
     for path in _paths(project, point, "HEAD", "--", ".atipspec/specs"):
         deliveries = opened.get(path.rsplit("/", 1)[-1].removesuffix(".md"), [])
@@ -572,18 +459,16 @@ def check_living_specs(project: Project, point: str, recorded: dict[str, set[str
             report.add("error", f"{path}: changed in this branch outside `atipspec deliver`; a living spec changes "
                                 "through a delivery the human accepts: revert the edit, or make it in a delivery")
             continue
-        _check_requirements(project, point, path, text or "", deliveries, report, verified)
+        _check_requirements(project, point, path, text or "", deliveries, report)
 
 
 def _check_requirements(project: Project, point: str, path: str, text: str,
-                        opened: list[tuple[str, bool, list[str]]], report: Report,
-                        verified: dict[str, dict] | None) -> None:
+                        opened: list[tuple[str, bool, list[str]]], report: Report) -> None:
     """The requirements of the living spec `path` at the head, `text`, against
     the merge base with the requirements the deliveries archived in the branch
-    wrote applied, oldest first (under a trust policy only those of
-    `verified`, as it has them), and what the fixes among them and among
+    wrote applied, oldest first, and what the fixes among them and among
     `opened` correct."""
-    from .specs import later_changes, requirements_of, row, specified, states_of
+    from .specs import later_changes, requirements_of, row, specified
     state = requirements_of(project.git.blob_text(point, path) or "")
     head = requirements_of(text)
     empty = None
@@ -602,9 +487,7 @@ def _check_requirements(project: Project, point: str, path: str, text: str,
                                    else "deliver") + " that behavior as a feature")
 
     for change in later_changes(project, path, point):
-        if verified is not None and change.source not in verified:
-            continue
-        states = change.states if verified is None else states_of(verified[change.source].get(path))
+        states = change.states
         if change.fix:
             corrects(change.source, list(states), True)
         for ident, req in states.items():
@@ -625,7 +508,7 @@ def _check_requirements(project: Project, point: str, path: str, text: str,
                             "delivery")
 
 
-def merge_check(project: Project, base: str, policy=None) -> MergeReport:
+def merge_check(project: Project, base: str) -> MergeReport:
     from .tickets import link
     report = MergeReport(f"merge-check --base {base}")
     git = project.git
@@ -653,17 +536,10 @@ def merge_check(project: Project, base: str, policy=None) -> MergeReport:
     from .install import framework_problem
     if problem := framework_problem(project.root, git):
         report.add("error", problem)
-    trusted = policy is not None or project.trust_required or required_at(project, point) or required_at(project, base)
-    if policy is None and trusted:
-        report.add("error", "this project requires an external trust policy (`trust: required` in "
-                            ".atipspec/config.yaml, here or on the target branch): run merge-check with --policy "
-                            "on the protected worker")
     head = project.code_fingerprint("HEAD")
     slugs = touched_deliveries(project, point)
     recorded: dict[str, set[str]] = {}
     opened: dict[str, list[tuple[str, bool, list[str]]]] = {}
-    judged: list[tuple[str | None, str]] = []
-    verified: dict[str, dict] = {}
     bases: dict[str, str] = {}   # slug to base commit, of the deliveries archived in the branch or open at its head
     shown: dict[str, set[str]] = {}   # slug to the files the dossier of one archived in the branch showed
     for slug in slugs:
@@ -680,15 +556,12 @@ def merge_check(project: Project, base: str, policy=None) -> MergeReport:
                 report.add("error", f"{slug}: archived before this branch and changed in it; an archive records "
                                     "a past acceptance and does not change")
             else:
-                delivered = check_receipt(project, slug, head, trusted, report, policy)
+                delivered = check_receipt(project, slug, head, report)
                 for path, sha in (delivered.living_spec.items() if delivered else ()):
                     recorded.setdefault(path, set()).add(sha)
                 if delivered and delivered.base:
                     bases[slug] = delivered.base
                     shown[slug] = delivered.files
-                if delivered and delivered.commit:
-                    judged.append((delivered.base, delivered.commit))
-                    verified[slug] = delivered.requirements or {}
         if git.exists_at("HEAD", active):
             try:
                 meta, _ = frontmatter.split((project.delivery_dir(slug) / "spec.md").read_text(encoding="utf-8"))
@@ -698,7 +571,7 @@ def merge_check(project: Project, base: str, policy=None) -> MergeReport:
                     listed = meta.get("requirements") if isinstance(meta.get("requirements"), list) else []
                     opened.setdefault(str(meta["capability"]), []).append(
                         (slug, meta.get("kind") == "fix", [str(ident).upper() for ident in listed]))
-                result = check_delivery(project, slug, policy=policy)
+                result = check_delivery(project, slug)
             except (AtipSpecError, OSError, ValueError) as exc:
                 report.add("error", f"{slug}: {exc}")
                 continue
@@ -706,11 +579,8 @@ def merge_check(project: Project, base: str, policy=None) -> MergeReport:
             if result.ok and result.status in READY:
                 from .accept import PHASES, is_current, read_record
                 records = [{"phase": phase, "channel": read_record(project, slug, phase).get("channel"),
-                            "source": "local"} for phase in PHASES
-                           if policy is None and is_current(project, slug, phase)]
+                            "source": "local"} for phase in PHASES if is_current(project, slug, phase)]
                 report.add("info", f"{slug}: {result.status}, not delivered yet{_channels(records)}")
-                if policy is not None and isinstance(meta.get("base"), str):
-                    judged.append((meta["base"], "HEAD"))
             else:
                 report.add("error", f"{slug} [{result.status}]: {result.next_action}")
         elif not git.exists_at("HEAD", archived):
@@ -718,13 +588,12 @@ def merge_check(project: Project, base: str, policy=None) -> MergeReport:
                 report.add("error", f"{slug}: this branch removes an archived delivery")
             else:
                 report.add("info", f"{slug}: removed without delivery")
-    check_contract(project, point, report, policy, judged)
-    if policy is None:
-        contract_summary(project, point, report)
-    check_living_specs(project, point, recorded, opened, report, None if policy is None else verified)
+    check_contract(project, point, report)
+    contract_summary(project, point, report)
+    check_living_specs(project, point, recorded, opened, report)
     if not slugs:
         report.add("info", "this branch touches no delivery")
-    covered, lost = covered_code(project, bases, point, policy, shown)
+    covered, lost = covered_code(project, bases, point, shown)
     for slug, start in lost.items():
         if not git.exists_at("HEAD", f".atipspec/deliveries/{slug}/spec.md"):   # check names an open one's
             report.add("error", f"{slug}: its base commit {start[:12]} is not in the history of HEAD, as in a "

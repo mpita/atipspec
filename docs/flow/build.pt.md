@@ -91,8 +91,7 @@ Um id de teste é o nome do caso, `Class.name`, `module.Class.name` ou
 `path/to/file.py::Class::name`. Quando ele nomeia vários casos (um teste
 parametrizado, ou o mesmo nome em várias classes), todos precisam passar.
 Sem `Proof:`, um critério em `Tests:` é provado pelo revisor, a menos que o
-projeto defina `require_proof: true` (ou que a política de confiança o
-faça), ou que a entrega defina `risk: high`: então todo critério em
+projeto defina `require_proof: true`, ou que a entrega defina `risk: high`: então todo critério em
 `Tests:` precisa da sua entrada em `Proof:` e a verificação precisa de um
 `Report:`, um erro que bloqueia a proposta até o plano nomeá-los.
 

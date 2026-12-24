@@ -18,11 +18,9 @@ The CLI writes review-rounds.json; the fingerprint leaves it out, so
 writing it never makes evidence or a review stale. `accept <slug> proposal`
 starts it for a guided delivery created since 0.3.0, so from then on a missing
 file was deleted: `review` refuses and `check` reports it, and the human
-decides. Without it in such a delivery approved under a trust policy, whose
-count starts at the first packet, the review.md in the folder names the last
-packet: the count starts again with that review as the first. In a delivery
-created before 0.3.0 it starts at the next packet: a review.md written before
-names a tree of the earlier fingerprint, never this candidate.
+decides. In a delivery created before 0.3.0 it starts at the next packet: a
+review.md written before names a tree of the earlier fingerprint, never this
+candidate.
 """
 from __future__ import annotations
 

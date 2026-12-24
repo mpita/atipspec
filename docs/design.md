@@ -1,6 +1,6 @@
 # AtipSpec design
 
-AtipSpec separates planning assistance, local technical checks, and trusted
+AtipSpec separates planning assistance, local technical checks, and human
 acceptance. Each has a different authority and a different failure mode.
 
 ## Three lifetimes
@@ -8,12 +8,12 @@ acceptance. Each has a different authority and a different failure mode.
 The architecture contract defines local structural rules. Living specs preserve
 capability-scoped requirement and criterion IDs across changes. Deliveries hold
 the proposed specification, tasks, test mappings, evidence, technical review,
-risk exceptions and approvals. Archival preserves an acceptance receipt.
+deferred findings and approvals. Archival preserves an acceptance receipt.
 
 The CLI computes state from these artifacts and Git. A `task-done` record is
 the assistant's declaration of progress, not semantic correctness. A command
 exit code records an execution result, not complete test coverage. A review proof pointer is a claim
-that the technical reviewer and human QA must assess.
+that the technical reviewer and the person who accepts the result must assess.
 
 ## Local acceptance
 
@@ -54,11 +54,11 @@ replace it.
 The contract's record, `.atipspec/approvals/contract.json`, hashes the contract
 and each decision that affects it without their status lines: a decision added,
 edited or marked accepted by hand afterwards leaves the acceptance outdated.
-Delivery approvals hash `contract.md` whole, as signed approvals always have,
-so the status lines `accept contract` writes leave them outdated; `proposal
+Delivery approvals hash `contract.md` whole, so the status lines `accept contract` writes leave them outdated; `proposal
 contract` names those approvals before the human decides.
-Records live outside the tree fingerprint and carry no signature: they bind
-content and state the channel, not identity.
+Records live outside the tree fingerprint: they bind content and state the
+channel, not identity. An approval is a person's decision, recorded as such;
+AtipSpec never presents it as a cryptographic guarantee.
 
 What this covers: a cooperative but hasty assistant that would record an
 approval on its own through the normal path. It cannot do so without the code,
@@ -73,88 +73,41 @@ markers (the CLI sees only its own process, so the record still says
 `client-permission`), by running the command in a terminal without an agent
 marker and typing the code itself, by starting the session outside the project
 root so the settings do not load, or through managed settings or hooks that
-answer permission prompts. `approval-subject` stays,
-because provider mode needs it; computing a hash was never the barrier. The
-authenticated path is an external trust policy.
+answer permission prompts. Computing the code was never the barrier: it
+binds the content, not the person.
 
-## Two gates
+## The gate
 
-Without external trust, `check` validates grammar, coverage, the person's
-acceptance records, the declared scope, the form of the criteria, exact
-evidence commands/results, the tests named per criterion, freshness and local
-contract rules. Success is **checked**.
-Because candidate files are author-editable, it does not claim authenticated
-execution or human acceptance. Without a policy, `deliver` also requires the
+`check` validates grammar, coverage, the person's acceptance records, the
+declared scope, the form of the criteria, exact evidence commands/results, the
+tests named per criterion, freshness and local contract rules. Success is
+**checked**, and **accepted** once the person's acceptance of the current
+result is recorded. Because candidate files are author-editable, it does not
+claim authenticated execution or human identity. `deliver` requires the
 recorded acceptance of the current result.
 
-Both gates fail closed. The base commit, contract rules and freshness come
+The gate fails closed. The base commit, contract rules and freshness come
 from git, so without git `check` is an error rather than a warning. A plan must
 declare a scope narrower than the repository (`strict_scope`), and
 requirements and criteria must pass the form, vague-term and fit-criterion
-checks (`strict_criteria`); both are on for new projects. `trust: required` in `config.yaml` turns a missing policy into an
-error and disables local acceptance, and a branch cannot drop it for its own
-merge. Invalid policy values stop every command before it runs.
+checks (`strict_criteria`); both are on for new projects. Blocker and major
+findings must be fixed; only a minor finding can be deferred, and criteria
+never. Invalid policy values stop every command before it runs.
 
-With an external versioned policy, success is **verified**. The gate additionally
-requires signed CI evidence, product and engineering approvals preceding
-verification, QA acceptance, criterion-to-task mappings, committed candidate
-content and corporate rules. Blocker/major deferrals require signed risk
-approval with expiry. Contract changes require new accepted related decisions,
-with trusted engineering approval. Deleted contracts and missing history fail.
-
-## Trust modes
-
-Two modes carry the same gate. In `ssh` mode, authority is an enrolled key:
-humans sign approvals, a collector signs CI evidence, and a compromised key
-is revoked by rolling the policy. In `provider` mode, authority is the
-provider's account and the CI platform's identity: the protected worker reads
-the PR approvals live with a read-only token, and the evidence carries an
-artifact attestation that binds its digest to the candidate repository, the
-pull request, and a trusted workflow outside the candidate repository pinned
-to one commit, verified with the platform's own tool. The workflow lives
-outside because in a pull request the platform runs the workflows the pull
-request carries: a workflow of the candidate repository is part of the change
-it would attest. Provider mode was chosen as the
-default recommendation because it removes key custody, the cost that kept
-most organizations from running the trusted gate at all, while keeping the
-properties that matter: content-bound approvals, revocation detected on every
-run, evidence that cannot be replaced after the fact. What it cannot carry is
-an expiry, so risk exceptions stay in ssh mode.
-
-## Authority and cryptography
-
-Detached SSH signatures bind exact artifact bytes to an identity enrolled in
-an organization-controlled policy outside the candidate repository. Each
-artifact also binds repository and policy digest. The policy's digest is pinned
-in protected CI. A candidate-local allowed-signers file would not be a trust
-anchor, so the gate refuses candidate-local policies.
-
-A human key is only as independent as its custody. An agent with that key can
-sign; no CLI can infer human presence from a signature. Human identity enrollment,
-key isolation, installed verifier integrity and protected branch configuration
-belong to the organization's trust boundary.
-
-For GitHub/GitLab, a collector reads existing human approvals, checks role,
-author separation and head/content marker, then signs the normalized record.
-The gate re-fetches provider state on every check so a cached signed response
-cannot override a revocation. Provider failures fail closed.
-
-CI collection has a separate boundary: the orchestrator authenticates the
-producer workflow, source SHA, run result and artifact provenance before the
-collector uses `attest`. That command does not authenticate an arbitrary CI URL.
-Candidate code must never execute with signing keys. Use ephemeral execution
-and a separate protected collector; a second step on a compromised worker is
-insufficient isolation.
+In CI, `check` and `merge-check` run as ordinary gates, without credentials:
+they confirm that the branch holds what was accepted and how each approval was
+recorded, not who gave it. Who may merge stays with the repository's own
+rules, such as required reviews and protected branches.
 
 ## Freshness without circular hashes
 
 The source/specification fingerprint excludes delivery evidence, review,
 deferral, approval and report files. Those files describe the candidate and
-must not recursively invalidate themselves. Approval subjects solve the
-remaining dependency problem: risk approval binds the review and deferral terms;
-QA acceptance binds those plus the signed evidence set. Changing excluded files
-therefore invalidates the relevant acceptance even when the source hash stays
-constant.
+must not recursively invalidate themselves. The result's acceptance solves the
+remaining dependency problem: it binds the tree together with the review and
+the deferral terms, and the gate requires evidence fresh for that tree.
+Changing excluded files therefore invalidates the acceptance even when the
+source hash stays constant.
 
 `deliver` changes the delivery's own fingerprint (the folder moves and the
 living spec absorbs it), so the receipt also stores `code_tree`: the hash of
@@ -181,17 +134,105 @@ Contract rules check paths, patterns, dependencies and required commands; they
 do not prove architectural correctness. Test mappings and proof pointers need
 semantic review. Git excludes ignored files from source fingerprints, so keep
 build inputs and lockfiles tracked and reproduce the execution environment.
-Reports are indexes and summaries of signed evidence, not certifications.
+Reports are indexes and summaries of the evidence, not certifications.
 Archived reports describe historical acceptance. `merge-check` compares the
 whole code tree, so bringing the target branch into a delivered branch, or any
 later fix, reopens the delivery: revert the archive commit, then verify,
 review, accept and deliver again. Bring in the target branch with a merge
-before the final verification; one delivery per branch keeps that cheap. In local mode the
+before the final verification; one delivery per branch keeps that cheap. The
 receipt is a declaration in the branch: an edit to its `code_tree` shows in the
-pull request's diff. With a trust policy, `merge-check` does not take the
-receipt's word: it checks the delivery again at the commit before the archive
-commit, with the files archived with it, as `deliver` did (in provider mode
-with the pull request's reviews of that commit), requires that commit to hold
-the code at the head, and compares the living spec, each requirement the
-delivery lists included, with what `deliver` writes from it. Pilots report actual sourced
+pull request's diff. Pilots report actual sourced
 observations with sample sizes and limitations; they do not invent ROI.
+
+## Accepted architectural limits
+
+Four limits are part of the design, not defects waiting for a fix. AtipSpec
+does not work around them: it labels what they leave unproven, so nothing is
+presented as more certain than it is. Records use four labels:
+
+| Label | Meaning |
+|---|---|
+| confirmed | Stated by its source: a declaration, a manifest, the file system, a Python import that resolves to a file, a token count the client reports. |
+| inferred | Deduced from a pattern: a call resolved by name, a JS/TS import or call, a repeated prompt, a file attributed to the open task. Served as optional context, never as an instruction. |
+| observed | Seen on this machine without proof of who produced it: a hook event, a session, a decision in the client's permission prompt, a test report read from disk (a task it supports is `reported`). |
+| unknown | Not seen. Unknown is never shown as zero, as passed or as absent. |
+
+### One machine; knowledge travels through Git
+
+Tasks, sessions, turns, approvals and the index live in two local SQLite
+databases, and no other machine sees them: there is no lock, reservation or
+approval shared between machines. Knowledge is shared by committing it
+(`atipspec workspace share` publishes the team configuration in the knowledge
+repository); a teammate sees it after pulling and indexing.
+
+- Two people can change the same files at the same time. The collision shows
+  in Git, not in AtipSpec, and an approval given on one machine does not
+  exist on another.
+- A repository absent from this checkout is reported as not verified, never
+  as compatible.
+- Agree who works on what through your tickets and branches.
+
+### Protected integration belongs to CI and the repository
+
+A person's decision is enforced inside the client's hooks: a CRITICAL action,
+or HIGH work at finish, waits there. Outside the hooks (a shell or a client
+without them, a direct `git push`) AtipSpec stops nothing.
+
+- A `completed` task does not prove that the integration was reviewed.
+- Protect the target branch with required reviews and required CI checks.
+- A decision record names the channel it came through, such as "client
+  permission prompt" (observed); it does not authenticate the person.
+- Access control is recognised by text patterns, and downloaded code by what
+  one shell line says. A check disabled in an unusual way, or a script that
+  downloads and runs something by itself, is not seen: review still matters.
+- Reading commands prevents accidents and common injected instructions. It is
+  not isolation: the client's sandbox is for that.
+- `atipspec hook` is how a client reports what happened, an approval in its
+  chat included. An agent that writes `atipspec hook` on a command line is
+  stopped, but one that starts it from inside a program of its own cannot be
+  told from the client: both descend from the same process.
+- Access rules written in the language of another program (nginx, XML such as
+  Spring Security, Firestore or other policy languages) are not analysed: in a
+  path that names access control any change of them asks, elsewhere none does.
+- What a command deletes, deploys or sends is known for the usual programs; others are
+  uncertain edits. A secret read without naming it, or a command that is encoded, is not seen.
+  The [CLI reference](reference/cli.md) lists these limits.
+- A program that leaves another one running without saying so on its line is not
+  known to go on: what it changes after its end is taken as done by a person. What
+  changes while a known one runs goes to a task or to the next `finish`.
+
+### JS/TS and Python relations can be inferred
+
+A Python import that resolves to a file, read from the syntax tree, is
+confirmed. A Python call resolved by name is inferred, and so is every JS/TS
+relation: imports, declarations and calls are read by pattern (calls only
+through a relative import or a declaration in the same file). Dynamic
+imports, reflection, dependency injection and calls through other languages
+are not seen: those relations are unknown.
+
+- `atipspec graph` and `atipspec impact` give every edge its `evidence`.
+  Treat an inferred edge as a lead to check, and a missing edge as unknown,
+  not as independence.
+- Impact can miss a dependent, or name one that does not depend on the
+  change.
+- Line ranges of JS/TS declarations are judged by indentation, and class methods
+  are not symbols there.
+- `search` and `impact` add `by name` indexed files that write a name, so a use the
+  graph did not resolve is listed but not proven; a file with a definition of the
+  same name of its own can be left out. Names built at run time,
+  renames by assignment and files that are not indexed or not read are not seen
+  (the CLI reference lists them).
+
+### JUnit reports without cryptographic provenance
+
+AtipSpec reads JUnit XML and binds it to the snapshot by digest. It cannot
+prove which process wrote the file, or that the tests ran.
+
+- A task whose tests come from a report is `reported`, not an execution
+  AtipSpec observed. A report written by hand, or by the agent, is read like
+  one a test runner wrote.
+- Freshness uses the run time the report states, otherwise the file's
+  modification time; both come from the file, and `touch` changes the second.
+  A report without a run time that is identical to one used before the latest
+  change is UNKNOWN.
+- For anything that gates integration, run the tests in protected CI.

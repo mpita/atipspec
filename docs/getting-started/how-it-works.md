@@ -27,7 +27,7 @@ deliveries over months, and two curated documents, `overview.md` and
 | Is a task done? | The assistant declares it with `atipspec task-done`, bound to the approved agreement; a declaration of progress, not proof |
 | Does it pass its checks? | `atipspec verify`, which runs the final verification and records exit codes and the tree hash |
 | Does it meet the spec? | A reviewer in an isolated session, declared in `review.md`, one verdict per criterion with a pointer the gate resolves |
-| Is the result accepted? | You, accepting the reviewed result that `atipspec report` shows; or, under a trust policy, `check --policy` with trusted CI evidence and product/engineering/QA approvals (`verified`) |
+| Is the result accepted? | You, accepting the reviewed result that `atipspec report` shows |
 | When does it merge? | Your repository's policy; `atipspec merge-check` confirms the branch first |
 
 The assistant presents the agreement with its approval code and offers **Approve
@@ -38,7 +38,7 @@ project root, asks you before that command runs; that prompt confirms the same
 approval. You do not need to run
 commands or edit statuses. The verifier records evidence and the reviewer records
 verdicts; neither can substitute for your decision. Changed agreements need renewed
-approval. External trust policies retain their authenticated procedure.
+approval.
 
 ## Acceptance you can check
 
@@ -82,9 +82,8 @@ or the agent. And an agent can remove its markers and answer the CLI prompt
 from a terminal it creates, which records `terminal`.
 
 This is drift detection, not authentication: the record proves what was
-accepted and how the command ran, not who you are. Signed approvals under an
-external policy are the authenticated form, and when a policy is set the gate
-ignores the local records. See [enterprise acceptance](../enterprise.md).
+accepted and how the command ran, not who you are. An approval is your
+decision, recorded as such; it is not a cryptographic guarantee.
 
 ## Phases the CLI opens
 
@@ -98,7 +97,7 @@ a delivery can enter. See [the flow](../flow/index.md#what-each-phase-requires).
 
 ## The gate
 
-`atipspec check <slug>` checks local consistency. Trusted acceptance additionally needs `--policy`. It reads the files
+`atipspec check <slug>` checks local consistency. It reads the files
 and git, and reports three kinds of things:
 
 - **error**: something is wrong or failed. The gate is red.
@@ -116,9 +115,8 @@ Next: Fix: AC-003 FAIL: the link never expires
 
 Exit code 0 means the selected checks passed, 1 means errors, 2 means incomplete.
 The gate fails closed: without git it is red, because the base commit, the
-contract rules and the freshness of the evidence come from git. Without a policy, green is only
-`checked`, and `deliver` also requires your recorded acceptance of the result;
-with the [external policy](../enterprise.md), it requires a green trusted gate.
+contract rules and the freshness of the evidence come from git. Green is only
+`checked`, and `deliver` also requires your recorded acceptance of the result.
 Before the merge, `atipspec merge-check --base <target>` checks the whole
 branch: every delivery it touches is accepted, and the code is still the code
 each receipt accepted.
@@ -145,8 +143,7 @@ receipt.
 `draft` → `planned` → `in_progress` → `implemented` → `checked` → `accepted` → `delivered`
 
 `checked` is the local gate green; `accepted` adds your recorded acceptance of
-that result; under a trust policy, `verified` is the trusted gate green. A
-legacy delivery also passes `ready`, its spec accepted before a plan exists.
+that result. A legacy delivery also passes `ready`, its spec accepted before a plan exists.
 `atipspec accept` moves a spec to `ready` and the contract and its decisions to
 `accepted`. The gate treats a hand-written `ready` without a matching
 acceptance record as a draft, and a contract, or a decision that affects it,

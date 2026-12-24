@@ -261,11 +261,8 @@ saberá que funcionou. Uma seção Out of scope ou Quality attributes sem
 nenhum item está indecidida, e também é uma pendência: liste os itens, ou
 escreva `- None`. Apagar um desses cabeçalhos também é uma pendência.
 Aprovado significa um registro de aprovação local do conteúdo atual; editar
-a linha `status` não muda nada. Sob uma política de confiança, cujas
-assinaturas são a aprovação, `check` considera em vez disso o `status` que as
-pessoas definem; `proposal` e `accept proposal` continuam considerando apenas
-o registro local. Uma entrega criada antes da 0.3.0 sem essas duas seções
-recebe apenas um aviso, assim como uma entrega cuja proposta está aprovada
+a linha `status` não muda nada. Uma entrega criada antes da 0.3.0 sem essas
+duas seções recebe apenas um aviso, assim como uma entrega cuja proposta está aprovada
 para seu conteúdo atual. Esses avisos em uma entrega aprovada esperam a
 próxima mudança da sua proposta: editar `spec.md` só por causa deles anula a
 aprovação.

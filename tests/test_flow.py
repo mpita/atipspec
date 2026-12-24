@@ -74,8 +74,8 @@ class FlowTests(ProjectCase):
         report = check_delivery(project, "password-reset")
         self.assertEqual(report.exit_code, 1)
         self.assertTrue(any("AC-003 FAIL" in e for e in report.errors))
-        self.assertIn("F1 [blocker] token reuse; fix it, or under a trust policy obtain a risk exception with expiry",
-                      report.errors, "a deferral in deferred.md alone does not unblock it, so the remedy does not name it")
+        self.assertIn("F1 [blocker] token reuse; fix it", report.errors,
+                      "a blocker is fixed, never deferred, so the remedy does not name a deferral")
 
         (self.delivery() / "deferred.md").write_text("# Deferred\n\n- F1: handled in change/single-use\n- AC-003: never\n")
         report = check_delivery(project, "password-reset")
@@ -84,7 +84,8 @@ class FlowTests(ProjectCase):
         (self.delivery() / "deferred.md").write_text("# Deferred\n\n- F1: handled in change/single-use\n")
         self.write_review(report.fingerprint, findings="- F1 [blocker]: token reuse\n- F2 [minor]: typo")
         report = check_delivery(project, "password-reset")
-        self.assertEqual(report.exit_code, 1, "An unsigned deferral cannot unblock the gate")
+        self.assertEqual(report.exit_code, 1, "A deferral cannot unblock a blocker")
+        self.assertIn("F1 [blocker] token reuse: a blocker finding cannot be deferred; fix it", report.errors)
         self.write_review(report.fingerprint)
         (self.delivery() / "deferred.md").write_text("# Deferred\n")
         report = check_delivery(project, "password-reset")
@@ -420,7 +421,7 @@ class ProofTests(ProjectCase):
         evidence = json.loads(max((self.delivery() / "evidence").glob("T1-*.json"), key=lambda p: p.stat().st_mtime).read_text())
         report = check_delivery(project, "password-reset")
         self.assertTrue(any("AC-002: the named test test_expiry failed" in e for e in report.errors), report.render())
-        # The copied report is part of the evidence: altering it is detected, and attestation refuses it.
+        # The copied report is part of the evidence: altering it is detected.
         copy = self.delivery() / "evidence" / evidence["reports"][0]["copy"]
         copy.write_text(copy.read_text().replace("<failure>boom</failure>", ""))
         report = check_delivery(project, "password-reset")

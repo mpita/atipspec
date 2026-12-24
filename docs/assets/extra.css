@@ -1,0 +1,66 @@
+/* System fonts, one teal and one indigo; contrast of text on each background is above 4.5:1. */
+:root {
+  --md-text-font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --md-code-font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  --md-primary-fg-color: #0b5f56;
+  --md-primary-fg-color--light: #2b7d73;
+  --md-primary-fg-color--dark: #07463f;
+  --md-primary-bg-color: #ffffff;
+  --md-primary-bg-color--light: #ffffffc7;
+}
+[data-md-color-scheme="default"] {
+  --md-typeset-a-color: #0b5f56;
+  --md-accent-fg-color: #3949ab;
+  --chat-you: #e6f2f0;
+  --chat-ai: #f4f5f7;
+  --chat-tool: #fff6e0;
+  --chat-tool-edge: #a86b00;
+}
+[data-md-color-scheme="slate"] {
+  --md-primary-fg-color: #0a453f;
+  --md-typeset-a-color: #7fd8ca;
+  --md-accent-fg-color: #aab6fb;
+  --chat-you: #15352f;
+  --chat-ai: #262a36;
+  --chat-tool: #37301b;
+  --chat-tool-edge: #e0b04a;
+}
+
+.md-typeset { font-size: .82rem; line-height: 1.65; }
+.md-typeset h1 { color: var(--md-default-fg-color); font-weight: 700; letter-spacing: -.015em; }
+.md-typeset h2 { font-weight: 650; letter-spacing: -.01em; }
+
+/* Commands and output wrap instead of hiding their end, above all on a phone. */
+.md-typeset pre > code { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.hero { max-width: 36rem; margin: 1.6rem auto 1.4rem; text-align: center; }
+.md-typeset .hero h1 { font-size: 1.9rem; line-height: 1.2; margin-bottom: .8rem; }
+.hero .lead { font-size: .95rem; color: var(--md-default-fg-color--light); }
+.hero .md-button { margin: .3rem .2rem 0; }
+
+.chat { display: flex; flex-direction: column; gap: .5rem; max-width: 32rem; margin: 1.2rem 0; }
+.md-typeset .chat p { margin: 0; padding: .55rem .8rem; border-radius: .7rem; max-width: 92%; }
+.chat p b { display: block; font-size: .65rem; letter-spacing: .02em; color: var(--md-default-fg-color); }
+.chat .you { align-self: flex-end; background: var(--chat-you); border-bottom-right-radius: .15rem; }
+.chat .ai { align-self: flex-start; background: var(--chat-ai); border-bottom-left-radius: .15rem; }
+.chat .tool { align-self: flex-start; background: var(--chat-tool); border-left: .2rem solid var(--chat-tool-edge); }
+.hero + .chat { margin-inline: auto; }
+.md-typeset .chat-note { text-align: center; font-size: .68rem; color: var(--md-default-fg-color--light); }
+
+@media screen and (min-width: 45em) {
+  .md-typeset .grid.cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* The header teal is too dark to read as text on a dark page. */
+[data-md-color-scheme="slate"] .md-typeset .md-button:not(.md-button--primary) { color: var(--md-typeset-a-color); border-color: var(--md-typeset-a-color); }
+[data-md-color-scheme="slate"] .md-typeset .md-button--primary { background-color: #0f6b60; border-color: #0f6b60; color: #fff; }
+.md-typeset .md-button:hover, .md-typeset .md-button:focus { background-color: var(--md-accent-fg-color); border-color: var(--md-accent-fg-color); color: var(--md-default-bg-color) !important; }
+
+/* The heading link takes room even when hidden: without it the cover title is centred. */
+.md-typeset .hero .headerlink { display: none; }
+/* The theme switch is a hidden radio button: show where the keyboard is on its label. */
+.md-header__option input:focus-visible + label { outline: .1rem solid currentColor; outline-offset: -.2rem; }
+/* One search index holds the three languages: show only the one being read. Its count would include them all. */
+html[lang="en"] .md-search-result__item:has(a[href*="/es/"]), html[lang="en"] .md-search-result__item:has(a[href*="/pt/"]),
+html[lang="es"] .md-search-result__item:not(:has(a[href*="/es/"])), html[lang="pt"] .md-search-result__item:not(:has(a[href*="/pt/"])) { display: none; }
+.md-search-result:has(.md-search-result__item) .md-search-result__meta { visibility: hidden; }

@@ -31,8 +31,8 @@ Fix blockers and major findings, rerun affected verification and run
 `atipspec review <slug>` again for the new candidate. Do not change the
 criterion or fabricate evidence to get green. When `atipspec review` refuses
 because review_rounds is used up, stop: present `atipspec check <slug>` and the
-remaining findings, and let the user decide. Criteria cannot be deferred;
-significant risk exceptions use optional trust policy.
+remaining findings, and let the user decide. Criteria cannot be deferred, nor
+can blocker or major findings: only a minor finding is deferred.
 
 A green local check is ready for the human to inspect, not yet accepted. Present
 `atipspec report <slug>`, which shows the changed files, the diff and the
@@ -41,6 +41,5 @@ Request result acceptance in the conversation. After the human explicitly
 approves, the coordinating assistant runs
 `atipspec accept <slug> result --code <code>` with that code, then
 `atipspec deliver <slug>` archives it. The reviewer cannot grant human acceptance.
-No signatures are required in local mode. Projects with an external trust
-policy retain their authenticated CI and approval gates. Merge and deployment
-follow the repository's explicit policy.
+The acceptance is the human's decision, not a cryptographic guarantee. Merge
+and deployment follow the repository's explicit policy.

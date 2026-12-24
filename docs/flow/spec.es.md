@@ -25,7 +25,7 @@ contrato.
 
 ## Qué hace el modelo
 
-1. Lee el contexto que imprimió el comando: el contrato, el overview, el
+1. Lee el contexto que imprimió la orden: el contrato, el overview, el
    glosario, las specs vivas de la lista de impact y las decisiones que las
    afectan. Usa las palabras del glosario y pregunta antes de aceptar un
    sinónimo.
@@ -174,9 +174,9 @@ ni quita ninguna aprobación.
 
 | Nivel | Qué exige la puerta |
 | --- | --- |
-| `low` | un criterio bajo `Tests:` cuyo test nombrado en `Proof:` pasó en la evidencia actual no necesita veredicto del revisor (`check` lo indica con un info, y el dosier muestra `NOT NEEDED` con el motivo); `review.md` sigue siendo obligatorio, todos los demás criterios, manuales incluidos, necesitan su veredicto y un `FAIL` sigue bloqueando. Eliminar un requisito (marcado `[remove]` o borrado de `specs/`), aunque esté listado, o cambiar `contract.md` es un error: `check` compara `specs/` con los requisitos confirmados en la base de la entrega y con lo que han traído desde entonces la branch de integración y las entregas archivadas en la branch |
+| `low` | un criterio bajo `Tests:` cuyo test nombrado en `Proof:` pasó en la evidencia actual no necesita veredicto del revisor (`check` lo indica con un info, y el dosier muestra `NOT NEEDED` con el motivo); `review.md` sigue siendo obligatorio, todos los demás criterios, manuales incluidos, necesitan su veredicto y un `FAIL` sigue bloqueando. Eliminar un requisito (marcado `[remove]` o borrado de `specs/`), aunque esté listado, o cambiar `contract.md` es un error: `check` compara `specs/` con los requisitos confirmados en la base de la entrega y con lo que han traído desde entonces la rama de integración y las entregas archivadas en la rama |
 | `normal` | un veredicto del revisor para cada criterio |
-| `high` | `plan.md` declara un `scope`, y un fichero fuera de él es un error, incluso con `strict_scope: false`; cada criterio bajo `Tests:` nombra su test en `Proof:`, con un `Report:` (un error que bloquea la propuesta); la revisión viene de una sesión aislada (`session: isolated`) |
+| `high` | `plan.md` declara un `scope`, y un archivo fuera de él es un error, incluso con `strict_scope: false`; cada criterio bajo `Tests:` nombra su test en `Proof:`, con un `Report:` (un error que bloquea la propuesta); la revisión viene de una sesión aislada (`session: isolated`) |
 
 Una entrega sin `risk`, incluidas las antiguas, es `normal`; una entrega
 antigua que lo fija a mano obtiene sus efectos, y `check` indica el nivel.
@@ -199,8 +199,8 @@ no, pone `status: ready` y registra un hash de los escenarios, del `spec.md`
 de la entrega, de los compromisos del plan, del contrato y de la
 configuración, junto con el código y el canal. A partir de ahí, cualquier
 edición de ellos devuelve la entrega a borrador hasta que vuelvas a aprobar,
-y `check` nombra lo que cambió. Claude Code te pregunta antes de que el
-comando se ejecute.
+y `check` nombra lo que cambió. Claude Code te pregunta antes de que la
+orden se ejecute.
 
 !!! note "Cambiar la spec después"
     Si el build revela que un criterio no se puede cumplir, el modelo debe

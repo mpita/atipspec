@@ -42,11 +42,11 @@ mientras esa spec viva tenga cambios sin commitear, así que el commit base la
 tiene tal como la entrega parte de ella; una funcionalidad creada antes de
 0.3.0 se compara en su lugar con su `baseline.json`. Un
 requisito cambiado en la spec viva de otra capacidad también es un error: la
-entrega no lo entrega, y `merge-check` lo bloquea. Lo que trajo la branch de
+entrega no lo entrega, y `merge-check` lo bloquea. Lo que trajo la rama de
 integración (consulta [cuando main avanza](../teams.md#cuando-main-avanza)) o
-escribió una entrega archivada en la branch después de la base, tal como lo
+escribió una entrega archivada en la rama después de la base, tal como lo
 registra su recibo, y lo que lista otra entrega abierta de la capacidad, no
-es cambio de la entrega; lo que trae un merge de cualquier otra branch sí lo
+es cambio de la entrega; lo que trae un merge de cualquier otra rama sí lo
 es. Un recibo avala solo los requisitos que lista su entrega, tal como los
 añadió el commit que la archivó, o, si aún no tiene commit, mientras `HEAD`
 contenga esa entrega abierta. El texto de la spec viva fuera de sus
@@ -267,10 +267,7 @@ que funcionó. Una sección Out of scope o Quality attributes sin ningún
 elemento está sin decidir, y también es un todo: lista los elementos, o
 escribe `- None`. Borrar uno de esos encabezados también es un todo. Aprobada
 significa un registro de aprobación local del contenido actual; editar la
-línea de `status` no cambia nada. Bajo una policy de confianza, cuyas firmas
-son la aprobación, `check` cuenta en su lugar el `status` que pusieron las
-personas; `proposal` y `accept proposal` siguen contando solo el registro
-local. Una entrega creada antes de 0.3.0 sin esas dos secciones solo recibe
+línea de `status` no cambia nada. Una entrega creada antes de 0.3.0 sin esas dos secciones solo recibe
 un warning, igual que una entrega cuya propuesta está aprobada para su
 contenido actual. Esos warnings sobre una entrega aprobada esperan al siguiente
 cambio de su propuesta: editar `spec.md` solo por ellos anula la aprobación.

@@ -14,7 +14,6 @@ strict_criteria: true
 max_requirements: 5
 max_tasks: 8
 max_age_hours: 8
-trust: optional
 require_proof: false
 require_isolated_review: false
 exempt_paths: []
@@ -33,9 +32,8 @@ exempt_paths: []
 | `max_requirements` | `5` | `check` avisa quando uma spec tem mais requisitos: uma entrega deve caber em um dia de trabalho |
 | `max_tasks` | `8` | `check` avisa quando um plano tem mais tarefas |
 | `max_age_hours` | `8` | `check`, `status` e o dossiê avisam quando o lead time de uma entrega é maior que isso: horas de relógio desde sua criação (`created`, escrito por `new`) até a aceitação de seu resultado, ou até agora enquanto isso não acontece. Um aviso, nunca um bloqueio |
-| `require_proof` | `false` | `true`: todo critério sob `Tests:` precisa de uma entrada `Proof:` que nomeie seu teste, e a verificação que o executa, de um `Report:`; a falta de um é um erro que bloqueia a proposta. Uma política de confiança também pode defini-la, e então o projeto não pode desligá-la. Veja [build](../flow/build.md) |
-| `require_isolated_review` | `false` | `true`: uma revisão com `session: shared`, ou sem sessão, é um erro em vez de um aviso, como já é com `risk: high`. Uma política de confiança também pode defini-la |
-| `trust` | `optional` | `required`: o projeto precisa de uma política de confiança externa. Sem ela, `check` e `merge-check` ficam vermelhos, `accept` recusa toda forma local exceto `contract`, `deliver` recusa e `run` não inicia; `proposal` não mostra nenhum código local. `merge-check` a aplica quando o head, o branch de destino ou a base de merge a definem, de modo que um branch não pode retirá-la para o seu próprio merge, nem mesmo um criado antes dela |
+| `require_proof` | `false` | `true`: todo critério sob `Tests:` precisa de uma entrada `Proof:` que nomeie seu teste, e a verificação que o executa, de um `Report:`; a falta de um é um erro que bloqueia a proposta. Veja [build](../flow/build.md) |
+| `require_isolated_review` | `false` | `true`: uma revisão com `session: shared`, ou sem sessão, é um erro em vez de um aviso, como já é com `risk: high` |
 | `exempt_paths` | `[]` | globs de arquivos fora de `.atipspec/` que um branch pode alterar sem que nenhuma entrega os cubra, como `["docs/**", "*.md"]`: `**` atravessa diretórios, `*` e `?` não. `merge-check` os lê do `config.yaml` do branch de destino (a revisão `--base`), nunca do branch que julga, de modo que um branch não pode isentar as próprias mudanças, e avisa em um branch que os altera. Quem decide é a pessoa. Nenhuma aprovação o inclui no hash. Veja [merge-check](cli.md#atipspec-merge-check) |
 | `system` | não definido | caminho para um checkout do repositório de sistema. `atipspec new` fixa seu `contract.md`, e seu `glossary.md` quando ele tem um, no commit atual do checkout, no `contracts.json` da entrega guiada, e o contexto dessa entrega os lê dali; as entregas antigas leem o checkout como está. Veja [vários repositórios](../teams.md#varios-repositorios) |
 
@@ -46,9 +44,8 @@ chaves.
 Todo comando, exceto `init`, valida as políticas primeiro e para com
 `Invalid .atipspec/config.yaml: <key> must be ...`: booleanos são `true` ou
 `false`, números são inteiros positivos (`max_age_hours` pode ter fração,
-como `7.5`), `criteria_syntax` é `ears` ou `free`, `trust` é `optional` ou
-`required`, `exempt_paths` é uma lista de globs. Uma chave omitida assume seu
-padrão.
+como `7.5`), `criteria_syntax` é `ears` ou `free`, `exempt_paths` é uma
+lista de globs. Uma chave omitida assume seu padrão.
 
 Os padrões só se aplicam onde falta uma chave. Projetos criados antes da
 0.3.0 têm `strict_scope: false`, `strict_criteria: false` e
@@ -84,6 +81,30 @@ onde fica o `Report:` JUnit de um plano, como `.atipspec/tmp/junit.xml`. Todo
 o resto sob `.atipspec/` deve ser commitado: o contrato, as specs vivas, as
 entregas com suas evidências e revisões, o arquivamento.
 
+## `.atipspec/workspace.json`
+
+Escrito por `atipspec workspace init`: o [workspace de
+agentes](cli.md#atipspec-workspace). `approvals` diz quando uma pessoa decide:
+
+| Valor | Efeito |
+| --- | --- |
+| `"risk"` (padrão) | quando o risco é HIGH ou CRITICAL |
+| `"all"` | além disso, em cada tarefa: uma decisão antes da primeira edição ou ação com efeito, que cobre a tarefa inteira e não um arquivo. O que o risco pergunta mantém a sua própria decisão. Ler e analisar não perguntam |
+
+`tdd` diz se cada critério novo ou alterado precisa de um teste visto falhar antes do seu código: `true` (padrão) ou
+`false`. Um agente não pode editar este arquivo sozinho, mas pode pedir a você para
+[uma tarefa](cli.md#atipspec-approve).
+
+Qualquer outro valor é um erro. Pertence à configuração da equipe: `.atipspec/local.json` não pode
+alterá-lo.
+
+## `.codex/rules/atipspec.rules`
+
+Escrito por `atipspec connect codex` e removido por `atipspec disconnect codex`. As suas regras
+fazem o Codex perguntar antes de `atipspec approve` e `atipspec task approve`. As regras são um
+recurso experimental do Codex. O arquivo é protegido como a configuração de hooks do cliente; não o
+edite. Veja [`atipspec connect`](cli.md#atipspec-connect).
+
 ## `.claude/settings.json`
 
 Escrito ou mesclado por `init` e `install` quando o Claude Code é um cliente:
@@ -100,37 +121,16 @@ aprovação](../clients.md#regras-de-permissao-de-aprovacao).
 | --- | --- |
 | `NO_COLOR` | desabilita cores na saída do terminal |
 | `TERM=dumb` | o mesmo |
-| `ATIPSPEC_TRUST_POLICY` | caminho da política de confiança externa; todo comando a usa, como `--policy` (veja [confiança da organização](#confianca-da-organizacao)) |
-| `ATIPSPEC_POLICY_SHA256` | o SHA-256 que a política deve ter, como `--policy-sha256` |
-| `ATIPSPEC_PR_NUMBER` | o pull request que uma política no modo provider lê, como `--number` |
-| `GITHUB_TOKEN`, `GITLAB_TOKEN` | tokens somente leitura dos adaptadores de provedor, apenas no worker protegido; `verify` os remove, junto com o agente SSH e os tokens dos jobs de CI e de OIDC, dos comandos que executa |
+| `GITHUB_TOKEN`, `GITLAB_TOKEN` | `verify` os remove, junto com o agente SSH e os tokens dos jobs de CI e de OIDC, dos comandos que executa |
 | `CLAUDECODE`, `CODEX_SANDBOX`, `CODEX_THREAD_ID`, `COPILOT_CLI`, `CURSOR_AGENT`, `GEMINI_CLI`, `AI_AGENT` | definidas pelos agentes de programação; `accept` nunca registra o canal `terminal` enquanto uma delas estiver definida, nem `client-permission` enquanto uma delas nomear um agente diferente do Claude Code (os valores `0`, `false`, `no` e `off` são ignorados) |
 | `CLAUDE_CODE_ENTRYPOINT` | definida pelo Claude Code; `sdk-ts` e `sdk-py` (o Agent SDK) e `sdk-cli` (`claude -p`) fazem `accept` registrar o canal `assistant` |
 
-## Confiança da organização
+## Chaves de versões anteriores
 
-As configurações locais do projeto orientam o assistente; elas não podem
-flexibilizar a aceitação confiável. `approve_plan: false` pula a aprovação do
-plano de uma entrega antiga, não a exigência de aprovação confiável da
-engenharia. A política TOML externa controla papéis, chaves públicas, regras
-corporativas e identidades de provedores. Ela deve viver fora do candidato.
-Seus `require_proof` e `require_isolated_review` se somam aos do projeto: o
-portão aplica uma exigência quando qualquer um dos dois a define como `true`.
-Seu `integration` opcional, um nome de ref completo como
-`refs/remotes/origin/main`, nomeia o branch cujo histórico conta como
-integrado, de modo que o que uma entrega incorpora a partir dele não é
-mudança da entrega em `check`, no pacote de revisão e no dossiê; sob uma
-política, o `integration` de teams.json
-não nomeia nenhum branch, embora as aprovações ainda o incluam no hash. Veja
-[quando a main avança](../teams.md#quando-a-main-avanca). No modo provider
-(apenas GitHub), seu bloco `[attestation]` nomeia o workflow de evidência
-confiável, `signer_workflow`, em outro repositório da mesma organização, e
-fixa seu commit, `signer_digest`; uma política sem eles não carrega. Veja
-[dois modos de confiança](../enterprise.md#dois-modos-de-confianca).
-
-`ATIPSPEC_TRUST_POLICY` seleciona essa política; `ATIPSPEC_POLICY_SHA256`
-fixa seu conteúdo. Use a configuração protegida da organização, não valores
-fornecidos pelo projeto. Os adaptadores GitHub/GitLab usam `GITHUB_TOKEN` /
-`GITLAB_TOKEN` somente leitura no coletor confiável. O executor de
-verificação remove essas credenciais dos ambientes de comando. Veja a
-[aceitação empresarial](../enterprise.md).
+`trust` pertencia à aceitação criptográfica que o AtipSpec já não tem. Não faz parte da
+configuração e nunca é escrita. Sem ela tudo funciona normalmente. `trust: optional` não bloqueia
+nada; `atipspec doctor` indica-a como obsoleta. `trust: required` para `check`, `accept`,
+`deliver`, `merge-check` e as operações do workspace que aceitam ou integram trabalho (`finish`,
+`task approve` e as ações de integração através dos hooks) com uma mensagem de migração; as
+consultas, o diagnóstico, a indexação e o contexto continuam a funcionar. Reveja a mudança com a
+sua equipe e apague você a linha: o AtipSpec nunca a altera e nada a substitui.

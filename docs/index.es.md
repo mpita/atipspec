@@ -1,94 +1,62 @@
-# AtipSpec
+---
+hide:
+  - navigation
+  - toc
+---
 
-**Entrega dirigida por especificación para clientes de programación con LLM.
-El desarrollador dirige, el modelo propone, el CLI comprueba la evidencia y
-la aceptación de confianza.**
+<div class="hero" markdown>
 
-Sigues hablando con el cliente de programación que ya usas: Claude Code,
-Codex, Cursor, GitHub Copilot, Gemini CLI o Antigravity. AtipSpec da al
-modelo un manual de operación corto, un workflow por fase y una herramienta
-de línea de comandos que se encarga de todo lo que no debe depender del
-juicio del modelo.
+# Habla con tu asistente de código
 
-<div class="grid cards" markdown>
+<p class="lead">AtipSpec te pide el sí en los pasos arriesgados y no da una funcionalidad por hecha sin pruebas y revisión. Trabaja junto a Claude Code y Codex, se ejecuta en tu máquina y no llama a ningún modelo propio.</p>
 
--   :material-file-document-check: **La spec es la verdad**
-
-    Cada entrega empieza con escenarios que apruebas en la conversación,
-    junto con el enfoque y las pruebas; si los editas después, la puerta te
-    vuelve a preguntar. El revisor juzga el código contra ellos, criterio a
-    criterio.
-
--   :material-shield-check: **El contrato es la ley**
-
-    Un contrato de arquitectura con reglas comprobadas por máquina: stack,
-    capas, dependencias, comandos obligatorios. La deriva se rechaza, no se
-    discute.
-
--   :material-check-decagram: **Evidencia con procedencia autenticada**
-
-    `atipspec verify` ejecuta tus comandos de test y registra los códigos de
-    salida atados al árbol de trabajo. El éxito local es `checked`;
-    `verified` exige además evidencia de CI firmada y aprobaciones humanas
-    atadas al contenido.
-
--   :material-source-branch: **Registros en tu repositorio**
-
-    Las aprobaciones, el avance de las tareas, la evidencia y los recibos son
-    ficheros junto al código, cada uno atado al contenido que cubre. Si ese
-    contenido cambia, la puerta vuelve a preguntar. Sin servicio, sin base de
-    datos.
-
--   :material-account-eye: **Una revisión adversarial**
-
-    Un revisor en una sesión aislada lee un paquete, no tu conversación, y
-    escribe un PASS o FAIL por criterio, cada uno apuntando a una prueba que
-    la puerta puede encontrar.
-
--   :material-scale-balance: **Un contexto que se mantiene pequeño**
-
-    `atipspec context` carga exactamente lo que una entrega necesita y lo
-    mide contra un presupuesto. El coste depende de la entrega, no de la
-    edad del proyecto.
+[Empezar](getting-started/installation.md){ .md-button .md-button--primary }
+[Qué no garantiza](limits.md){ .md-button }
 
 </div>
 
-## El flujo en treinta segundos
+<div class="chat">
+<p class="you"><b>Tú</b> Que la gente pueda buscar en sus notas.</p>
+<p class="ai"><b>Asistente</b> He escrito una especificación de una página. Léela antes de que programe.</p>
+<p class="tool"><b>AtipSpec pregunta</b> ¿Aceptas la especificación antes del código? + una búsqueda devuelve las notas que contienen el texto; + una búsqueda vacía no devuelve nada; fuera de alcance: errores de escritura.</p>
+<p class="you"><b>Tú</b> Sí.</p>
+<p class="ai"><b>Asistente</b> Listo. Las pruebas han fallado primero y ahora pasan, y otro agente ha revisado el cambio.</p>
+</div>
+
+<p class="chat-note">Ejemplo resumido y traducido. AtipSpec muestra su pregunta en inglés.</p>
+
+## Qué cambia para ti
+
+<div class="grid cards" markdown>
+
+- **Lo pequeño se hace sin más**
+
+    Corregir un texto o renombrar algo no pide permiso ni especificación.
+
+- **Una funcionalidad se acuerda una vez**
+
+    Lees una página corta antes de que se escriba código y dices que sí.
+
+- **El riesgo se detiene y pregunta**
+
+    Borrar, hacer push o desplegar con una orden que reconoce te pregunta antes. Debilitar un control de acceso se decide antes de cerrar el cambio. Lo que esconde un script no lo ve.
+
+- **El trabajo sobrevive al chat**
+
+    Haz una pausa, cierra la sesión o sigue en el otro asistente.
+
+</div>
+
+## Una funcionalidad de principio a fin
 
 ```mermaid
-flowchart LR
-    E[explore] --> S[spec]
-    S --> P[plan]
-    P -->|apruebas la propuesta| B[build]
-    B --> R[review]
-    R -->|aceptas el resultado| D[deliver]
-    C[contract] -.reglas.-> P
-    C -.reglas.-> R
-    K[curate] -.mantiene el contexto pequeño.-> S
+flowchart TD
+    A([Pides]) --> B[Especificación]
+    B -->|aceptas| C[Primero la prueba, luego el código]
+    C --> D[Revisión de otro agente]
+    D --> E([Listo])
 ```
 
-1. **explore** una idea que aún no está clara, si hace falta.
-2. **spec** con el modelo en una entrevista: escenarios en la spec viva; o
-   **fix** un defecto sin la entrevista, corrigiendo el requisito aceptado
-   que rompe.
-3. **plan** el enfoque, los ficheros que tocará y las pruebas. Apruebas
-   escenarios, enfoque y pruebas juntos, una sola vez, en la conversación:
-   la propuesta. El asistente lo registra con `atipspec accept --code`, el
-   código de lo que te mostró.
-4. **build** tarea a tarea, registrando cada una con `task-done`; `verify`
-   ejecuta las comprobaciones finales una vez.
-5. **review** por un revisor en una sesión aislada.
-6. **deliver**: aceptas el resultado revisado, con su evidencia y su diff;
-   la spec viva se actualiza y la entrega se archiva. El commit, la fusión y
-   el despliegue siguen la política de tu repositorio; `merge-check`
-   confirma la branch antes de la fusión.
+Pides y aceptas la especificación; después van la prueba, el código, la revisión de otro agente y el final.
 
-Tomas tres decisiones: el contrato, una vez; cada propuesta, y cada
-resultado. Una organización que necesita aprobaciones autenticadas añade una
-policy de confianza externa, en la que producto, ingeniería y QA firman con
-identidades inscritas. Consulta la [entrega guiada](flow/guided.md) de
-principio a fin, y la [aceptación empresarial](enterprise.md) para el
-perímetro de confianza.
-
-[Instalar AtipSpec](getting-started/installation.md){ .md-button .md-button--primary }
-[Primeros pasos](getting-started/quick-start.md){ .md-button }
+Siguiente: [instálalo una vez](getting-started/installation.md) y [haz un primer cambio](getting-started/quick-start.md).

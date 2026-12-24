@@ -70,11 +70,11 @@ atipspec verify password-reset
 FINAL: pass -> .atipspec/deliveries/password-reset/evidence/FINAL-20260913T154145.218304Z-3f9a1c2e.json
 ```
 
-Ejecuta una vez los comandos de `## Final verification` del plan y escribe la
+Ejecuta una vez las órdenes de `## Final verification` del plan y escribe la
 evidencia. Cuando el framework de tests escribe JUnit XML, el plan nombra el
-fichero en `Report:` y el test de cada criterio bajo `Proof:`; `verify` copia
+archivo en `Report:` y el test de cada criterio bajo `Proof:`; `verify` copia
 el informe junto a la evidencia y `check` exige que cada test nombrado se
-haya ejecutado y haya pasado. El propio comando Verify escribe el informe, en
+haya ejecutado y haya pasado. La propia orden Verify escribe el informe, en
 una ruta que git ignora:
 
 ```markdown
@@ -92,20 +92,20 @@ Un id de test es el nombre del caso, `Class.name`, `module.Class.name` o
 `path/to/file.py::Class::name`. Cuando nombra varios casos (un test
 parametrizado, o el mismo nombre en varias clases), todos deben pasar. Sin
 `Proof:`, un criterio bajo `Tests:` lo demuestra el revisor, salvo que el
-proyecto fije `require_proof: true` (o lo haga la policy de confianza) o la
+proyecto fije `require_proof: true` o la
 entrega fije `risk: high`: entonces todo criterio bajo `Tests:` necesita su
 entrada `Proof:` y la verificación necesita un `Report:`, un error que
 bloquea la propuesta hasta que el plan los nombre.
 
 Solo cuenta un informe que escribe esta ejecución. Antes de que se ejecuten
-los comandos, `verify` borra el fichero nombrado en `Report:`; después, el
-fichero debe existir y haberse modificado después de ese borrado (con dos
+las órdenes, `verify` borra el archivo nombrado en `Report:`; después, el
+archivo debe existir y haberse modificado después de ese borrado (con dos
 segundos de tolerancia), o la evidencia falla con `test report not found` o
 `predates this verification`. Por eso la ruta debe ser una que git ignore,
 como `.atipspec/tmp/junit.xml`: un informe con commit o escrito a mano es el
 que podría hacerse pasar por una ejecución, y `check` informa de un `Report:`
 en una ruta que git no ignora como un error de plan. Nunca apuntes `Report:`
-a un fichero que quieras conservar: `verify` lo borra.
+a un archivo que quieras conservar: `verify` lo borra.
 
 Si el código cambia después de la verificación final, vuelve a ejecutarla
 sobre el candidato terminado. Luego, `atipspec review password-reset`.
@@ -129,29 +129,29 @@ sobre el candidato terminado. Luego, `atipspec review password-reset`.
 }
 ```
 
-`tree` es la huella del árbol de trabajo contra el que se ejecutaron los
-comandos. La puerta acepta la evidencia solo mientras el árbol siga
+`tree` es la huella del árbol de trabajo contra el que se ejecutaron las
+órdenes. La puerta acepta la evidencia solo mientras el árbol siga
 coincidiendo. Renombrar una tarea en `plan.md` (el texto después de
 `### T1:`) es el único cambio que tolera: la evidencia y la revisión siguen
 siendo válidas y, en un plan guiado con verificación final, cuya aprobación
 deja fuera las tareas, la tarea también sigue completa: la huella lee cada
 encabezado de tarea reducido a su id, así que esto se cumple también en un
-clon nuevo, como el de la CI. Con un `Report:`, el fichero
+clon nuevo, como el de la CI. Con un `Report:`, el archivo
 también lleva `reports` (la copia bajo `evidence/logs/` con su hash, la ruta
 desde la que se leyó y `fresh: true`) y `tests` (cada caso con su estado), y
-alterar la copia se detecta igual que alterar un log de comando. La evidencia
+alterar la copia se detecta igual que alterar un log de una orden. La evidencia
 con un informe escrito por AtipSpec 0.2.x no tiene la marca `fresh`: `check`
-pide volver a verificar. Si un comando modifica el árbol (un formateador, un
-fichero generado), `verify` lo dice, termina con código 1 y la evidencia ya
+pide volver a verificar. Si una orden modifica el árbol (un formateador, un
+archivo generado), `verify` lo dice, termina con código 1 y la evidencia ya
 queda obsoleta: conserva o descarta el cambio y vuelve a ejecutarlo.
 
 ## Reglas
 
 - Nunca toques `evidence/` a mano.
-- `check` nunca ejecuta los tests: `verify` es el único comando que los
+- `check` nunca ejecuta los tests: `verify` es la única orden que los
   ejecuta, y la puerta juzga la evidencia que escribió.
 - El trabajo imprevisto se convierte en una tarea nueva con `Covers` y
-  `Tests` o `Manual`, nunca escondido dentro de otra; un fichero fuera del
+  `Tests` o `Manual`, nunca escondido dentro de otra; un archivo fuera del
   `scope` del plan se añade a `scope` en la misma edición que añade la tarea
   que lo necesita, y un alcance más amplio vuelve a ti como una propuesta
   cambiada.
@@ -160,4 +160,4 @@ queda obsoleta: conserva o descarta el cambio y vuelve a ejecutarlo.
   se escala como una decisión, nunca se silencia.
 - Si un criterio no se puede cumplir, detente y díselo al usuario antes de
   cambiar la spec.
-- Solo salida real. Si un comando no pudo ejecutarse en este entorno, dilo.
+- Solo salida real. Si una orden no pudo ejecutarse en este entorno, dilo.

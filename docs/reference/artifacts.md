@@ -1,7 +1,7 @@
 # Artifacts
 
 Specifications and plans use Markdown with small YAML frontmatter. Evidence,
-approval records and report receipts use JSON; signatures are detached SSH files. The CLI parses a
+approval records and report receipts use JSON. The CLI parses a
 few line shapes and ignores HTML comments and fenced code, so the templates
 can carry guidance the model deletes as it writes.
 
@@ -115,9 +115,7 @@ attributes`. See [fix](../flow/fix.md#what-check-requires-from-a-fix) for what
 `check` asks of its requirements and plan.
 
 Approved means that the local approval record matches the current content; the
-`status` line does not count. Under a trust policy, whose signatures are the
-approval, `check` counts the `status` that people set instead, while
-`proposal` and `accept proposal` still count only the local record. A delivery
+`status` line does not count. A delivery
 created with these sections, which `baseline.json` lists under `sections`,
 keeps them: deleting one is a todo, like an undecided one. A delivery created
 before 0.3.0 without `## Out of scope` or `## Quality attributes` gets a
@@ -226,8 +224,7 @@ words or more also passes. A `FAIL` needs its reason. `reviewer:` is required. `
 is `isolated` or `shared`: a shared review is a warning, and an error with
 `risk: high` or `require_isolated_review`. With `risk: low`, a criterion whose
 test named in `Proof:` passed in the current evidence may have no verdict.
-Blocker and major findings block;
-deferring either needs a trusted risk approval with expiry. Minor findings
+Blocker and major findings block and cannot be deferred. Minor findings
 inform. See [review](../flow/review.md#what-the-gate-checks-in-reviewmd).
 
 ## `deferred.md`
@@ -253,11 +250,7 @@ duration, output tail, full log path and log hash; with a `Report:`, the copied
 JUnit XML with its hash, the path it was read from and `fresh: true` (the
 commands wrote it after `verify` deleted it), and every test case with its
 status. The latest file per task counts. Evidence with a report but no `fresh`
-mark, written by 0.2.x, is a todo until `verify` runs again. Trusted CI attestation adds signer, repository, policy digest, run URL
-and a detached `.json.sig` signature. Unsigned files are local evidence only.
-In provider mode the file is not changed: a GitHub artifact attestation from
-the trusted evidence workflow covers its hash, and its `head` must be the
-commit the protected worker checked out. Log and report paths are written
+mark, written by 0.2.x, is a todo until `verify` runs again. Log and report paths are written
 with `/` on every platform.
 
 ## `review-rounds.json`
@@ -270,9 +263,7 @@ It is left out of the fingerprint, and the Claude Code permission rules deny
 editing it with the client's edit tools; they do not stop a shell command from
 deleting it. In a guided delivery created since 0.3.0 a missing file was
 deleted, so `review` refuses and `check` fails until the human decides; in one
-approved under a trust policy, `atipspec review` counts again from the
-`review.md` in the folder, as the first review, and in one created before
-0.3.0, whose `review.md` names a tree of the earlier fingerprint, from the next
+created before 0.3.0, whose `review.md` names a tree of the earlier fingerprint, from the next
 packet. See [review rounds](../flow/review.md#review-rounds).
 
 ## `specs/<capability>.md`
@@ -317,6 +308,30 @@ identity on rename, and removes a requirement marked `[remove]`. Every living
 requirement and acceptance criterion has an ID from the start. A guided
 delivery's `requirements` lists the ones it writes; see [writing
 criteria](spec-quality.md) for what `check` expects of them.
+
+Daily work uses the same file, one per capability. A new one also has the sections Goal, Out of scope, Where it fits
+and Risks, and each criterion names its test, and its code if you want to know when they part:
+
+```markdown
+## Where it fits
+
+`app/search.py`, behind the contract `mem:notes`.
+
+## Risks
+
+Slow with many notes.
+
+## Requirements
+
+### REQ-001: Find notes
+
+- AC-001: when the text is empty, the search returns 0 notes
+  - Test: tests/test_search.py::test_empty
+  - Code: app/search.py
+```
+
+`Test:` takes `PATH::NAME` as the report names it, or `NAME` alone, and both take `REPOSITORY:PATH` for another repository of the
+workspace. `status: retired` or `superseded` at the top takes the file out of what an agent receives.
 
 ## `baseline.json`, `progress.json` and `run.json`
 
@@ -399,7 +414,6 @@ is derived: pending, its current status, or delivered.
 | `implemented` | every task recorded, gate not green |
 | `checked` | local checks green; the result is not accepted |
 | `accepted` | local checks green and the current result's acceptance recorded; `deliver` may run |
-| `verified` | trusted gate green with approved policy, signed CI evidence and human approvals |
 | `delivered` | merged into the living spec and archived |
 
 ## Approvals and receipts
@@ -423,9 +437,9 @@ requirement the delivery lists, as `specs/<capability>.md#REQ-...`: `check`
 and `merge-check` block a change of any other one, so taking main in voids no
 approval (see [when main moves](../teams.md#when-main-moves)). Of
 `teams.json` it hashes only the owners of the capability and `integration`,
-under a trust policy too, and of `spec.md` everything but `status` and
-`ticket`. The acceptance of a result also hashes, as `integrated`, the merge
-base with the integration branch (the policy's under a policy) when the
+and of `spec.md` everything but `status` and `ticket`. The acceptance of a
+result also hashes, as `integrated`, the merge base with the integration
+branch when the
 delivery puts back what that branch changed: its dossier shows those files
 against that commit, so taking the branch in again afterwards voids the
 acceptance, even with the tree kept. Version
@@ -433,8 +447,8 @@ acceptance, even with the tree kept. Version
 was written with. Records written by 0.2.x (schema 1, without code, files,
 channel or `subject_version`) stay valid while their content does not change;
 `status` shows them as `channel not recorded`. They are drift detection for
-the local gate and are ignored under a policy. `progress.json`'s `task-done`
-records and signed approvals carry `subject_version` the same way.
+the local gate. `progress.json`'s `task-done` records carry `subject_version`
+the same way.
 
 `.atipspec/approvals/contract.json` is written by `atipspec accept contract`:
 kind `contract-acceptance`, the subject hash, the code, `content` (the digest of
@@ -443,16 +457,12 @@ status lines), the decision IDs, who, when, the commit and the channel. A
 decision added, edited, withdrawn or marked accepted by hand afterwards leaves
 the acceptance outdated until the contract is presented and accepted again.
 
-Signed `approvals/*.json` records phase, identity, role, approved timestamp,
-subject hash, repository, policy digest and optional expiry. Each has a `.json.sig`
-SSH signature. Provider records also carry PR/MR identity and source URL, and
-are revalidated against the provider at acceptance time and by `merge-check`. `reports/acceptance.json`
-is the archived receipt and artifact index: `accepted`, `acceptance_mode`
-(`local` or `trusted`), the gate's checks, the traceability matrix, the
+`reports/acceptance.json` is the archived receipt and artifact index:
+`accepted`, `acceptance_mode` (`local`), the gate's checks, the traceability matrix, the
 approvals, the artifact digests, `kind`, `risk`, `lead_time` (`created`,
 `proposal_accepted_at`, `result_accepted_at`, `hours` and `complete`: the
 wall-clock hours from the delivery's creation to the acceptance of its
-result; under a policy, to the latest signed acceptance), `tree` (the
+result), `tree` (the
 delivery's fingerprint),
 `review` (reviewer, session and tree), `changes` (the base commit, each
 changed file with its status, lines and object id, `outside_scope`, the
@@ -472,12 +482,8 @@ the living spec there, and holds each listed requirement to the text
 it, even when the text `deliver` wrote was never committed whole; `check`
 compares the living spec of an open delivery with those texts too, for the
 requirements the archived `spec.md` lists. Receipts written before 0.3.0 have
-no `code_tree` and block a branch that adds them. With a trust policy,
-`merge-check` does not take the receipt's word for a trusted acceptance: it
-checks the delivery again at the commit before the archive commit, with the
-files archived with it, and compares the living spec, and each requirement
-the delivery lists, with what `deliver` writes from that commit. Of the code,
-`merge-check` takes as the delivery's the files `changes` lists and those it
-names as `integrated`, as they were when it was delivered (with a policy,
-those its dossier shows at that commit). See
-[enterprise acceptance](../enterprise.md).
+no `code_tree` and block a branch that adds them. Of the code, `merge-check`
+takes as the delivery's the files `changes` lists and those it names as
+`integrated`, as they were when it was delivered. A receipt is a file in the
+branch: `merge-check` detects drift from it, it does not authenticate it. See
+[pull requests](../teams.md#pull-requests).

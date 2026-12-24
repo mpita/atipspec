@@ -13,10 +13,13 @@ LANGUAGES = ("en", "es", "pt")
 SECTIONS = {
     "open_questions": ("open questions", "preguntas abiertas", "perguntas em aberto", "questões em aberto"),
     "assumptions": ("assumptions", "supuestos", "suposições", "premissas"),
-    "intent": ("intent", "intención", "intenção"),
+    "intent": ("intent", "intención", "intenção", "goal", "objetivo"),
     "out_of_scope": ("out of scope", "fuera de alcance", "fora do escopo", "fora de escopo"),
     "quality": ("quality attributes", "atributos de calidad", "atributos de qualidade"),
     "defect": ("defect", "defecto", "defeito"),
+    "fits": ("where it fits", "dónde encaja", "onde se encaixa"),
+    "risks": ("risks", "riesgos", "riscos"),
+    "requirements": ("requirements", "requisitos"),
     "context": ("context", "contexto"),
     "decision": ("decision", "decisión", "decisão"),
 }
@@ -100,18 +103,18 @@ STRINGS = {
     "en": {
         "title": "Delivery acceptance", "dossier": "DELIVERY ACCEPTANCE DOSSIER", "status": "Status",
         "accepted": "Accepted", "yes": "yes", "no": "no", "scope": "Scope", "owner": "Owner", "ticket": "Ticket",
-        "candidate": "Candidate", "content": "Content", "policy": "Policy",
+        "candidate": "Candidate", "content": "Content",
         "criteria": "Acceptance criteria", "requirement": "Requirement", "criterion": "Criterion",
         "outcome": "Outcome", "tasks": "Tasks", "verdict": "Verdict", "proof": "Proof", "tests": "tests",
-        "approvals": "Human approvals", "no_approvals": "No authenticated approvals.", "expires": "expires",
+        "approvals": "Human approvals", "no_approvals": "No approvals recorded.",
         "checks": "Checks and unresolved work", "all_passed": "All checks passed.",
-        "evidence": "Verification evidence", "evidence_file": "evidence", "ci": "CI", "commands": "commands",
+        "evidence": "Verification evidence", "evidence_file": "evidence", "commands": "commands",
         "not_run": "not run", "generated": "Generated",
         "footer": "The dossier describes this candidate at the time shown. Its JSON contains artifact hashes; "
-                  "retain the signed evidence and approvals alongside it.",
-        "footer_html": "Retain the signed evidence and approvals with this report. Artifact hashes are available "
+                  "retain the evidence and approval records alongside it.",
+        "footer_html": "Retain the evidence and approval records with this report. Artifact hashes are available "
                        "in the JSON dossier.",
-        "scope_trusted": "trusted acceptance", "scope_local": "local checks; not authenticated acceptance",
+        "scope_local": "local checks and a recorded human decision, not a cryptographic guarantee",
         "scope_archived": "historical acceptance receipt; approvals are not revalidated after archival",
         "channel": "channel", "channel_unrecorded": "not recorded", "code": "code", "approval_code": "Approval code",
         "approval_code_hint": "After the human accepts this result, the assistant records it with "
@@ -144,18 +147,18 @@ STRINGS = {
     "es": {
         "title": "Aceptación de la entrega", "dossier": "EXPEDIENTE DE ACEPTACIÓN DE LA ENTREGA", "status": "Estado",
         "accepted": "Aceptada", "yes": "sí", "no": "no", "scope": "Alcance", "owner": "Responsable", "ticket": "Ticket",
-        "candidate": "Candidato", "content": "Contenido", "policy": "Política",
+        "candidate": "Candidato", "content": "Contenido",
         "criteria": "Criterios de aceptación", "requirement": "Requisito", "criterion": "Criterio",
         "outcome": "Resultado", "tasks": "Tareas", "verdict": "Veredicto", "proof": "Prueba", "tests": "tests",
-        "approvals": "Aprobaciones humanas", "no_approvals": "Sin aprobaciones autenticadas.", "expires": "caduca",
+        "approvals": "Aprobaciones humanas", "no_approvals": "Sin aprobaciones registradas.",
         "checks": "Comprobaciones y trabajo pendiente", "all_passed": "Todas las comprobaciones pasaron.",
-        "evidence": "Evidencia de verificación", "evidence_file": "evidencia", "ci": "CI", "commands": "comandos",
+        "evidence": "Evidencia de verificación", "evidence_file": "evidencia", "commands": "comandos",
         "not_run": "no ejecutado", "generated": "Generado",
         "footer": "El expediente describe este candidato en el momento indicado. Su JSON contiene los hashes de los "
-                  "artefactos; conserve la evidencia firmada y las aprobaciones junto a él.",
-        "footer_html": "Conserve la evidencia firmada y las aprobaciones con este informe. Los hashes de los "
+                  "artefactos; conserve la evidencia y los registros de aprobación junto a él.",
+        "footer_html": "Conserve la evidencia y los registros de aprobación con este informe. Los hashes de los "
                        "artefactos están en el expediente JSON.",
-        "scope_trusted": "aceptación de confianza", "scope_local": "comprobaciones locales; no es una aceptación autenticada",
+        "scope_local": "comprobaciones locales y una decisión humana registrada, no una garantía criptográfica",
         "scope_archived": "recibo histórico de aceptación; las aprobaciones no se revalidan tras el archivado",
         "channel": "canal", "channel_unrecorded": "no registrado", "code": "código", "approval_code": "Código de aprobación",
         "approval_code_hint": "Cuando la persona acepte este resultado, el asistente lo registra con "
@@ -188,18 +191,18 @@ STRINGS = {
     "pt": {
         "title": "Aceitação da entrega", "dossier": "DOSSIÊ DE ACEITAÇÃO DA ENTREGA", "status": "Estado",
         "accepted": "Aceita", "yes": "sim", "no": "não", "scope": "Escopo", "owner": "Responsável", "ticket": "Ticket",
-        "candidate": "Candidato", "content": "Conteúdo", "policy": "Política",
+        "candidate": "Candidato", "content": "Conteúdo",
         "criteria": "Critérios de aceitação", "requirement": "Requisito", "criterion": "Critério",
         "outcome": "Resultado", "tasks": "Tarefas", "verdict": "Veredito", "proof": "Prova", "tests": "testes",
-        "approvals": "Aprovações humanas", "no_approvals": "Sem aprovações autenticadas.", "expires": "expira",
+        "approvals": "Aprovações humanas", "no_approvals": "Sem aprovações registradas.",
         "checks": "Verificações e trabalho pendente", "all_passed": "Todas as verificações passaram.",
-        "evidence": "Evidência de verificação", "evidence_file": "evidência", "ci": "CI", "commands": "comandos",
+        "evidence": "Evidência de verificação", "evidence_file": "evidência", "commands": "comandos",
         "not_run": "não executado", "generated": "Gerado",
         "footer": "O dossiê descreve este candidato no momento indicado. Seu JSON contém os hashes dos artefatos; "
-                  "guarde a evidência assinada e as aprovações junto a ele.",
-        "footer_html": "Guarde a evidência assinada e as aprovações com este relatório. Os hashes dos artefatos "
+                  "guarde a evidência e os registros de aprovação junto a ele.",
+        "footer_html": "Guarde a evidência e os registros de aprovação com este relatório. Os hashes dos artefatos "
                        "estão no dossiê JSON.",
-        "scope_trusted": "aceitação confiável", "scope_local": "verificações locais; não é uma aceitação autenticada",
+        "scope_local": "verificações locais e uma decisão humana registrada, não uma garantia criptográfica",
         "scope_archived": "recibo histórico de aceitação; as aprovações não são revalidadas após o arquivamento",
         "channel": "canal", "channel_unrecorded": "não registrado", "code": "código", "approval_code": "Código de aprovação",
         "approval_code_hint": "Quando a pessoa aceitar este resultado, o assistente o registra com "

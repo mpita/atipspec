@@ -101,9 +101,7 @@ attributes them to the **integration branch**:
   so a CI checkout without `origin/HEAD` finds the same branch; declare
   `integration` when main has another name, since a CI checkout has no
   `origin/HEAD`; `status` and `audit` warn when `origin/HEAD` names such a
-  branch and `integration` is not set;
-- under a trust policy, only the policy's `integration`: `teams.json` is part
-  of the candidate and names nothing there.
+  branch and `integration` is not set.
 
 What main brought is what changed between the commit where the delivery's
 base meets main and the merge base of `HEAD` with main, as in the diff of a
@@ -146,9 +144,8 @@ an open delivery puts back what the integration branch changed, the
 acceptance of its result names the merge base its dossier shows those files
 against, so taking that branch in again afterwards voids it, even with the
 tree kept, as `git merge -s ours` keeps it. An archived delivery covers the
-files its dossier showed when it was delivered, as its receipt lists them
-(under a trust policy, as its dossier shows them at the commit it was
-delivered from), not what a dossier would show at the head, nor a file the
+files its dossier showed when it was delivered, as its receipt lists them,
+not what a dossier would show at the head, nor a file the
 target branch changed after the commit that archived it: keeping the
 delivered code, the branch takes that change back. The accepted
 risk: a change main made outside a delivery, such as a hotfix, counts as
@@ -157,14 +154,11 @@ entered main, in its own pull request, whose `merge-check` blocks code
 outside any delivery unless `exempt_paths` on main exempts it. A file that a delivery archived earlier in the same
 branch changed, and main changed too, no longer matches what main holds once
 the branch takes main in, so it counts as the open delivery's change, outside
-its scope included: one delivery per branch avoids it. In local mode the ref
-and the receipts of the deliveries archived in the branch are local files
-that could be moved or written, and a receipt written by hand and committed
-vouches for the requirements its spec lists, and covers the files it lists,
-as one `deliver` wrote would: this detects drift. A trust policy authenticates in `merge-check`, whose ref
-the protected worker fetches: it checks each delivery archived in the branch
-again where it was delivered from and takes the requirements only of those
-it authenticates; `check` reads the receipts as committed.
+its scope included: one delivery per branch avoids it. The ref and the
+receipts of the deliveries archived in the branch are local files that could
+be moved or written, and a receipt written by hand and committed vouches for
+the requirements its spec lists, and covers the files it lists, as one
+`deliver` wrote would: this detects drift, it does not authenticate.
 
 A merge with conflicts that is not committed yet counts as the delivery's
 change until the merge commit: the attribution reads `HEAD`. Two deliveries
@@ -195,8 +189,7 @@ append; keep both blocks when resolving.
 | `ticket_url` | an https address with `{ticket}` where a ticket key or issue number goes |
 
 A guided proposal's approval hashes only the owners of its capability and
-`integration`, under a trust policy too; editing the other keys voids no
-approval.
+`integration`; editing the other keys voids no approval.
 
 ## The board: `atipspec team`
 
@@ -229,13 +222,97 @@ ticket written before 0.3.0 is shown as it is, without a link.
 
 ## Pull requests
 
-`github-local.yml` and `gitlab-local.yml` from `atipspec enterprise-init` run
-`merge-check` as the pull request's check; its job summary lists each delivery
-the branch touches with its state and ticket. When the user asks the agent to
-open a pull request, the agent puts the delivery's ticket and the output of
-`atipspec report <slug> --format markdown` in its description. In local mode
-an accepted receipt is not authenticated: the check confirms that the branch
-matches what was accepted, not who accepted it.
+Make `atipspec merge-check --base <target>` the pull request's check, a job
+required on the target branch. It fails while a delivery the branch touches
+is a draft or not accepted, when the code at the head differs from the code a
+receipt accepted, when the branch rewrites an earlier archive, changes a
+living spec outside `deliver`, changes the accepted contract without its new
+acceptance, or changes code outside `.atipspec/` that no delivery of the
+branch changed after its base commit, such as code committed before
+`atipspec new`, unless `exempt_paths` in the target branch's `config.yaml`
+exempts those files (see the [CLI reference](reference/cli.md#atipspec-merge-check)).
+It fails too while `.atipspec/framework/` is not what the pinned version
+installs, since every phase prints those rules and workflows to the agent:
+run `atipspec install --update` with that version. It warns, without
+blocking, when the branch relaxes a policy of `config.yaml` against the
+target branch, or changes `overview.md`, `glossary.md`, a decision,
+`adapter.json` or `teams.json`.
+
+The job:
+
+- checks out the branch head, not the provider's synthetic merge commit,
+  with full history, and the target branch; nothing may write into the
+  checkout before `merge-check`, which judges the committed head;
+- installs a pinned AtipSpec from outside the checkout and runs it with
+  `python -I`, so a `pip/` package or a wheel the branch commits is never
+  loaded;
+- runs no command from the candidate and needs no credentials; the project's
+  tests run in their own job;
+- with `--format markdown`, writes the result to the job summary: a table of
+  the deliveries the branch touches with their state and ticket, then the
+  checks.
+
+```sh
+python -I -m atipspec merge-check --base origin/main --format markdown
+```
+
+When the user asks the agent to open a pull request, the agent puts the
+delivery's ticket and the output of `atipspec report <slug> --format markdown`
+in its description. A receipt is not authenticated: the check shows that the
+branch matches what was accepted and how each approval was recorded (its
+channel), not who gave it.
+
+The provider runs the workflow the branch carries, so a branch can rewrite or
+remove the check. Require it from outside the candidate: on GitHub, a ruleset
+that requires the workflow from a protected repository, or CODEOWNERS on
+`.github/workflows/` with required code owner review; on GitLab, a pipeline
+execution policy or a compliance pipeline. Locally, Claude Code asks before
+its edit tools change `.github/workflows/**`, `.gitlab-ci.yml` or its own
+settings (see [approval permission
+rules](clients.md#approval-permission-rules)); that is no control over the
+branch.
+
+### Files that need no delivery
+
+`exempt_paths` on the target branch lets a branch change the files it matches
+with no delivery and no acceptance at all. Keep it to files that need none,
+such as documentation, and review a change to it as a change to the CI: it
+exempts nothing until it is merged into the target branch, and `merge-check`
+warns on the branch that changes it. Which files need no delivery is the
+user's decision: the installed rules tell the agent to change `exempt_paths`
+only when the user asks. No approval hashes it, so setting it on main sends
+no open delivery's proposal back to draft; a branch that takes it in verifies
+and reviews again, as after any change of the tree.
+
+A list to start from, for the user to adapt. Each entry is code that no human
+approves in a delivery: a branch changes the files it matches with no
+delivery at all.
+
+```yaml
+exempt_paths:
+  - "docs/**"
+  - "README.md"
+  - "CHANGELOG.md"
+  - "LICENSE"
+  - "package-lock.json"
+  - "uv.lock"
+```
+
+Documentation and lockfiles are the usual candidates. A lockfile sets the
+versions of the dependencies the code runs with: exempt it only where
+something else reviews dependency updates, such as a required review of the
+update bot's pull requests. Never list code, tests, `.github/**`, `.claude/**`
+or files the agent reads as instructions, such as `AGENTS.md` or `CLAUDE.md`;
+a broad glob such as `**/*.md` matches those too.
+
+The file that adds the job is code outside `.atipspec/` too, and no delivery
+covers it: the pull request that adds it fails its own `merge-check` while
+the target branch has no `exempt_paths` yet, so merge it before you require
+the job. A later change to that file, such as a new pin of AtipSpec, fails
+the same way: make it in a delivery or, if the user decides it needs none,
+list that file alone in `exempt_paths` on the target branch first, under the
+owners that review the CI; `.github/**` would let a branch change every
+workflow with no delivery.
 
 ## Overlaps
 
@@ -329,5 +406,4 @@ max_age_hours: 8        # check and status warn when a delivery has been open lo
 
 The two stop points, the proposal and the result, stay in every project: the
 dials change what the gate asks between them. A regulated project adds
-`require_proof: true`, `require_isolated_review: true`, a low budget and, for
-authenticated approvals, `trust: required` with an external policy.
+`require_proof: true`, `require_isolated_review: true` and a low budget.

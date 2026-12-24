@@ -12,9 +12,8 @@ Code ask the human before this command, in a session opened at the project
 root) or `assistant` (nothing asked the human). What it does not guarantee: who
 approved, that the session loaded the rules, that a person typed at the
 terminal, or that the client saw this command line rather than a script that
-runs it. Agent markers can only lower the channel.
-Trusted acceptance (signed approvals under an external policy) is the
-authenticated form; the gate ignores these records when a policy is set.
+runs it. Agent markers can only lower the channel. An acceptance is the
+human's decision, recorded; it is not a cryptographic guarantee.
 """
 from __future__ import annotations
 
@@ -289,18 +288,11 @@ def guided_refusal(slug: str) -> str:
             f"`atipspec accept {slug} proposal --code <code>`")
 
 
-def trusted_refusal() -> str:
-    return ("this project requires trusted approval (`trust: required` in .atipspec/config.yaml), so local "
-            "acceptance is disabled: approvers sign with `atipspec approve` under the organization's policy")
-
-
 def approval_problems(project: Project, slug: str, phase: str, report=None) -> list[str]:
     """Why `atipspec accept <slug> <phase>` would refuse now; empty when it
     would record. `proposal` shows a code only when this is empty, and passes
     the pre-approval check it already ran as `report`."""
     from .check import check_delivery
-    if project.trust_required:
-        return [trusted_refusal()]
     spec = load_spec(project, slug)
     if phase in ("spec", "plan") and spec.meta.get("schema") == 2:
         return [guided_refusal(slug)]
@@ -311,9 +303,6 @@ def approval_problems(project: Project, slug: str, phase: str, report=None) -> l
             problems.append("resolve the open questions before approving the proposal")
         return list(dict.fromkeys(problems))
     if phase == "result":
-        from .trust import selected_policy
-        if selected_policy(project) is not None:
-            return ["this project selects a trust policy; use its authenticated acceptance procedure"]
         report = check_delivery(project, slug)
         return [] if report.ok else [report.render()]
     if phase == "spec":

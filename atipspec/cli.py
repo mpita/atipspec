@@ -3,22 +3,54 @@ from __future__ import annotations
 
 import argparse
 import io
-from pathlib import Path
 import sys
+from pathlib import Path
 
 from . import __version__
 from .errors import AtipSpecError
 
 
+# What `--help` shows; `help --all` shows every command, and what no group names is maintenance.
+DAILY = ("init", "status", "tasks", "task", "search", "impact", "finish", "resume", "checkpoint", "approve", "monitor",
+         "doctor")
+GROUPS = {
+    "Guided delivery": ("new", "explore", "spec", "fix", "plan", "build", "task-done", "review", "proposal", "accept",
+                        "check", "verify", "report", "deliver", "merge-check", "ship", "run", "contract", "contract-pin",
+                        "decision", "initiative", "context", "ids", "spec-bind", "migrate", "team"),
+    "Integration": ("install", "connect", "disconnect", "hook", "adapter"),
+}
+
+
+def all_commands(commands: argparse._SubParsersAction) -> str:
+    texts = commands.described
+    named = {*DAILY, *(name for group in GROUPS.values() for name in group)}
+    groups = {"Daily": DAILY, **GROUPS, "Maintenance": [name for name in texts if name not in named]}
+    return "\n\n".join("\n".join([title + ":", *(f"  {name:14}{texts[name]}" for name in names)])
+                       for title, names in groups.items()) + "\n\nOne command: atipspec <command> --help"
+
+
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="atipspec", description="Spec-driven delivery with a deterministic gate.")
+    from .harness.cli import register
+    parser = argparse.ArgumentParser(prog="atipspec", description="Local agent workspace and guided delivery.",
+                                     epilog="All commands: atipspec help --all")
     parser.add_argument("--version", action="version", version=f"AtipSpec v{__version__}")
     commands = parser.add_subparsers(dest="command", metavar="<command>")
+    register(commands)
+    # Without a help text of its own, it is not listed among the commands.
+    commands.add_parser("help", description="show the daily commands, or all of them").add_argument(
+        "--all", action="store_true", help="every command, by group")
 
-    init = commands.add_parser("init", help="initialize .atipspec/ here, or manage it when it already exists")
-    init.add_argument("--client", action="append", help="client skill to install (repeatable); asks when omitted")
-    init.add_argument("--name", help="project name; skips the prompt")
-    init.add_argument("--language", help="output language; skips the prompt")
+    init = commands.add_parser(
+        "init", help="set up this project for your coding assistant",
+        description="Set up this project for your coding assistant. Without options, daily work: the workspace, and "
+                    "the hooks and the skill of each client on PATH. --client, --name and --language set up guided "
+                    "delivery, like --guided.")
+    init.add_argument("--guided", action="store_true", help="set up guided delivery instead")
+    init.add_argument("--client", action="append",
+                      help="guided delivery: client skill to install (repeatable); asks when omitted")
+    init.add_argument("--name", help="guided delivery: project name; skips the prompt")
+    init.add_argument("--language", help="guided delivery: output language; skips the prompt")
+    init.add_argument("--workspace", action="store_true", help="initialize just the local workspace")
 
     install = commands.add_parser("install", help="install the framework and client skills in an initialized project")
     install.add_argument("--client", action="append", help="client id (repeatable); asks when omitted")
@@ -89,6 +121,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     status = commands.add_parser("status", help="derived state of the project, or one delivery in detail")
     status.add_argument("slug", nargs="?")
+    status.add_argument("--workspace", action="store_true")
     status.add_argument("--format", choices=("text", "json", "markdown"), default="text",
                         help="json for scripts, markdown for a pull request or a job summary")
 
@@ -97,12 +130,18 @@ def build_parser() -> argparse.ArgumentParser:
 
     verify = commands.add_parser("verify", help="run the plan's Verify commands and write evidence; a Report is deleted "
                                                "first and must be written again by the commands")
-    verify.add_argument("slug")
+    verify.add_argument("slug", nargs="?")
+    verify.add_argument("--report", action="append", default=[], help="workspace JUnit report")
     verify.add_argument("--task", action="append", help="task id, e.g. T1 (repeatable; default all)")
     verify.add_argument("--timeout", type=int, default=1800, help="seconds per command (default 1800)")
 
     context = commands.add_parser("context", help="print the context a delivery needs, within the budget")
     context.add_argument("slug")
+    context.add_argument("--workspace", action="store_true", help="interpret the argument as a workspace goal")
+    context.add_argument("--ref", action="append", default=[])
+    context.add_argument("--budget", type=int)
+    context.add_argument("--depth", type=int, default=1)
+    context.add_argument("--history", action="store_true")
     context.add_argument("--out", help="write the context to this file instead of stdout")
     context.add_argument("--summary", action="store_true", help="print only the size summary")
     context.add_argument("--role", choices=("guide", "analyst", "designer", "tester", "implementer", "reviewer"))
@@ -135,8 +174,16 @@ def build_parser() -> argparse.ArgumentParser:
     review = commands.add_parser("review", help="enter the review phase: write the packet for a reviewer in an isolated "
                                                "session; each changed candidate counts a review, passed or not, and "
                                                "once review_rounds reviews are counted it refuses another")
-    review.add_argument("slug")
+    review.add_argument("slug", nargs="?")
     review.add_argument("--out", help="packet path (default .atipspec/tmp/<slug>-review-packet.md)")
+    review.add_argument("--task", nargs="?", const="", metavar="ID", help="the change of a workspace task: writes what a new "
+                        "agent reviews, or records its result (without an ID, the task of this session)")
+    review.add_argument("--security", action="store_true", help="with --task: the security review")
+    review.add_argument("--passed", action="store_true", help="with --task: it found nothing to fix")
+    review.add_argument("--finding", action="append", dest="findings", default=[], metavar="TEXT",
+                        help="with --task: something to fix, as FILE:LINE and what fails; the work is open again")
+    review.add_argument("--minor", action="append", default=[], metavar="TEXT", help="with --task: a note that stops nothing")
+    review.add_argument("--note", help="with --task --passed: why the earlier findings are not real")
     commands.add_parser("contract", help="enter the contract phase: define or change the architecture contract")
     ship = commands.add_parser("ship", help="ship mode: name the next phase a delivery can enter")
     ship.add_argument("slug")
@@ -152,54 +199,17 @@ def build_parser() -> argparse.ArgumentParser:
                                                      "base with HEAD; its config.yaml names exempt_paths")
     merge.add_argument("--format", choices=("text", "markdown"), default="text", help="markdown for a CI job summary")
 
-    for command in (check, verify, deliver, merge):
-        command.add_argument("--policy", help="external, organization-controlled trust policy TOML")
-        command.add_argument("--policy-sha256", help="protected expected policy digest")
-        command.add_argument("--number", type=int, help="pull request number, for a policy in provider mode (or ATIPSPEC_PR_NUMBER)")
     check.add_argument("--json", action="store_true", help="machine-readable gate result")
-
-    approval = commands.add_parser("approve", help="sign a human approval from an enrolled identity")
-    approval.add_argument("slug")
-    approval.add_argument("phase", help="spec, plan, acceptance, exception:F1 or decision:DEC-001")
-    approval.add_argument("--identity", required=True)
-    approval.add_argument("--key", required=True)
-    approval.add_argument("--expires", help="future ISO timestamp; required for risk exceptions")
-    approval.add_argument("--owner", help="spec only, and required there: the delivery owner you confirm, as spec.md "
-                                          "declares it; the owner cannot approve later phases")
-
-    sync = commands.add_parser("sync-approvals", help="collect existing human PR/MR approvals (read-only API)")
-    sync.add_argument("slug")
-    sync.add_argument("phase")
-    sync.add_argument("--number", type=int, required=True, help="PR or MR number")
-    sync.add_argument("--identity", required=True, help="enrolled collector service identity")
-    sync.add_argument("--key", required=True)
-    sync.add_argument("--expires")
-
-    subject = commands.add_parser("approval-subject", help="show the exact content digest and provider approval marker")
-    subject.add_argument("slug")
-    subject.add_argument("phase")
-
-    attest = commands.add_parser("attest", help="sign evidence collected by a protected CI producer")
-    attest.add_argument("slug")
-    attest.add_argument("--identity", required=True)
-    attest.add_argument("--key", required=True)
-    attest.add_argument("--run-url", required=True)
 
     report = commands.add_parser("report", help="export acceptance dossier: traceability matrix, review, changed files "
                                                "and the diff from the base commit")
     report.add_argument("slug")
     report.add_argument("--format", choices=("json", "markdown", "html"), default="markdown")
     report.add_argument("--out")
-    for command in (approval, sync, attest, report):
-        command.add_argument("--policy")
-        command.add_argument("--policy-sha256")
-    report.add_argument("--number", type=int, help="pull request number, for a policy in provider mode")
 
     ids = commands.add_parser("ids", help="generate an unused ID prefix for a delivery's requirements and criteria")
     ids.add_argument("capability")
     ids.add_argument("--legacy", action="store_true", help="show local numeric counters for an existing sequential workflow")
-    enterprise = commands.add_parser("enterprise-init", help="write trust policy, CI examples and adoption guide")
-    enterprise.add_argument("--out", default=".atipspec/enterprise")
 
     pilot = commands.add_parser("pilot", help="prepare and measure a real-world comparison")
     pilot_commands = pilot.add_subparsers(dest="pilot_command", required=True)
@@ -222,10 +232,25 @@ def build_parser() -> argparse.ArgumentParser:
 
     commands.add_parser("audit", help="check the whole repository against the contract and the living documents")
     commands.add_parser("curate", help="enter the curate phase: regenerate the overview index and report document sizes")
+    commands.described = {action.dest: action.help for action in commands._choices_actions}
+    listed = {action.dest: action for action in commands._choices_actions}
+    commands._choices_actions[:] = [listed[name] for name in DAILY]
+    parser.commands = commands
     return parser
 
 
 def run(args: argparse.Namespace) -> int:
+    if hasattr(args, "operation"):
+        from .harness.cli import run as run_workspace
+        return run_workspace(args)
+
+    if args.command in ("status", "verify", "review", "context", "init"):
+        from .harness.cli import compatible
+
+        outcome = compatible(args)
+        if outcome is not None:
+            return outcome
+
     from .install import CLIENT_PATHS, init_project, install_clients
     from .project import Project
 
@@ -236,35 +261,14 @@ def run(args: argparse.Namespace) -> int:
         init_project(Path.cwd(), clients=args.client, name=args.name, language=args.language)
         return 0
     project = Project.find()
-    from .trust import selected_policy
-    policy = selected_policy(project, getattr(args, "policy", None), getattr(args, "policy_sha256", None),
-                             getattr(args, "number", None) if args.command in ("check", "verify", "deliver", "report", "merge-check") else None)
-    if args.command in ("approve", "attest", "sync-approvals") and policy is None:
-        raise AtipSpecError("This operation requires --policy pointing outside the candidate repository")
-    if args.command == "approval-subject":
-        from .trust import subject
-        from .providers import marker
-        print(marker(args.slug, args.phase, subject(project, args.slug, args.phase, policy=policy),
-                     project.git.head()))
-        return 0
-    if args.command == "approve":
-        from .trust import approve
-        print(approve(project, args.slug, args.phase, args.identity, Path(args.key), policy, expires=args.expires,
-                      owner=args.owner))
-        return 0
-    if args.command == "sync-approvals":
-        from .providers import sync_approvals
-        for path in sync_approvals(project, args.slug, args.phase, policy, args.number, args.identity, Path(args.key), args.expires):
-            print(path)
-        return 0
-    if args.command == "attest":
-        from .assurance import attest
-        for path in attest(project, args.slug, policy, args.identity, Path(args.key), args.run_url):
-            print(path)
-        return 0
+    if args.command in ("check", "accept", "deliver", "merge-check"):
+        # Legacy `trust: required` (isolated in legacy.py): never accept or integrate under a removed guarantee.
+        from .legacy import refuse_required
+
+        refuse_required(project.config)
     if args.command == "report":
         from .reporting import get_report, render_report
-        content = render_report(get_report(project, args.slug, policy), args.format)
+        content = render_report(get_report(project, args.slug), args.format)
         if args.out:
             target = Path(args.out).resolve()
             safe = project.tmp.resolve()
@@ -287,14 +291,10 @@ def run(args: argparse.Namespace) -> int:
             print(f"{args.capability}/{req} {args.capability}/{ac}")
             print("Number further requirements and criteria of this delivery with the same prefix: -002, -003.")
         return 0
-    if args.command == "enterprise-init":
-        from .enterprise import scaffold
-        for path in scaffold(Path(args.out)):
-            print(path)
-        return 0
     if args.command == "pilot":
-        from . import pilot
         import json
+
+        from . import pilot
         if args.pilot_command == "init":
             print(pilot.initialize(project, args.name))
         elif args.pilot_command == "report":
@@ -361,13 +361,15 @@ def run(args: argparse.Namespace) -> int:
         print(render_contract_proposal(project) if args.slug == "contract" else render_proposal(project, args.slug), end="")
         return 0
     if args.command == "adapter":
-        from .adapter import CommandAdapter
         import json
+
+        from .adapter import CommandAdapter
         print(json.dumps(CommandAdapter.load(project).capabilities(), indent=2))
         return 0
     if args.command == "team":
-        from .teams import board
         import json
+
+        from .teams import board
         data = board(project, fetch=args.fetch)
         for warning in data["warnings"]:
             print(f"warning: {warning}", file=sys.stderr)
@@ -388,8 +390,9 @@ def run(args: argparse.Namespace) -> int:
         print(pin_contract(project, args.slug, args.name, args.repository, args.ref, args.path))
         return 0
     if args.command == "run":
-        from .runner import run_delivery
         import json
+
+        from .runner import run_delivery
         state = run_delivery(project, args.slug, resume=args.resume, retry_interrupted=args.retry_interrupted,
                              budget=args.budget, timeout=args.timeout, max_rounds=args.max_rounds)
         print(json.dumps(state, indent=2, ensure_ascii=False))
@@ -418,7 +421,7 @@ def run(args: argparse.Namespace) -> int:
         return 0
     if args.command == "check":
         from .check import check_delivery
-        report = check_delivery(project, args.slug, policy=policy)
+        report = check_delivery(project, args.slug)
         if args.json:
             import json
             from dataclasses import asdict
@@ -428,9 +431,6 @@ def run(args: argparse.Namespace) -> int:
         return report.exit_code
     if args.command == "verify":
         from .verify import verify_delivery
-        if policy:
-            from .assurance import require_preflight
-            require_preflight(project, args.slug, policy)
         return verify_delivery(project, args.slug, args.task, args.timeout)
     if args.command == "context":
         from .context import build_context, render_context
@@ -446,8 +446,16 @@ def run(args: argparse.Namespace) -> int:
             print(summary)
         return 0
     if args.command == "accept":
-        from .accept import (accept_contract, accept_plan, accept_spec, accept_proposal, accept_result, channel_text,
-                             read_contract_record, read_record)
+        from .accept import (
+            accept_contract,
+            accept_plan,
+            accept_proposal,
+            accept_result,
+            accept_spec,
+            channel_text,
+            read_contract_record,
+            read_record,
+        )
         if args.slug == "contract" and args.phase is None:
             from .accept import approvals_reset_by_contract, is_current
             reset = approvals_reset_by_contract(project)
@@ -501,7 +509,7 @@ def run(args: argparse.Namespace) -> int:
         return 0
     if args.command == "deliver":
         from .deliver import deliver
-        living, target = deliver(project, args.slug, policy=policy)
+        living, target = deliver(project, args.slug)
         print(f"AtipSpec: merged into {project.rel(living)} and moved to {project.rel(target)}/")
         print("Result archived. Commit, merge and deployment follow the repository's explicit policy.")
         print("Before merging, `atipspec merge-check --base <target branch>` confirms the branch still matches this "
@@ -510,7 +518,7 @@ def run(args: argparse.Namespace) -> int:
         return 0
     if args.command == "merge-check":
         from .merge import merge_check, render_markdown
-        report = merge_check(project, args.base, policy=policy)
+        report = merge_check(project, args.base)
         print(render_markdown(report) if args.format == "markdown" else report.render(next_action=False) + "\n", end="")
         return 1 if report.errors else 0
     if args.command == "audit":
@@ -530,11 +538,16 @@ def run(args: argparse.Namespace) -> int:
 
 
 def print_channel_note(project, record: dict) -> None:
-    from .install import CLIENTS, installed_clients, permission_overrides, permission_rules_state
+    from .install import (
+        CLIENTS,
+        installed_clients,
+        permission_overrides,
+        permission_rules_state,
+    )
     if record.get("channel") == "client-permission":
         print(f"note: channel client-permission: Claude Code's rules are in this project, and Claude Code applies "
-              f"them only in a session opened in {project.root}, where .claude/settings.json is; the record cannot "
-              "show who approved, and an external trust policy authenticates approvals")
+              f"them only in a session opened in {project.root}, where .claude/settings.json is; the record shows "
+              "how the command ran, not who approved")
     if record.get("channel") != "assistant":
         return
     installed = installed_clients(project.root)
@@ -551,7 +564,7 @@ def print_channel_note(project, record: dict) -> None:
         advice = ((f"{clients}: AtipSpec installs no permission rules for them" if clients
                    else "no client is installed here") + "; `atipspec install --client claude` adds Claude Code's")
     print("warning: channel assistant: no client permission rule asked the human before this command, so the "
-          f"record shows only that the assistant ran it. {advice}; an external trust policy authenticates approvals")
+          f"record shows only that the assistant ran it. {advice}")
 
 
 def _utf8_output() -> None:
@@ -567,8 +580,11 @@ def main(argv: list[str] | None = None) -> int:
     _utf8_output()
     parser = build_parser()
     args = parser.parse_args(argv)
-    if args.command is None:
-        parser.print_help()
+    if args.command in (None, "help"):
+        if getattr(args, "all", False):
+            print(all_commands(parser.commands))
+        else:
+            parser.print_help()
         return 0
     try:
         return run(args)

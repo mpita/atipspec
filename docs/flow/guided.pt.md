@@ -2,8 +2,7 @@
 
 Esta página acompanha uma mudança do pedido até o archive: quem faz o quê,
 qual comando o assistente executa, o que a CLI verifica e quais arquivos cada
-passo escreve. Os [primeiros passos](../getting-started/quick-start.md) são a
-versão curta, do seu lado da conversa.
+passo escreve.
 
 ## O que é uma entrega guiada
 
@@ -303,9 +302,6 @@ e do git:
 | `accepted` | a aceitação do resultado atual está registrada; `deliver` pode rodar |
 | `delivered` | mesclada na spec viva e arquivada |
 
-Sob uma política de confiança externa, `verified` substitui `checked` e
-`accepted`.
-
 ## Modo ship e o executor
 
 `/atipspec-ship <slug>` mantém uma única conversa: `atipspec ship <slug>`
@@ -315,15 +311,6 @@ diante de um bloqueio. `atipspec run <slug>` executa uma entrega aprovada por
 meio de um adaptador de processos configurado, com checkpoints e orçamentos;
 ele nunca aceita nada. Veja o [adaptador de
 execução](../reference/execution-adapter.md).
-
-## Com uma política de confiança externa
-
-Uma organização que precisa de aprovações autenticadas adiciona uma política
-de confiança externa. O portão então ignora os registros locais e exige
-aprovações assinadas de produto, engenharia e QA e evidência de CI atestada;
-o sucesso é `verified`, e `deliver` o exige. Com `trust: required` em
-`config.yaml`, a aceitação local é desativada. Veja
-[aceitação empresarial](../enterprise.md).
 
 ## O que é registrado onde
 

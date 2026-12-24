@@ -8,7 +8,7 @@ feature delivery: a change needs a decision the user accepts.
 
 ## When
 
-Right after `atipspec init`, and whenever a delivery needs something outside
+Right after `atipspec init --guided`, and whenever a delivery needs something outside
 the contract. Legacy deliveries, fixes created before 0.3.0 included, require an
 accepted contract before `atipspec fix` or `atipspec spec`; for guided
 deliveries, fixes included, `check` warns until it is.

@@ -15,7 +15,7 @@ session: <isolated, only when this session never saw the author's conversation; 
 ## Findings
 
 - F1 [blocker]: <regression, spec conflict or unmet requirement not tied to one criterion>
-- F2 [major]: <should be fixed before archive; only a risk exception under a trust policy defers it>
+- F2 [major]: <must be fixed before archive; it cannot be deferred>
 - F3 [minor]: <worth noting; does not block>
 
 ## Notes

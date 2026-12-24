@@ -1,5 +1,105 @@
 # Release history
 
+## 0.5.0rc1 — Daily work with your assistant
+
+Release candidate. Daily work was tested on Linux and macOS with simulated clients; sessions with the real Claude Code and
+Codex are still to be repeated before 0.5.0. There was no 0.4 release.
+
+AtipSpec now also follows daily work in Claude Code and Codex: you talk, it
+asks you about what is risky and says what was checked before calling something finished. Guided delivery stays,
+without signatures.
+
+### Updating from 0.3.x
+
+Do this in order:
+
+1. **Deliver what is already accepted.** The framework files change in step 5, so the evidence and the review of
+   open deliveries become stale, and so does a result that was accepted and not delivered.
+2. **Take the signatures out of your CI.** `sync-approvals`, `approval-subject`, `attest`, `enterprise-init` and the
+   options `--policy`, `--policy-sha256` and `--number` are gone, and a command that uses them fails.
+   `ATIPSPEC_TRUST_POLICY`, `ATIPSPEC_POLICY_SHA256` and `ATIPSPEC_PR_NUMBER` do nothing. Keep `check` and
+   `merge-check` as gates, and approve with `accept`.
+3. **Install this version.**
+4. **Delete the `trust` line of `.atipspec/config.yaml`.** With `trust: required`, `check`, `accept`, `deliver` and
+   `merge-check` stop until you delete it. `trust: optional` does nothing.
+5. **Run `atipspec install --update` in each guided project.** Until then `audit`, `check` and `merge-check` fail. It
+   replaces the framework and skill files that you customized: look at them first.
+6. **Review your scripts.** Two commands mean something else:
+   - `atipspec init` alone prepares daily work. For a guided project use `atipspec init --guided`, or give `--client`,
+     `--name` or `--language` as before. A project that has `.atipspec/config.yaml` stays guided.
+   - `atipspec approve` no longer signs a phase: it answers a question of daily work.
+
+Daily work is optional in a guided project: `atipspec init --workspace`, then `atipspec connect claude --probe` (or
+`codex`). It needs Claude Code 2.1.295 or Codex 0.173.0, or newer, on Linux or macOS.
+
+### If you used a development build (0.4.0rc1)
+
+- **These print a short text, also through a pipe; add `--json` for the record:** `tasks`, `task …`, `finish`, `search`,
+  `impact`, `workspace status`, `workspace register`, `doctor`, `approvals`, `agents`, `index`, `sync`, `begin`,
+  `checkpoint`, `resume`, `connect` and `disconnect`. `status` takes `--format json`.
+- The text of `finish` no longer has the ID of its evidence: `--json` does.
+- `init` alone no longer creates a guided project, as above.
+- What a person accepted has the status `ACCEPTED` in `checks` and `quality`, where it used to say `PASSED`.
+- Hooks that named a program in a folder with spaces are updated in place, instead of getting a second copy.
+- The index is made again on first use. Tasks and approvals stay; work in progress may ask for a decision once.
+
+### Daily work
+
+- **One install.** `atipspec init` adds hooks, a short block in `CLAUDE.md` / `AGENTS.md` and one skill, and asks
+  nothing. `atipspec disconnect` removes what it wrote and keeps what you added. The MCP server is optional:
+  `atipspec connect`.
+- **Small things stay small.** Questions and reads open no task. The first edit does, and `finish` closes it.
+- **Features start from a page.** One specification per capability in `.atipspec/specs/`. You agree it once in your
+  client, and again only for what changes in it. A page left half done is named at every `finish`.
+- **Tests first.** Each new criterion needs a test seen failing and then passing. `approve --no-tdd` lifts it for one task,
+  and `"tdd": false` in `workspace.json` for the project.
+- **Review by another agent.** `review --task` prepares what to read and records the result for that content;
+  `--security` when access, data, external input or secrets change.
+- **Go on anywhere.** `checkpoint` and `resume` carry the work to another session, from Claude Code to Codex or back.
+
+### What you are asked
+
+- **By risk.** Reading, ordinary edits and tests ask nothing. Deleting, publishing, deploying, `git push` or changing who
+  has access do. Reading a file with credentials by its name is refused.
+- **In the chat.** Your client shows the question; you can also run `atipspec approve` in your terminal. A yes covers that
+  exact action on what there is then. It holds while a server or you go on writing, and not after anything else that the
+  assistant does. `"approvals": "all"` asks once for every task.
+- **Not a security boundary.** [What it does not guarantee](docs/limits.md) lists what runs without a question.
+
+### What `finish` says
+
+- **What was checked, apart from what was accepted.** What you accept without a check is never listed as checked: it says
+  `Accepted by a person`, or `Accepted by a person without a review` when nobody reviewed the security.
+- **Weaker tests.** It compares each test with what there was before: removed, skipped, with fewer assertions or another
+  expected value. In Python, JavaScript and TypeScript one by one; in Go, Java, Kotlin, C#, PHP, Ruby and Rust by their
+  lines. A file that could not be compared is named, and then the check is never `PASSED`.
+- **Old reports do not count.** A JUnit report must be newer than the last change, and a failed test is never accepted.
+- **What others change is not yours.** What a `git pull` brings does not count against your task. What you or a program
+  change while a task is open is named, and asked only if it deletes a file, weakens a test or touches access or
+  infrastructure.
+- **A broken file stops only itself.** An unresolved Git conflict, a requirement written twice or a file that cannot be
+  read is named, and the rest goes on. The work that changes it is not checked until it is fixed.
+- **Rules that cannot be read still hold.** They are taken from the index or from the last commits of the file. If they
+  are in neither, a person decides on every change, and the question names the file. A broken `workspace.json` or
+  `local.json` stops everything and says so. What a rule forbids is never asked.
+
+### Finding code
+
+- `search` says where each thing is and who uses it; `impact` says what a change of a file touches and its tests. A session
+  starts with a short map of the project.
+- Several repositories: declared dependencies, and contracts from OpenAPI 3.0 and 3.1 (YAML needs `atipspec[openapi]`).
+  `workspace share` lets a team version the configuration while each person keeps their own folders.
+
+### Board
+
+- `atipspec monitor --web` shows, only on your machine, what waits for you, the stage of each task, its criteria and its
+  checks. It only reads.
+
+### Guided delivery
+
+- `accept` is the only approval, and it keeps the way in which it was given. A blocker or major finding of a review is
+  always fixed: the signed exception that deferred one is gone.
+
 ## 0.3.1 — Windows
 
 - `atipspec migrate --apply` works on Windows: it takes the checkout lock with

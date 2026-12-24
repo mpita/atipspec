@@ -85,13 +85,13 @@ las mismas.
 | El resultado | `accept <slug> result --code <code>` | lo mismo |
 
 `atipspec proposal <slug>` en una entrega antigua presenta la aprobación que
-sigue pendiente, con su código y el comando `accept` que la registra, o dice
+sigue pendiente, con su código y la orden `accept` que la registra, o dice
 que no hay ninguna: la spec hasta que se acepta, y después el plan cuando
 `approve_plan` lo pide. Una funcionalidad cuya spec y cuyo plan están listos
 se presenta como una sola propuesta, y `accept <slug> proposal` con ese
 código registra la spec y el plan juntos; un fix solo presenta su
 spec. Un código registra solo la fase con la que la vista lo mostró, así que
-ejecuta el comando que imprime la vista. La aprobación de la spec hashea
+ejecuta la orden que imprime la vista. La aprobación de la spec hashea
 `spec.md` y `contract.md`; la aprobación del plan añade `plan.md` entero, así
 que cualquier edición del plan, una tarea nueva incluida, la vuelve a pedir.
 `review_rounds` se reinicia con cada nueva aprobación de la spec; ninguna
@@ -101,12 +101,12 @@ se rechazan en las entregas guiadas.
 ## Finalización de tareas
 
 Una tarea está completa cuando `atipspec task-done <slug> Tn --note "..."` la
-registra, o cuando un commit de la branch desde la base lleva el marcador
+registra, o cuando un commit de la rama desde la base lleva el marcador
 `[<slug>:Tn]` (varios ids pueden compartir uno, `[password-reset:T1,T2]`).
 Las entregas guiadas ignoran los marcadores de commit. Un plan antiguo no
 tiene `## Final verification` salvo que alguien la añada: `verify` ejecuta
-los comandos de Verify de cada tarea, y todo `require-command` del contrato
-debe aparecer en uno de ellos.
+las órdenes de Verify de cada tarea, y todo `require-command` del contrato
+debe aparecer en una de ellas.
 
 ## IDs
 

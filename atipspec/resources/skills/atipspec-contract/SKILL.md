@@ -1,6 +1,6 @@
 ---
 name: atipspec-contract
-description: AtipSpec phase contract. Use right after atipspec init, to define or change the architecture contract, its machine-checked rules and the decisions behind it.
+description: AtipSpec phase contract. Use right after atipspec init --guided, to define or change the architecture contract, its machine-checked rules and the decisions behind it.
 ---
 
 # Phase contract

@@ -2,11 +2,11 @@
 
 Nueve fases. Siete forman el camino de una entrega, con `fix` como el camino
 corto para un defecto; dos son transversales. Cada fase tiene una palabra, y
-esa palabra es el comando del CLI, el fichero de workflow y el skill. Invocas
-una fase con su skill; el skill ejecuta el comando de la fase; el comando se
+esa palabra es la orden del CLI, el archivo de workflow y el skill. Invocas
+una fase con su skill; el skill ejecuta la orden de la fase; la orden se
 niega mientras falte un paso obligatorio y, si no, imprime el workflow, las
 reglas y el contexto. La [entrega guiada](guided.md) sigue un cambio a través
-de cada paso, con los comandos y los ficheros que escribe cada uno.
+de cada paso, con las órdenes y los archivos que escribe cada uno.
 
 ```mermaid
 flowchart TB
@@ -17,6 +17,8 @@ flowchart TB
     C[contract] -. reglas comprobadas en plan, build y review .-> delivery
     K[curate] -. mantiene pequeños el overview, el glosario y las specs .-> delivery
 ```
+
+Una entrega pasa por explore, spec, plan, build, review y deliver; `contract` y `curate` la atraviesan.
 
 | Fase | Dile a tu cliente | Produce | Quién decide |
 | --- | --- | --- | --- |
@@ -32,11 +34,11 @@ flowchart TB
 
 ## Qué requiere cada fase
 
-El comando de la fase comprueba esto antes de imprimir nada. Cuando falta
+La orden de la fase comprueba esto antes de imprimir nada. Cuando falta
 algo, termina con código 1 y una sola línea que nombra el paso y quién lo
 resuelve.
 
-| Comando | Requiere |
+| Orden | Requiere |
 | --- | --- |
 | `atipspec explore <slug>` | que la entrega exista (`atipspec new`) |
 | `atipspec spec <slug>` | entregas guiadas: nada (`check` avisa mientras el contrato no esté aceptado); entregas antiguas: la aceptación del contrato registrada para su contenido y sus decisiones actuales (`atipspec accept contract --code <code>`) |
@@ -44,7 +46,7 @@ resuelve.
 | `atipspec plan <slug>` | entregas guiadas: escenarios completos sin un hallazgo de especificación bloqueante (los hallazgos estrictos bloquean con `strict_criteria: true`), una intención declarada, las secciones de fuera de alcance y de calidad decididas (en un fix, su defecto declarado y los requisitos que corrige listados) y ninguna pregunta abierta; entregas antiguas: la spec aceptada para su contenido actual (`atipspec accept <slug> spec --code <code>`) |
 | `atipspec build <slug>` | entregas guiadas: la propuesta actual aceptada (`atipspec accept <slug> proposal --code <code>`); entregas antiguas: un plan con tareas y sin errores de plan, aceptado con `atipspec accept <slug> plan --code <code>` cuando `approve_plan` está activado. Nombra la siguiente tarea |
 | `atipspec review <slug>` | cada tarea registrada con `task-done` (o, en una entrega antigua, con un marcador en un commit), la evidencia fresca, ninguna violación del contrato y revisiones disponibles (`review_rounds`, contando la primera); solo entonces escribe el paquete |
-| `atipspec deliver <slug>` | la puerta en verde y tu aceptación del resultado actual registrada (`atipspec accept <slug> result --code <code>`); con una policy de confianza, la puerta de confianza en `verified` |
+| `atipspec deliver <slug>` | la puerta en verde y tu aceptación del resultado actual registrada (`atipspec accept <slug> result --code <code>`) |
 | `atipspec contract`, `atipspec curate` | nada |
 | `atipspec ship <slug>` | que la entrega exista; imprime la siguiente fase a la que entrar |
 
@@ -85,25 +87,25 @@ aprobación; cambiarlo después de la aprobación anula esa aprobación. Consult
     la conversación; el asistente lo registra con
     `atipspec accept <slug> proposal --code <code>`, con el código que te
     mostró `atipspec proposal <slug>`. Claude Code, configurado por `init` y
-    abierto en la raíz del proyecto, te pregunta antes de que ese comando se
-    ejecute, y el registro indica ese canal. El comando pone `status: ready` y registra lo que aceptaste.
+    abierto en la raíz del proyecto, te pregunta antes de que esa orden se
+    ejecute, y el registro indica ese canal. La orden pone `status: ready` y registra lo que aceptaste.
     Aquí es donde una idea equivocada cuesta menos.
 
 !!! warning "Punto de parada 2: el resultado"
     Nada se archiva hasta que aceptas el resultado revisado. El asistente
     presenta `atipspec report <slug>`: cada criterio con su evidencia y su
-    veredicto, y cada fichero cambiado con el diff. Aceptas en la
+    veredicto, y cada archivo cambiado con el diff. Aceptas en la
     conversación; el asistente lo registra con
     `atipspec accept <slug> result --code <code>`, y entonces `deliver`
-    actualiza la spec viva y archiva la entrega en su branch. El commit, el
+    actualiza la spec viva y archiva la entrega en su rama. El commit, el
     push y la fusión siguen la política de tu repositorio:
     `atipspec merge-check --base <target>` confirma que cada entrega que toca
-    la branch está aceptada y que su código sigue siendo el código aceptado.
+    la rama está aceptada y que su código sigue siendo el código aceptado.
     AtipSpec nunca hace push ni fusiona.
 
 ## Roles
 
-La fase determina lo que hace el modelo, no tú: el comando de la fase
+La fase determina lo que hace el modelo, no tú: la orden de la fase
 imprime la fase que abre («Phase spec: Password reset (password-reset)»).
 Los workflows de explore, fix, contract y curate empiezan con el rol que el
 modelo adopta en ellos. Las fases guiadas, en cambio, describen el trabajo,

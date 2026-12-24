@@ -28,7 +28,7 @@ entregas ao longo de meses, e dois documentos curados, `overview.md` e
 | Uma tarefa está concluída? | O assistente a declara com `atipspec task-done`, vinculada ao acordo aprovado; uma declaração de progresso, não uma prova |
 | Ela passa nas verificações? | `atipspec verify`, que executa a verificação final e registra os códigos de saída e o hash da árvore |
 | Ela atende à spec? | Um revisor em uma sessão isolada, declarada em `review.md`, um veredito por critério com uma referência que o portão resolve |
-| O resultado está aceito? | Você, aceitando o resultado revisado que `atipspec report` mostra; ou, sob uma política de confiança, `check --policy` com evidência de CI confiável e aprovações de produto/engenharia/QA (`verified`) |
+| O resultado está aceito? | Você, aceitando o resultado revisado que `atipspec report` mostra |
 | Quando é feito o merge? | A política do seu repositório; `atipspec merge-check` confirma o branch antes |
 
 O assistente apresenta o acordo com seu código de aprovação e oferece
@@ -38,8 +38,7 @@ cliente ou por uma resposta escrita. Após sua aprovação explícita, ele execu
 `init` e aberto na raiz do projeto, pergunta a você antes de esse comando
 rodar; essa pergunta confirma a mesma aprovação. Você não precisa executar comandos nem editar estados. O
 verificador registra evidências e o revisor registra vereditos; nenhum deles
-substitui sua decisão. Acordos alterados exigem nova aprovação. Políticas de
-confiança externas mantêm seu procedimento autenticado.
+substitui sua decisão. Acordos alterados exigem nova aprovação.
 
 ## Aceitação que você pode verificar
 
@@ -84,9 +83,8 @@ responder ao prompt da CLI a partir de um terminal que ele cria, o que
 registra `terminal`.
 
 Isso é detecção de desvio, não autenticação: o registro prova o que foi
-aceito e como o comando rodou, não quem você é. Aprovações assinadas sob uma
-política externa são a forma autenticada, e quando uma política é definida o
-portão ignora os registros locais. Veja [aceitação empresarial](../enterprise.md).
+aceito e como o comando rodou, não quem você é. Uma aprovação é a sua
+decisão, registrada como tal; não é uma garantia criptográfica.
 
 ## Fases que a CLI abre
 
@@ -101,9 +99,8 @@ próxima fase em que uma entrega pode entrar. Veja
 
 ## O portão
 
-`atipspec check <slug>` verifica a consistência local. A aceitação confiável
-exige adicionalmente `--policy`. Ele lê os arquivos e o git, e reporta três
-tipos de coisas:
+`atipspec check <slug>` verifica a consistência local. Ele lê os arquivos e
+o git, e reporta três tipos de coisas:
 
 - **error**: algo está errado ou falhou. O portão está vermelho.
 - **todo**: algo ainda não aconteceu. O portão ainda não está verde.
@@ -121,9 +118,8 @@ Next: Fix: AC-003 FAIL: the link never expires
 O código de saída 0 significa que as verificações selecionadas passaram, 1
 significa erros, 2 significa incompleto. O portão falha fechado: sem git ele
 fica vermelho, porque o commit base, as regras do contrato e a atualidade da
-evidência vêm do git. Sem uma política, verde é apenas `checked`, e `deliver`
-também exige sua aceitação registrada do resultado; com a
-[política externa](../enterprise.md), ele exige um portão confiável verde.
+evidência vêm do git. Verde é apenas `checked`, e `deliver` também exige sua
+aceitação registrada do resultado.
 Antes do merge, `atipspec merge-check --base <target>` verifica o branch
 inteira: cada entrega que ela toca está aceita, e o código ainda é o código
 que cada recibo aceitou.
@@ -152,8 +148,7 @@ são registros no repositório: as aprovações, `progress.json`, a evidência,
 `draft` → `planned` → `in_progress` → `implemented` → `checked` → `accepted` → `delivered`
 
 `checked` é o portão local verde; `accepted` acrescenta sua aceitação
-registrada desse resultado; sob uma política de confiança, `verified` é o
-portão confiável verde. Uma entrega antiga também passa por `ready`, sua spec
+registrada desse resultado. Uma entrega antiga também passa por `ready`, sua spec
 aceita antes de existir um plano. `atipspec accept` move uma spec para
 `ready` e o contrato e suas decisões para `accepted`. O portão trata um
 `ready` escrito manualmente sem um registro de aceitação correspondente como

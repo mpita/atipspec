@@ -5,16 +5,15 @@ from .specs import load_spec
 
 import html
 import json
-from pathlib import Path
 import re
 
 from .check import check_delivery, outside_scope, review_cases
-from .delivery import load_evidence, parse_plan, parse_review, parse_spec, verification_task
+from .delivery import load_evidence, parse_plan, parse_review, verification_task
 from .junit import find, recorded_cases
 from .locale import code as language_code, strings
 from .pointers import observation, resolve
 from .review import MAX_DIFF_BYTES
-from .trust import approvals_for, timestamp, digest, read_regular
+from .trust import timestamp, digest, read_regular
 from .errors import AtipSpecError
 
 MAX_MARKDOWN_DIFF_BYTES = 50_000   # the dossier the assistant presents in the conversation
@@ -24,7 +23,7 @@ def _cut(text: str, limit: int) -> str:
     return text.encode("utf-8")[:limit].decode("utf-8", "ignore")
 
 
-def candidate_changes(project, slug, spec, plan, tree, policy=None):
+def candidate_changes(project, slug, spec, plan, tree):
     """What the candidate changes from the delivery's base commit (HEAD when
     the base is missing or unusable): every file but this delivery's own
     folder and what the integration branch brought (`integrated`, with its
@@ -44,7 +43,7 @@ def candidate_changes(project, slug, spec, plan, tree, policy=None):
     base = git.head() if problem else spec.meta["base"]
     if base is None:
         return None
-    found, brought, rebased = (None, set(), set()) if problem else brought_paths(project, slug, base, policy)
+    found, brought, rebased = (None, set(), set()) if problem else brought_paths(project, slug, base)
     before = project.fingerprint_at(base)
     own = f".atipspec/deliveries/{slug}/"
     files = [entry for entry in git.diff_files(before, tree)
@@ -64,9 +63,9 @@ def candidate_changes(project, slug, spec, plan, tree, policy=None):
             "integrated": {"ref": found.ref, "files": sorted(brought)} if brought else None}
 
 
-def report_data(project, slug, policy=None, report=None):
+def report_data(project, slug, report=None):
     directory = project.delivery_dir(slug)
-    report = report or check_delivery(project, slug, policy=policy)
+    report = report or check_delivery(project, slug)
     spec = load_spec(project, slug)
     plan = parse_plan((directory / "plan.md").read_text(encoding="utf-8"))
     review_path = directory / "review.md"
@@ -92,54 +91,45 @@ def report_data(project, slug, policy=None, report=None):
                                       if t.id in evidence else None}
                                      for t in tasks if ac.id in t.proof],
                            "verification": [{"task": t.id, "mode": "manual" if ac.id in t.manual else "automated",
-                                             "commands": t.verify, "evidence": evidence[t.id].path.name if t.id in evidence else None,
-                                             "ci_run": evidence[t.id].data.get("ci_run_url") if t.id in evidence else None} for t in tasks],
+                                             "commands": t.verify, "evidence": evidence[t.id].path.name if t.id in evidence else None}
+                                            for t in tasks],
                            "verdict": verdict[0], "proof": verdict[1],
                            "pointer": _pointer(project, review.verdicts.get(ac.id), ac, cases, directory)})
     approvals = []
-    if policy:
-        phases = ["spec", "plan", "acceptance"] + ["exception:" + f.id for f in review.findings]
-        for phase in phases:
-            try:
-                approvals.extend(approvals_for(project, slug, phase, policy, spec.meta.get("owner")))
-            except (AtipSpecError, OSError):
-                pass
-    else:
-        from .accept import is_current, phases_for, read_record
-        for phase in phases_for(spec):
-            if is_current(project, slug, phase):
-                record = read_record(project, slug, phase)
-                approvals.append({"phase": phase, "identity": record["by"], "role": "local declaration",
-                                  "approved_at": record["accepted_at"], "subject": record["subject"],
-                                  "source": "local", "authenticated": False, "channel": record.get("channel"),
-                                  "client": record.get("client"), "code": record.get("code")})
+    from .accept import is_current, phases_for, read_record
+    for phase in phases_for(spec):
+        if is_current(project, slug, phase):
+            record = read_record(project, slug, phase)
+            approvals.append({"phase": phase, "identity": record["by"], "role": "local declaration",
+                              "approved_at": record["accepted_at"], "subject": record["subject"],
+                              "source": "local", "authenticated": False, "channel": record.get("channel"),
+                              "client": record.get("client"), "code": record.get("code")})
     artifacts = {}
     for path in sorted(directory.rglob("*")):
         if path.is_file() and "reports" not in path.relative_to(directory).parts:
             artifacts[path.relative_to(directory).as_posix()] = digest(read_regular(path))
     from .risk import level
     from .status import lead_time
-    lead = report.lead_time or lead_time(project, slug, spec, policy)
+    lead = report.lead_time or lead_time(project, slug, spec)
     from .tickets import link
     data = {"schema": 1, "generated_at": timestamp(), "delivery": slug, "title": spec.title,
             "owner": spec.meta.get("owner"), "ticket": spec.meta.get("ticket"),
             "ticket_url": link(project, spec.meta.get("ticket")),
             "kind": spec.kind, "risk": level(spec), "lead_time": lead,
-            "status": report.status, "accepted": bool(report.ok and report.status in ("verified", "accepted")),
-            "acceptance_mode": "trusted" if policy else "local", "authenticated": bool(policy),
-            "head": project.git.head(), "tree": report.fingerprint, "policy_sha256": policy.sha256 if policy else None,
-            "policy_version": policy.data["version"] if policy else None,
+            "status": report.status, "accepted": bool(report.ok and report.status == "accepted"),
+            "acceptance_mode": "local", "authenticated": False,
+            "head": project.git.head(), "tree": report.fingerprint,
             "language": project.language,
-            "scope": strings(project.language)["scope_trusted" if policy else "scope_local"],
+            "scope": strings(project.language)["scope_local"],
             "checks": [{"level": item.level, "text": item.text} for item in report.items],
             "matrix": matrix, "approvals": approvals,
             "findings": [{"id": f.id, "severity": f.severity, "text": f.text} for f in review.findings],
             "review": {"reviewer": review.reviewer, "session": review.session, "tree": review.tree}
             if review_path.is_file() else None,
             "review_rounds": _rounds(project, slug),
-            "changes": candidate_changes(project, slug, spec, plan, report.fingerprint, policy),
+            "changes": candidate_changes(project, slug, spec, plan, report.fingerprint),
             "artifacts_sha256": artifacts}
-    if policy is None and report.status == "checked":
+    if report.status == "checked":
         from .accept import approval_code
         data["approval_code"] = approval_code(project, slug, "result")
     return data
@@ -264,9 +254,7 @@ def _fence(text):
 
 
 def _approval_detail(approval, s):
-    """How a local approval was recorded, or when a signed one expires."""
-    if approval.get("source") != "local":
-        return f'{s["expires"]}: {approval.get("expires") if approval.get("expires") is not None else "—"}'
+    """How a local approval was recorded: its channel and code."""
     channel = approval.get("channel")
     if channel:
         from .accept import client_label
@@ -309,7 +297,6 @@ def markdown_report(data):
     if profile:
         lines += [profile, ""]
     lines += [f'{s["candidate"]}: `{data["head"]}` · {s["content"]}: `{data["tree"]}`.', "",
-              f'{s["policy"]}: {cell(data["policy_version"])} / `{data["policy_sha256"]}`.', "",
               f'## {s["criteria"]}', '',
               f'| {s["requirement"]} | {s["criterion"]} | {s["outcome"]} | {s["tasks"]} | {s["verdict"]} | {s["proof"]} |',
               '| --- | --- | --- | --- | --- | --- |']
@@ -328,7 +315,7 @@ def markdown_report(data):
     for row in data["matrix"]:
         for v in row["verification"]:
             lines.append(f'- {row["criterion"]} / {v["task"]}: {v["mode"]}; {s["evidence_file"]}: {cell(v["evidence"])}; '
-                         f'{s["ci"]}: {cell(v["ci_run"])}; {s["commands"]}: {cell(v["commands"])}')
+                         f'{s["commands"]}: {cell(v["commands"])}')
     changes = data.get("changes")
     if changes:
         lines += ["", f'## {s["changes"]}', "",
@@ -372,7 +359,7 @@ def render_report(data, format):
                         for a in data["approvals"]) or f'<li>{esc(s["no_approvals"])}</li>'
     checks = "".join(f'<li><strong>{esc(item["level"])}</strong>: {esc(item["text"])}</li>' for item in data["checks"])
     evidence = "".join(f'<li>{esc(row["criterion"])} / {esc(v["task"])}: {esc(v["mode"])}; '
-                       f'{esc(s["evidence_file"])}: {esc(v["evidence"])}; {esc(s["ci"])}: {esc(v["ci_run"])}; '
+                       f'{esc(s["evidence_file"])}: {esc(v["evidence"])}; '
                        f'{esc(s["commands"])}: {esc(v["commands"])}</li>'
                        for row in data["matrix"] for v in row["verification"])
     review = _review_lines(data, s)
@@ -405,8 +392,7 @@ def render_report(data, format):
             f'<strong>{esc(data["status"])}</strong> · {esc(s["accepted"])}: {esc(s["yes"] if data["accepted"] else s["no"])}'
             + (f'<p>{esc(_code_line(data, s))}</p>' if data.get("approval_code") else "") +
             f'<p>{esc(data["scope"])}</p>{esc(s["owner"])}: {esc(data["owner"])} · {esc(s["ticket"])}: {_ticket_html(data, esc)}{profile}</div>'
-            f'<p>{esc(s["candidate"])}: <code>{esc(data["head"])}</code><br>{esc(s["content"])}: <code>{esc(data["tree"])}</code><br>'
-            f'{esc(s["policy"])}: {esc(data["policy_version"])} / <code>{esc(data["policy_sha256"])}</code></p>'
+            f'<p>{esc(s["candidate"])}: <code>{esc(data["head"])}</code><br>{esc(s["content"])}: <code>{esc(data["tree"])}</code></p>'
             f'<h2>{esc(s["criteria"])}</h2><div class="table"><table><thead><tr><th>{esc(s["requirement"])}</th><th>{esc(s["criterion"])}</th>'
             f'<th>{esc(s["outcome"])}</th><th>{esc(s["tasks"])}</th><th>{esc(s["verdict"])}</th><th>{esc(s["proof"])}</th></tr></thead><tbody>{rows}</tbody></table></div>'
             f'{review}<h2>{esc(s["approvals"])}</h2><ul>{approvals}</ul><h2>{esc(s["checks"])}</h2><ul>{checks}</ul>'
@@ -414,9 +400,9 @@ def render_report(data, format):
             f'{esc(s["footer_html"])}</p></main></html>\n')
 
 
-def get_report(project, slug, policy=None):
+def get_report(project, slug):
     if slug in project.list_deliveries():
-        return report_data(project, slug, policy)
+        return report_data(project, slug)
     from .project import validate_slug
     validate_slug(slug)
     path = project.archive / slug / "reports" / "acceptance.json"

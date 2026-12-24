@@ -3,7 +3,7 @@ diff of a pull request, the scope check, the review packet, the dossier, the
 requirement checks and the proposal's diff leave it out of the delivery's
 change. The integration branch is `integration` in teams.json, or the first
 of origin/HEAD, origin/main and origin/master that resolves (see
-`unshared_default`); under a trust policy only the policy's `integration`.
+`unshared_default`).
 
 What it brought changed between the fork, where the delivery's base meets
 that branch, and the merge base of HEAD with it: each path the working tree
@@ -13,8 +13,8 @@ outside a delivery too. Changing it since, putting it back as the base had
 it included, in the index or not, is the delivery's change, shown against
 that merge base.
 Nothing counts without a ref, with a base outside the history of HEAD, or
-when that merge base holds the delivery itself. In local mode the ref could
-be moved: this detects drift, it does not authenticate.
+when that merge base holds the delivery itself. The ref could be moved: this
+detects drift, it does not authenticate.
 """
 from __future__ import annotations
 
@@ -35,17 +35,14 @@ class Point:
     fork: str       # the merge base of that commit with the delivery's base: what the ref had brought by then
 
 
-def integration_ref(project, policy=None) -> str | None:
+def integration_ref(project) -> str | None:
     """The ref whose history counts as integrated, when it names a commit."""
-    if policy is not None:
-        refs = [policy.data.get("integration")]
-    else:
-        from .teams import configuration
-        try:
-            declared = configuration(project).get("integration")
-            refs = [declared] if declared else list(DEFAULT_REFS)
-        except (AtipSpecError, OSError):
-            refs = []
+    from .teams import configuration
+    try:
+        declared = configuration(project).get("integration")
+        refs = [declared] if declared else list(DEFAULT_REFS)
+    except (AtipSpecError, OSError):
+        refs = []
     return next((ref for ref in refs if isinstance(ref, str) and ref.startswith("refs/")
                  and project.git.rev_exists(ref)), None)
 
@@ -64,15 +61,14 @@ def unshared_default(project) -> str | None:
         return None
     return (f"the integration branch is {target.removeprefix('refs/remotes/')}, named by origin/HEAD, which a CI "
             "checkout lacks: there it is origin/main, origin/master or none, so check judges what that branch "
-            f"brought otherwise; set \"integration\": \"{target}\" in .atipspec/teams.json, and integration = "
-            f"\"{target}\" in the trust policy if one judges the merge")
+            f"brought otherwise; set \"integration\": \"{target}\" in .atipspec/teams.json")
 
 
-def point(project, slug: str, base, policy=None) -> Point | None:
+def point(project, slug: str, base) -> Point | None:
     """Where the delivery `slug`'s branch took in the integration branch since
     `base`, the delivery's base commit; None when nothing counts as brought."""
     git = project.git
-    ref = integration_ref(project, policy)
+    ref = integration_ref(project)
     head = git.head()
     if ref is None or head is None or not isinstance(base, str) or not COMMIT.fullmatch(base):
         return None
@@ -110,7 +106,7 @@ def brought_requirements(project, found: Point | None, rel: str) -> dict:
             if row(at.get(ident)) != row(before.get(ident))}
 
 
-def brought_paths(project, slug: str, base, policy=None) -> tuple[Point | None, set[str], set[str]]:
+def brought_paths(project, slug: str, base) -> tuple[Point | None, set[str], set[str]]:
     """Where the branch took in the integration branch (see `point`), the
     paths changed since `base` that it brought and the working tree has not
     changed since, and the paths it changed that the working tree changed
@@ -118,7 +114,7 @@ def brought_paths(project, slug: str, base, policy=None) -> tuple[Point | None, 
     that is the delivery's change, which a diff from the merge base shows,
     as a pull request's does, and a diff from `base` mixes with what it
     brought or hides."""
-    found = point(project, slug, base, policy)
+    found = point(project, slug, base)
     if found is None:
         return None, set(), set()
     git = project.git

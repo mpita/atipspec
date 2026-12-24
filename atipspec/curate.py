@@ -6,8 +6,8 @@ from .specs import load_spec
 
 from . import frontmatter
 from .audit import SIZE_CAPS
-from .check import Report, check_delivery
-from .delivery import parse_roadmap, parse_spec
+from .check import Report
+from .delivery import parse_roadmap
 from .deliver import split_sections
 from .project import Project, template
 

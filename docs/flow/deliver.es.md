@@ -1,16 +1,15 @@
 # deliver
 
 **Fusiona los requisitos en la spec viva y archiva la entrega.** Solo cuando
-la puerta está en verde y aceptaste el resultado actual: en local, el
-registro que escribe `atipspec accept <slug> result` tras tu aprobación; con
-una policy de confianza, la puerta de confianza en verified con aprobaciones
-firmadas. El resultado que aceptas es lo que muestra `atipspec report <slug>`:
+la puerta está en verde y aceptaste el resultado actual: el registro que
+escribe `atipspec accept <slug> result` tras tu aprobación. El resultado que
+aceptas es lo que muestra `atipspec report <slug>`:
 los criterios con su evidencia y los veredictos de la revisión, y los
-ficheros cambiados desde el commit base con el diff.
+archivos cambiados desde el commit base con el diff.
 
 | | |
 | --- | --- |
-| Quién decide | Aceptas el resultado revisado en la conversación: **punto de parada 2**. Bajo una policy de confianza, la aceptación firmada de QA, y `atipspec check --policy` debe salir con 0. La fusión sigue la política de tu repositorio, después de `merge-check`. |
+| Quién decide | Aceptas el resultado revisado en la conversación: **punto de parada 2**. La fusión sigue la política de tu repositorio, después de `merge-check`. |
 | Produce | `.atipspec/specs/<capability>.md` actualizado, `.atipspec/archive/<slug>/` con el recibo |
 
 ## Cómo ejecutarla
@@ -25,7 +24,7 @@ El skill ejecuta `atipspec check password-reset`, presenta
 
 ```bash
 git add -A && git commit -m "feat: password reset"   # when the repository's policy commits: the accepted code first
-atipspec deliver password-reset                      # --policy /secure/company.toml under a trust policy
+atipspec deliver password-reset
 ```
 
 ```text
@@ -49,7 +48,7 @@ Before merging, `atipspec merge-check --base <target branch>` confirms the branc
    `living_spec`, el digest de la spec viva que escribió, y
    `living_requirements`, el texto de cada requisito que la entrega lista
    tal como quedó escrito ahí, para que se note una edición posterior de los
-   requisitos aceptados, y los `changes` del dosier: los ficheros cambiados
+   requisitos aceptados, y los `changes` del dosier: los archivos cambiados
    con su estado y el tamaño y el sha256 del diff, sin el texto del diff, que
    conserva el historial de git.
 4. Pone `status: delivered` en la spec de la entrega y mueve la carpeta a
@@ -90,26 +89,25 @@ atipspec merge-check --base origin/main
 git push -u origin delivery/password-reset
 ```
 
-`merge-check` bloquea la fusión mientras una entrega que toca la branch no
+`merge-check` bloquea la fusión mientras una entrega que toca la rama no
 esté aceptada, cuando el código en el head no es el código que aceptó un
 recibo, cuando una spec viva o el contrato aceptado cambiaron fuera de su
-aceptación, o cuando la branch cambia un fichero fuera de `.atipspec/` que
+aceptación, o cuando la rama cambia un archivo fuera de `.atipspec/` que
 ninguna entrega de ella cambió después de su commit base, como el código
-commiteado antes de `atipspec new`, y que `exempt_paths` en la branch de
-destino no exime. Los ejemplos de CI lo ejecutan como el check del pull request,
-cuyo resumen lista cada entrega con su estado y su ticket (consulta
-[aceptación empresarial](../enterprise.md#ci-antes-del-merge)). Abre el pull
-request con el ticket y la salida de
+commiteado antes de `atipspec new`, y que `exempt_paths` en la rama de
+destino no exime. Hazlo el check del pull request, cuyo resumen lista cada
+entrega con su estado y su ticket (consulta [pull
+requests](../teams.md#pull-requests)). Abre el pull request con el ticket y la salida de
 `atipspec report <slug> --format markdown` en su descripción, y fusiónalo.
 Después de la fusión, `atipspec status` en main muestra la entrega bajo
 `delivered`, y la fase [curate](curate.md) refresca el overview.
 
 ## Después de `deliver`, el código queda fijado
 
-No cambies nada fuera de `.atipspec/` en la branch después de `deliver`, ni
-la spec viva que escribió, y no traigas a ella la branch de destino:
+No cambies nada fuera de `.atipspec/` en la rama después de `deliver`, ni
+la spec viva que escribió, y no traigas a ella la rama de destino:
 cualquiera de las dos cosas cambia lo que aceptó el recibo, y `merge-check`
-falla. Trae la branch de destino antes de la verificación final, con una
+falla. Trae la rama de destino antes de la verificación final, con una
 fusión: lo que trae no anula la propuesta aprobada (consulta
 [equipos](../teams.md#cuando-main-avanza)). Cuando hace falta un cambio, reabre
 la entrega:

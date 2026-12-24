@@ -12,6 +12,7 @@ from pathlib import Path, PureWindowsPath
 import re
 
 from . import frontmatter
+from .gitrepo import conflict
 from .locale import NO_COMMANDS, empty_pattern, section_pattern
 
 ID_SUFFIX = r"(?:[A-Z0-9]+-)*[0-9]{3,}"
@@ -22,6 +23,9 @@ AC_LINE = re.compile(rf"^\s*[-*]\s+({AC_PATTERN})(?:\s*\[\s*(test|manual)\s*\])?
 AC_HEADING = re.compile(rf"^#{{3,6}}\s+({AC_PATTERN})(?:\s*\[\s*(test|manual|invariant)\s*\])?\s*:\s*(\S.*?)\s*$", re.I)
 AC_LIKE = re.compile(rf"^\s*[-*]\s+{AC_PATTERN}\b", re.I)
 AC_PLACEHOLDER = re.compile(rf"^\s*[-*]\s+{AC_PATTERN}\s*:\s*$", re.I)
+# What answers for a criterion, nested under it: `  - Test: path::name` and `  - Code: path`. It is no part of
+# the statement, so it can follow the code.
+LINK = re.compile(r"^\s+[-*]\s+(?:\*\*)?(?:(tests?|pruebas?|testes?)|code|código)(?:\*\*)?\s*:\s*(\S.*?)\s*$", re.I)
 TASK_HEADING = re.compile(r"^#{2,4}\s+(T\d+)\s*:\s*(\S.*?)\s*$")
 FIELD = re.compile(r"^\s*(?:[-*]\s+)?(?:\*\*)?(Covers|Verify|Tests|Manual|Report|Proof)(?:\*\*)?\s*:\s*(.*?)\s*$", re.I)
 PROOF_ITEM = re.compile(rf"^\s*[-*]\s+({AC_PATTERN})\s*:\s*(\S.*?)\s*$", re.I)
@@ -37,10 +41,11 @@ REQ_ID = re.compile(rf"\b{REQ_PATTERN}\b", re.I)
 AC_ID = re.compile(rf"\b{AC_PATTERN}\b", re.I)
 OPEN_QUESTIONS = section_pattern("open_questions")
 ASSUMPTIONS = section_pattern("assumptions")
+REQUIREMENTS = section_pattern("requirements")
 # The sections a guided delivery's spec.md decides: an empty one is undecided.
 # A feature states its intent and what it leaves out; a fix, the defect.
 FEATURE_SECTIONS = ("intent", "out_of_scope", "quality")
-DECIDED_SECTIONS = {meaning: section_pattern(meaning) for meaning in (*FEATURE_SECTIONS, "defect")}
+DECIDED_SECTIONS = {meaning: section_pattern(meaning) for meaning in (*FEATURE_SECTIONS, "defect", "fits", "risks")}
 EMPTY_ITEM = empty_pattern()
 # What an author writes before deciding: `TBD`, `TODO`, `...`.
 PLACEHOLDER = re.compile(r"^(?:tbd|tba|todo|por definir|a definir)?[\W_]*$", re.I)
@@ -57,6 +62,8 @@ class Criterion:
     title: str | None = None
     steps: list[tuple[str, str]] = field(default_factory=list)
     form: str = "statement"
+    tests: list[str] = field(default_factory=list)
+    code: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -81,6 +88,8 @@ class Spec:
     # Lines of each decided section outside any requirement, by meaning; a
     # missing key means the section is missing.
     sections: dict[str, list[str]] = field(default_factory=dict)
+    # What is no criterion, no link of one and no decided section, comments and code included: (where, line).
+    rest: list[tuple[str, str]] = field(default_factory=list)
 
     @property
     def criteria(self) -> list[Criterion]:
@@ -192,19 +201,27 @@ class Evidence:
     data: dict = field(default_factory=dict)
 
 
-def _lines(text: str) -> tuple[dict, list[str], str | None]:
-    """Split frontmatter, blank out HTML comments and fenced code, keep line numbers."""
+# The patterns of a line take time with the square of its length.
+LONGEST_LINE = 5000
+
+
+def _lines(text: str) -> tuple[dict, list[str], list[str]]:
+    """Split frontmatter, blank out HTML comments and fenced code, keep line numbers. Returns what it blanked too."""
+    if any(len(line) > LONGEST_LINE for line in text.splitlines()):
+        raise ValueError(f"a line has more than {LONGEST_LINE} characters")
     meta, body = frontmatter.split(text)
-    body = COMMENT.sub(lambda match: "\n" * match.group(0).count("\n"), body)
+    end = body.rfind("-->") + 3  # a comment that nothing closes is text
+    hidden = COMMENT.findall(body[:end])
+    body = COMMENT.sub(lambda match: "\n" * match.group(0).count("\n"), body[:end]) + body[end:]
     lines = []
     in_code = False
     for line in body.splitlines():
-        if line.strip().startswith("```"):
-            in_code = not in_code
-            lines.append("")
-            continue
-        lines.append("" if in_code else line)
-    return meta, lines, None
+        fence = line.strip().startswith("```")
+        in_code ^= fence
+        if fence or in_code:
+            hidden.append(line)
+        lines.append("" if fence or in_code else line)
+    return meta, lines, hidden
 
 
 STEP_WORDS = {
@@ -246,17 +263,29 @@ def parse_spec(text: str, source: str = "spec.md") -> Spec:
     """A delivery's spec.md, a living spec or an authored document; `source`
     names the file in the problems found."""
     try:
-        meta, lines, _ = _lines(text)
+        meta, lines, hidden = _lines(text)
     except ValueError as exc:
-        return Spec({}, None, [], [], [f"{source} frontmatter: {exc}"])
-    spec = Spec(meta, None, [], [], [])
+        return Spec({}, None, [], [], [f"{source} cannot be read: {exc}"], rest=[("", text)])
+    spec = Spec(meta, None, [], [], [], rest=[("", text) for text in hidden])
     section = ""
     decided: str | None = None
     current: Requirement | None = None
     scenario: Criterion | None = None
     statement: Criterion | None = None
     requirement_depth = 0
+
+    def kept(line):
+        spec.rest.append((current.criteria[-1].id if current and current.criteria else "", line))
+
     for number, line in enumerate(lines, 1):
+        link = LINK.match(line) if statement or scenario or current and current.criteria else None
+        if link:
+            linked = current.criteria[-1]
+            (linked.tests if link.group(1) else linked.code).extend(
+                name.strip("` ") for name in re.findall(r"`[^`]+`|[^,`]+", link.group(2)) if name.strip("` "))
+            current.body.append(line)
+            statement = None
+            continue
         if statement is not None:
             # An indented line continues the criterion statement before it.
             if line[:1].isspace() and line.strip() and not LIST_ITEM.match(line):
@@ -274,12 +303,14 @@ def parse_spec(text: str, source: str = "spec.md") -> Spec:
             current = Requirement(requirement.group(1).upper(), requirement.group(3),
                                   bool(requirement.group(2)), number, section=section)
             spec.requirements.append(current)
+            kept(line)
             continue
         criterion_heading = AC_HEADING.match(line)
         if criterion_heading:
             depth = len(line) - len(line.lstrip("#"))
             if current is None or depth <= requirement_depth:
                 spec.problems.append(f"{source} line {number}: {criterion_heading.group(1)} must be nested under a requirement")
+                kept(line)
                 scenario = None
                 continue
             ident, method, title = criterion_heading.groups()
@@ -293,14 +324,17 @@ def parse_spec(text: str, source: str = "spec.md") -> Spec:
         if heading:
             section = heading.group(1)
             decided = next((meaning for meaning, pattern in DECIDED_SECTIONS.items() if pattern.match(section)), None)
-            if decided:
-                spec.sections.setdefault(decided, [])
             current = None
             scenario = None
+            if decided:
+                spec.sections.setdefault(decided, [])
+            elif not REQUIREMENTS.match(section):
+                kept(line)
             continue
         if HEADING.match(line):
             current = None
             scenario = None
+            kept(line)
             continue
         if scenario is not None:
             current.body.append(line)
@@ -315,11 +349,13 @@ def parse_spec(text: str, source: str = "spec.md") -> Spec:
                     scenario.steps[-1] = (word, value + " " + line.strip())
                 else:
                     spec.problems.append(f"{source} line {number}: expected a scenario step (GIVEN/WHEN/THEN)")
+                    kept(line)
             continue
         criterion = AC_LINE.match(line)
         if criterion:
             if current is None:
                 spec.problems.append(f"{source} line {number}: {criterion.group(1).upper()} is outside a requirement")
+                kept(line)
             else:
                 statement = Criterion(criterion.group(1).upper(), criterion.group(3), current.id, number,
                                       (criterion.group(2) or "test").lower())
@@ -328,6 +364,7 @@ def parse_spec(text: str, source: str = "spec.md") -> Spec:
             continue
         if AC_LIKE.match(line) and not AC_PLACEHOLDER.match(line):
             spec.problems.append(f"{source} line {number}: malformed criterion line; use `- AC-001: text` or `- AC-001 [manual]: text`")
+            kept(line)
             if current is not None:
                 current.body.append(line)
             continue
@@ -337,14 +374,51 @@ def parse_spec(text: str, source: str = "spec.md") -> Spec:
                 (spec.open_questions if OPEN_QUESTIONS.match(section) else spec.assumptions).append(item.group(1))
         if current is not None:
             current.body.append(line)
-        elif decided and line.strip() not in ("", "-", "*"):
-            spec.sections[decided].append(line.strip())
+        if current is None and decided:
+            if line.strip() not in ("", "-", "*"):
+                spec.sections[decided].append(line.strip())
+        elif line.strip():
+            kept(line)
     if spec.title is None and isinstance(meta.get("title"), str):
         spec.title = meta["title"]
     for criterion in spec.criteria:
         if criterion.form != "statement":
             _validate_scenario(spec, criterion, source)
     return spec
+
+
+# What a person reads of a living specification before its criteria, and the states that no longer ask for anything.
+PAGE = {"intent": "goal", "out_of_scope": "out of scope", "fits": "where it fits", "risks": "risks"}
+RETIRED = ("superseded", "retired", "rejected")
+
+
+def living(text: str, name: str) -> dict:
+    """What a living specification says: its criteria with their links, its page and everything else (`rest`), as it is
+    written."""
+    spec = parse_spec(text, name)
+    retired = spec.meta.get("status") in RETIRED
+    found = [] if retired else [(f"{r.id}: {r.title}", c) for r in spec.requirements for c in r.criteria]
+    ids = [c.id for _, c in found] + ([] if retired else [r.id for r in spec.requirements])
+    marks = conflict(text)
+    read = {c.id for c in spec.criteria}
+    page = {name: [line for item in spec.sections.get(name, []) if not PLACEHOLDER.match(
+        line := (LIST_ITEM.match(item) or [item, item])[1])] for name in PAGE}
+    rest = [*spec.rest, *(("", line) for name in ("quality", "defect") for line in spec.sections.get(name, [])),
+            *(("", f"Out of scope: {line}") for line in page["out_of_scope"])]
+    return {
+        "unread": [key for key in re.findall(r"^[ \t]*(?:[-*]|#{3,6})[ \t]+\**(AC-[\w-]+)", text, re.M | re.I)
+                   if key.upper() not in read],
+        "criteria": {c.id: {"text": f"{c.title}: {c.text}" if c.title else c.text, "method": c.method, "under": under,
+                            "tests": c.tests, "code": c.code} for under, c in found},
+        "problems": [*spec.problems, *["it is not UTF-8 text"] * ("\ufffd" in text),
+                     *[f"unresolved Git conflict, line {marks}"] * bool(marks),
+                     *(f"{key} is written twice" for key in sorted(set(ids)) if ids.count(key) > 1),
+                     *(f"{r.id} is marked [remove]: take it out instead" for r in spec.requirements if r.remove)],
+        "page": {name: " ".join(lines) for name, lines in page.items()},
+        "rest": [] if retired else [(f"under {where}: " if where else "") + " ".join(line.split()) for where, line in rest],
+        "capability": None if retired else spec.capability,
+        "retired": retired,
+    }
 
 
 def _clean_command(value: str) -> str:

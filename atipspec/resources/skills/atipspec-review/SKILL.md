@@ -21,5 +21,4 @@ description: Review a completed ATIPSpec candidate against the approved behavior
    `atipspec report <slug>`: the result, its evidence and its approval code. Offer
    approval, changes or cancellation in the same conversation. After explicit
    human approval, the coordinating assistant records local acceptance with
-   `atipspec accept <slug> result --code <code>` and delivers. Follow an external
-   trust policy's authenticated procedure when configured.
+   `atipspec accept <slug> result --code <code>` and delivers.

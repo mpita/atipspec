@@ -72,9 +72,8 @@ The spec does not say whether a used link may be reused; assumed no.
       executa `review` e o revisor de novo.
     - Um achado minor que você decide não corrigir agora vai para
       `deferred.md` com um motivo: `- F2: cosmetic, handled in the docs
-      cleanup delivery`. Um achado blocker ou major é corrigido: só uma
-      exceção de risco sob uma política de confiança o adia. Critérios nunca
-      podem ser adiados.
+      cleanup delivery`. Um achado blocker ou major é corrigido; ele não
+      pode ser adiado. Critérios nunca podem ser adiados.
 5. Quando `atipspec review` recusa porque as rodadas de revisão se esgotaram,
    o modelo para e apresenta `atipspec check password-reset` com os achados
    que restam. Você decide.
@@ -90,8 +89,8 @@ The spec does not say whether a used link may be reused; assumed no.
 - `session:` é `isolated` (o revisor nunca viu a conversa do autor) ou
   `shared`. Um review que o omite conta como `shared`. Um review
   compartilhado é um aviso, e um erro quando a spec diz `risk: high` ou
-  `require_isolated_review` está ativado em `config.yaml` ou na política de
-  confiança. Qualquer outro valor é um erro. No fluxo guiado, o revisor
+  `require_isolated_review` está ativado em `config.yaml`. Qualquer outro
+  valor é um erro. No fluxo guiado, o revisor
   declara a sessão; a declaração é registrada, mostrada no dossiê e levada
   em conta pelo portão, mas nada a mede. O
   [executor de processos](../reference/execution-adapter.md) a vincula ao
@@ -147,10 +146,8 @@ um comando de shell. `atipspec accept <slug> proposal` cria o arquivo, então
 em uma entrega guiada criada desde a 0.3.0 um arquivo que falta foi apagado:
 `review` recusa e `check` falha até você decidir, restaurando-o a partir do
 git ou aprovando a proposta de novo, o que começa uma nova contagem. Quando
-o arquivo falta em uma entrega aprovada sob uma política de confiança,
-`atipspec review` volta a contar a partir do `review.md` da pasta, como
-primeiro review; em uma criada antes da 0.3.0 conta a partir do próximo
-pacote, porque um `review.md` escrito antes nomeia uma árvore da impressão
+o arquivo falta em uma entrega criada antes da 0.3.0, `atipspec review`
+conta a partir do próximo pacote, porque um `review.md` escrito antes nomeia uma árvore da impressão
 digital anterior.
 Aumentar `review_rounds` em uma entrega guiada muda `config.yaml`, que a
 aprovação da proposta inclui no hash, então a proposta é apresentada de
@@ -171,8 +168,7 @@ são os únicos que o portão aceita, e o portão os rejeita assim que o código
 muda, a menos que só tenham mudado títulos de tarefas em um plano. Uma
 violação do contrato é sempre um blocker.
 
-Achados blocker e major exigem resolução ou uma exceção de risco confiável.
-O verde local é `checked`: o assistente então apresenta
-`atipspec report <slug>` para sua aceitação do resultado, e `deliver` a
-exige. Sob a [aceitação confiável](../enterprise.md), o verde é `verified`,
-e a aprovação assinada de QA vincula o review, as exceções e a evidência.
+Achados blocker e major exigem resolução. O verde é `checked`: o assistente
+então apresenta `atipspec report <slug>` para sua aceitação do resultado, e
+`deliver` a exige. Essa aceitação vincula a árvore, o review e os termos de
+adiamento.

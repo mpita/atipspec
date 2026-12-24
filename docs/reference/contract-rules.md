@@ -85,5 +85,4 @@ recorded acceptance includes it. Create it with `atipspec decision <slug>
 --title ... --affects contract:<section>`; the assistant presents `atipspec
 proposal contract` and, after your explicit approval, records it with
 `atipspec accept contract --code <code>`, which sets the decision's status. A status set to
-`accepted` by hand does not count. With an external trust policy, the decision
-needs its signed engineering approval instead.
+`accepted` by hand does not count.

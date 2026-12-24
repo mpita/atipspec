@@ -22,10 +22,9 @@ from atipspec.errors import AtipSpecError
 from atipspec.install import installed_clients
 from atipspec.project import Project
 from atipspec.runner import run_delivery
-from atipspec.trust import TrustPolicy, subject
+from atipspec.trust import subject
 from tests.helpers import ProjectCase, python_command
 from tests.test_approval import PLAN, GuidedCase
-from tests.trust_helpers import TrustedCase
 from tests.windows_text import windows_text
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -278,19 +277,6 @@ class LineEndingTests(GuidedCase):
             self.assertEqual(report.status, "checked", f"core.autocrlf={autocrlf}: {report.render()}")
 
 
-class SignedLineEndingTests(TrustedCase):
-    def test_signed_records_hold_on_a_crlf_checkout(self):
-        """Approvals, attested evidence and their signatures are checked out with CRLF."""
-        self.prepare()
-        self.commit("approvals, evidence and review")
-        copy = checkout(self)
-        directory = copy.delivery_dir("password-reset")
-        records = [*directory.glob("approvals/*.json*"), *directory.glob("evidence/*.json*")]
-        self.assertTrue(records and all(path.read_bytes().endswith(b"\r\n") for path in records))
-        report = check_delivery(copy, "password-reset", policy=TrustPolicy.load(self.policy_path, copy.root))
-        self.assertEqual((report.exit_code, report.status), (0, "verified"), report.render())
-
-
 class WindowsTextTests(ProjectCase):
     """On Windows a test that names no newline writes CRLF, and AtipSpec
     rewrites with LF. The suite's repositories commit text with LF and check
@@ -336,19 +322,3 @@ class RunnerPlatformTests(ProjectCase):
             code, _, err = self.run_cli("run", "password-reset")
         self.assertEqual(code, 1)
         self.assertIn("guided conversation", err)
-
-    def test_required_trust_is_named_before_the_platform(self):
-        """Under a trust policy the runner is never the way, on any platform."""
-        config = self.root / ".atipspec/config.yaml"
-        config.write_text(config.read_text(encoding="utf-8").replace("trust: optional", "trust: required"),
-                          encoding="utf-8")
-        self.new_delivery()
-        with patch("atipspec.runner.POSIX", False):
-            code, _, err = self.run_cli("run", "password-reset")
-        self.assertEqual(code, 1)
-        self.assertIn("external trust policy", err)
-        self.assertNotIn("POSIX", err)
-
-
-if __name__ == "__main__":
-    unittest.main()

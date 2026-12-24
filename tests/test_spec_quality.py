@@ -2,12 +2,9 @@
 English, Spanish and Portuguese, the fit criterion of quality attributes, the
 sections a guided spec.md decides, and what `proposal` shows before approval."""
 import json
-import os
 from pathlib import Path
 import re
-import tempfile
 import unittest
-from unittest.mock import patch
 
 from atipspec.check import check_delivery
 from atipspec.delivery import parse_spec
@@ -387,26 +384,6 @@ class GuidedDecisionTests(GuidedSpecCase):
         self.assertNotIn("Approval code:", out)
         self.assertEqual(self.accept("password-reset", "proposal")[0], 1)
         self.assertFalse((self.delivery() / "approvals").exists())
-
-    def test_a_selected_policy_does_not_lift_the_decisions_before_a_local_record(self):
-        project = self.bind(EXPIRY, intent=False)
-        self.edit_spec("status: draft", "status: ready")
-        outside = tempfile.TemporaryDirectory()
-        self.addCleanup(outside.cleanup)
-        policy = Path(outside.name) / "policy.toml"
-        policy.write_text('schema = 1\nversion = "1"\nrepository = "example/demo"\n[[signers]]\nidentity = "po"\n'
-                          'roles = ["product"]\npublic_key = "ssh-ed25519 AAAA"\n')
-        with patch.dict(os.environ, {"ATIPSPEC_TRUST_POLICY": str(policy)}):
-            out = self.run_cli("proposal", "password-reset")[1]
-            self.assertIn("- spec.md ## Intent is empty", out[:out.index("Criteria check:")])
-            self.assertNotIn("Approval code:", out)
-            self.assertEqual(self.accept("password-reset", "proposal")[0], 1)
-            report = check_delivery(project, "password-reset")
-            self.assertTrue(any(text.startswith("spec.md ## Intent is empty") for text in report.of("warning")),
-                            "the gate under a policy counts the status people set; the signatures are the approval")
-        self.assertFalse((self.delivery() / "approvals").exists())
-        report = check_delivery(project, "password-reset")
-        self.assertEqual(report.status, "draft", report.render())
 
     def test_delivery_approved_with_empty_intent_warns(self):
         from atipspec.accept import _write

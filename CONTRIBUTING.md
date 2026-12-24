@@ -2,7 +2,7 @@
 
 ## Development setup
 
-Python 3.11+, Git and OpenSSH with `ssh-keygen -Y` support, from a clone:
+Python 3.11+ and Git, from a clone:
 
 ```bash
 python3 -m venv .venv
@@ -38,20 +38,20 @@ the package (`atipspec/resources/`), so both editable and regular installs work.
   - `teams.py`: `teams.json`, the board, dependencies and contract pins. `integration.py`: what the
     integration branch brought. `tickets.py`: ticket keys and links. `traceability.py`: durable IDs.
   - `runner.py`, `adapter.py`, `roles.py`: the process runner, its adapter protocol and the guided roles.
-  - `trust.py`, `assurance.py`, `providers.py`, `attestation.py`: external trust, approval subjects,
-    signed evidence, read-only provider approvals and artifact attestations.
+  - `trust.py`, `assurance.py`: approval subjects and digests for drift detection, and evidence checks.
+  - `harness/`: the local engineering harness (workspace, index, lifecycle, policy, hooks, MCP,
+    monitor and dashboard).
   - `reporting.py`, `pilot.py`: acceptance dossiers and measured pilots.
   - `context.py`, `curate.py`: computed context and the living documents' upkeep.
   - `gitrepo.py`: git wrapper, tree fingerprint, task markers, worktrees.
-  - `status.py`, `install.py`, `ui.py`, `enterprise.py`: status, installation, the terminal UI and the
-    enterprise examples.
+  - `status.py`, `install.py`, `ui.py`: status, installation and the terminal UI.
   - `resources/skills/<name>/SKILL.md`: the umbrella skill and one skill per phase, installed in each client.
   - `resources/framework/rules.md`: the rules every phase command prints.
   - `resources/framework/workflows/`: one file per phase; explore, fix, contract and curate open with
     the role the model adopts.
   - `resources/framework/templates/`: spec, plan, fix-spec, fix-plan, brief, deferred, review, rubric,
     capability, contract, overview, glossary, decision, roadmap.
-  - `resources/enterprise/`: the examples `enterprise-init` writes.
+  - `resources/dashboard/`: the local dashboard served by `atipspec monitor --web`.
 - `docs/`: the MkDocs Material site (`mkdocs.yml` at the root); `docs/design.md` is the reasoning. Not installed, not read by the model.
 - `tests/`: standard-library tests in temporary git repositories.
 - `scripts/smoke_test.py`: the installed CLI through a whole change.

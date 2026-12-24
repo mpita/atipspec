@@ -39,7 +39,6 @@
     checkout-v2/          delivered; same files, status delivered, with reports/acceptance.json
   migrations/<digest>/    originals backed up by `atipspec migrate --apply`
   pilots/<name>/          pilot protocols and observations
-  enterprise/             examples `atipspec enterprise-init` writes
   framework/
     rules.md              the rules every phase command prints
     workflows/            explore, spec, fix, plan, build, review, contract, curate
@@ -54,7 +53,7 @@
 | Momento | Lee |
 | --- | --- |
 | Se invoca el skill | el `SKILL.md` de esa fase, unas pocas líneas |
-| Se ejecuta el comando de la fase | lo que imprime: el workflow de la fase, `framework/rules.md` y la salida de `atipspec context <slug>` |
+| Se ejecuta la orden de la fase | lo que imprime: el workflow de la fase, `framework/rules.md` y la salida de `atipspec context <slug>` |
 | Se escribe un artefacto | su plantilla bajo `framework/templates/` |
 
 Nunca recorre `specs/` ni `archive/` en su totalidad, y nunca lee el
@@ -63,10 +62,10 @@ acotado el coste de una petición.
 
 ## Qué escribe el CLI
 
-| Comando | Escribe |
+| Orden | Escribe |
 | --- | --- |
 | `init`, `install` | `config.yaml`, documentos esqueleto, `framework/`, los skills de los clientes, las reglas de permisos de Claude Code fusionadas en `.claude/settings.json` |
-| `new`, `decision`, `initiative` | carpetas y ficheros nuevos a partir de plantillas, `baseline.json`; una línea de roadmap; con `system` definido, `contracts.json` |
+| `new`, `decision`, `initiative` | carpetas y archivos nuevos a partir de plantillas, `baseline.json`; una línea de roadmap; con `system` definido, `contracts.json` |
 | `spec-bind` | la spec viva, los IDs en `spec.md`, `sources/` en una importación |
 | `accept` | `approvals/local-*.json` y `status: ready` en la spec, y para una propuesta guiada el inicio de `review-rounds.json`; para el contrato, `.atipspec/approvals/contract.json` y `status: accepted` en el contrato y en las decisiones que lista |
 | `task-done` | `progress.json` |
@@ -79,7 +78,5 @@ acotado el coste de una petición.
 | `migrate --apply` | la entrega convertida y su spec viva, las copias de seguridad bajo `migrations/` |
 | `curate` | el bloque de índice de `overview.md` |
 | `pilot` | `pilots/<name>/` |
-| `enterprise-init` | los ejemplos bajo `enterprise/`, o en `--out` |
-| `approve`, `sync-approvals`, `attest` | registros firmados de aprobación y de evidencia con sus ficheros `.sig` |
 
 Todo lo demás lo escribe el modelo o una persona.

@@ -105,9 +105,7 @@ AtipSpec os atribui ao **branch de integração**:
   então um checkout de CI sem `origin/HEAD` encontra o mesmo branch; declare
   `integration` quando a main tem outro nome, porque um checkout de CI não
   tem `origin/HEAD`; `status` e `audit` avisam quando `origin/HEAD` nomeia um
-  branch assim e `integration` não está definido;
-- sob uma política de confiança, apenas o `integration` da política:
-  `teams.json` faz parte do candidato e ali não nomeia nada.
+  branch assim e `integration` não está definido.
 
 O que a main trouxe é o que mudou entre o commit onde a base da entrega
 encontra a main e a base de merge de `HEAD` com a main, como no diff de um
@@ -152,9 +150,7 @@ aceitação do seu resultado nomeia a base de merge em relação à qual o seu
 dossiê mostra esses arquivos, então integrar esse branch de novo depois a
 anula, mesmo mantendo a árvore, como `git merge -s ours` a mantém. Uma
 entrega arquivada cobre os arquivos que o seu dossiê mostrava quando foi
-entregue, como o seu recibo os lista (sob uma política de confiança, como o
-seu dossiê os mostra no commit a partir do qual foi entregue), não o que um
-dossiê mostraria no head, nem um arquivo que o branch de destino mudou
+entregue, como o seu recibo os lista, não o que um dossiê mostraria no head, nem um arquivo que o branch de destino mudou
 depois do commit que a arquivou: ao manter o código entregue, o branch desfaz
 essa mudança. O risco aceito: uma mudança que a main fez
 fora de uma entrega, como um hotfix,
@@ -164,13 +160,10 @@ código fora de qualquer entrega, a menos que `exempt_paths` na main o isente. U
 no mesmo branch alterou, e que a main também alterou, deixa de coincidir com
 o que a main contém quando o branch integra a main, então conta como mudança
 da entrega aberta, inclusive fora do seu scope: uma entrega por branch evita
-isso. No modo local, a ref e os recibos das entregas arquivadas no branch
-são arquivos locais que poderiam ser movidos ou escritos, e um recibo escrito
-à mão e commitado avaliza os requisitos que sua spec lista, e cobre os
-arquivos que lista, como um escrito por `deliver`: isso detecta desvio. Uma política de confiança autentica no
-`merge-check`, cuja ref o worker protegido busca: ele verifica de novo cada
-entrega arquivada no branch onde ela foi entregue e só toma os requisitos
-das que autentica; `check` lê os recibos como foram commitados.
+isso. A ref e os recibos das entregas arquivadas no branch são arquivos
+locais que poderiam ser movidos ou escritos, e um recibo escrito à mão e
+commitado avaliza os requisitos que sua spec lista, e cobre os arquivos que
+lista, como um escrito por `deliver`: isso detecta desvio, não autentica.
 
 Um merge com conflitos que ainda não foi commitado conta como mudança da
 entrega até o commit de merge: a atribuição lê `HEAD`. Duas entregas que
@@ -201,8 +194,8 @@ acrescentam no final; mantenha os dois blocos ao resolver.
 | `ticket_url` | um endereço https com `{ticket}` onde vai a chave do ticket ou o número da issue |
 
 A aprovação de uma proposta guiada inclui no hash apenas os donos da sua
-capacidade e `integration`, também sob uma política de confiança; editar as
-outras chaves não anula nenhuma aprovação.
+capacidade e `integration`; editar as outras chaves não anula nenhuma
+aprovação.
 
 ## O quadro: `atipspec team`
 
@@ -237,14 +230,101 @@ mostrado como está, sem link.
 
 ## Pull requests
 
-`github-local.yml` e `gitlab-local.yml`, de `atipspec enterprise-init`,
-executam `merge-check` como o check do pull request; o resumo do seu job
-lista cada entrega que o branch toca com seu estado e ticket. Quando o
-usuário pede ao agente que abra um pull request, o agente coloca na
+Faça de `atipspec merge-check --base <target>` o check do pull request, um job
+obrigatório no branch de destino. Ele falha enquanto uma entrega que o branch
+toca está em draft ou não foi aceita, quando o código no head difere do
+código que um recibo aceitou, quando o branch reescreve um arquivamento
+anterior, altera uma spec viva fora de `deliver`, altera o contrato aceito
+sem a sua nova aceitação, ou altera código fora de `.atipspec/` que nenhuma
+entrega do branch alterou depois do seu commit base, como código commitado
+antes de `atipspec new`, a menos que `exempt_paths` no `config.yaml` do
+branch de destino isente esses arquivos (veja a [referência da
+CLI](reference/cli.md#atipspec-merge-check)). Também falha enquanto
+`.atipspec/framework/` não é o que a versão fixada instala, já que cada fase
+imprime essas regras e workflows para o agente: execute
+`atipspec install --update` com essa versão. Avisa, sem bloquear, quando o
+branch relaxa uma política do `config.yaml` em relação ao branch de destino,
+ou altera `overview.md`, `glossary.md`, uma decisão, `adapter.json` ou
+`teams.json`.
+
+O job:
+
+- faz checkout do head do branch, não do commit de merge sintético do
+  provedor, com o histórico completo, e do branch de destino; nada pode
+  escrever no checkout antes do `merge-check`, que julga o head commitado;
+- instala um AtipSpec fixado fora do checkout e o executa com `python -I`,
+  de modo que um pacote `pip/` ou um wheel que o branch commita nunca é
+  carregado;
+- não executa nenhum comando do candidato e não precisa de credenciais; os
+  testes do projeto rodam no seu próprio job;
+- com `--format markdown`, escreve o resultado no resumo do job: uma tabela
+  das entregas que o branch toca com seu estado e ticket, seguida das
+  verificações.
+
+```sh
+python -I -m atipspec merge-check --base origin/main --format markdown
+```
+
+Quando o usuário pede ao agente que abra um pull request, o agente coloca na
 descrição o ticket da entrega e a saída de
-`atipspec report <slug> --format markdown`. No modo local, um recibo aceito
-não é autenticado: o check confirma que o branch corresponde ao que foi
-aceito, não quem o aceitou.
+`atipspec report <slug> --format markdown`. Um recibo não é autenticado: o
+check mostra que o branch corresponde ao que foi aceito e como cada aprovação
+foi registrada (seu canal), não quem a deu.
+
+O provedor executa o workflow que o branch traz, então um branch pode
+reescrever ou remover o check. Exija-o de fora do candidato: no GitHub, um
+ruleset que exige o workflow a partir de um repositório protegido, ou
+CODEOWNERS em `.github/workflows/` com revisão obrigatória dos code owners;
+no GitLab, uma pipeline execution policy ou um compliance pipeline.
+Localmente, o Claude Code pergunta antes que suas ferramentas de edição
+alterem `.github/workflows/**`, `.gitlab-ci.yml` ou suas próprias
+configurações (veja [regras de permissão de
+aprovação](clients.md#regras-de-permissao-de-aprovacao)); isso não é nenhum
+controle sobre o branch.
+
+### Arquivos que não precisam de entrega
+
+`exempt_paths` no branch de destino deixa um branch alterar os arquivos que
+ele cobre sem nenhuma entrega e sem nenhuma aceitação. Restrinja-o a arquivos
+que não precisam de nenhuma, como documentação, e revise uma mudança nele
+como uma mudança da CI: ele não isenta nada até ser integrado ao branch de
+destino, e o `merge-check` avisa no branch que o altera. Quais arquivos não
+precisam de entrega é decisão do usuário: as regras instaladas dizem ao
+agente que só altere `exempt_paths` quando o usuário pedir. Nenhuma aprovação
+o inclui no hash, então defini-lo na main não devolve a proposta de nenhuma
+entrega aberta a draft; um branch que o incorpora verifica e revisa de novo,
+como depois de qualquer mudança da árvore.
+
+Uma lista para começar, para o usuário adaptar. Cada entrada é código que
+nenhuma pessoa aprova em uma entrega: um branch altera os arquivos que ela
+cobre sem nenhuma entrega.
+
+```yaml
+exempt_paths:
+  - "docs/**"
+  - "README.md"
+  - "CHANGELOG.md"
+  - "LICENSE"
+  - "package-lock.json"
+  - "uv.lock"
+```
+
+Documentação e lockfiles são os candidatos habituais. Um lockfile define as
+versões das dependências com que o código roda: isente-o só onde outra coisa
+revisa as atualizações de dependências, como uma revisão obrigatória dos pull
+requests do bot de atualizações. Nunca liste código, testes, `.github/**`,
+`.claude/**` nem arquivos que o agente lê como instruções, como `AGENTS.md`
+ou `CLAUDE.md`; um glob amplo como `**/*.md` também os cobre.
+
+O arquivo que adiciona o job também é código fora de `.atipspec/`, e nenhuma
+entrega o cobre: o pull request que o adiciona falha no seu próprio
+`merge-check` enquanto o branch de destino ainda não tem `exempt_paths`,
+então faça o merge dele antes de exigir o job. Uma mudança posterior nesse
+arquivo, como uma nova versão fixada do AtipSpec, falha da mesma forma:
+faça-a em uma entrega ou, se o usuário decidir que não precisa de nenhuma,
+liste só esse arquivo em `exempt_paths` no branch de destino antes, sob os
+donos que revisam a CI; `.github/**` deixaria um branch alterar todo workflow
+sem nenhuma entrega.
 
 ## Sobreposições
 
@@ -342,6 +422,5 @@ max_age_hours: 8        # check and status warn when a delivery has been open lo
 
 Os dois pontos de parada, a proposta e o resultado, continuam em todo
 projeto: os dials mudam o que o portão pede entre eles. Um projeto regulado
-acrescenta `require_proof: true`, `require_isolated_review: true`, um
-orçamento baixo e, para aprovações autenticadas, `trust: required` com uma
-política externa.
+acrescenta `require_proof: true`, `require_isolated_review: true` e um
+orçamento baixo.

@@ -7,12 +7,8 @@ import unittest
 from unittest.mock import patch
 
 from atipspec.cli import main
-from atipspec.enterprise import scaffold
-from atipspec.errors import AtipSpecError
 from atipspec.install import (CLIENT_PATHS, CLIENTS, PERMISSION_RULES, framework_changes, installed_clients,
                               permission_rules_state, shipped_skills, write_installation)
-from atipspec.project import resource_root
-from atipspec.trust import TrustPolicy
 from atipspec.ui import NoRawTerminal
 
 
@@ -51,7 +47,7 @@ class InstallTests(unittest.TestCase):
                          "templates/spec.md", "templates/review-rubric.md", "templates/decision.md"):
             self.assertTrue(Path(".atipspec/framework", resource).is_file(), resource)
         self.assertEqual(Path(".atipspec/config.yaml").read_text(),
-                         "name: Demo\nlanguage: es\napprove_plan: true\nreview_rounds: 3\ncontext_budget: 800\nstrict_scope: true\ncriteria_syntax: ears\nstrict_criteria: true\nmax_requirements: 5\nmax_tasks: 8\nmax_age_hours: 8\ntrust: optional\nrequire_proof: false\nrequire_isolated_review: false\nexempt_paths: []\n")
+                         "name: Demo\nlanguage: es\napprove_plan: true\nreview_rounds: 3\ncontext_budget: 800\nstrict_scope: true\ncriteria_syntax: ears\nstrict_criteria: true\nmax_requirements: 5\nmax_tasks: 8\nmax_age_hours: 8\nrequire_proof: false\nrequire_isolated_review: false\nexempt_paths: []\n")
         self.assertIn("tmp/", Path(".atipspec/.gitignore").read_text())
 
     def test_prompts_are_used_when_flags_are_missing(self):
@@ -59,14 +55,14 @@ class InstallTests(unittest.TestCase):
         with patch("atipspec.ui.interactive", return_value=True), \
              patch("atipspec.ui.key_reader", side_effect=NoRawTerminal), \
              patch("builtins.input", side_effect=["Mi proyecto", "3", "9", "1, 3"]):
-            self.assertEqual(main(["init"]), 0)
+            self.assertEqual(main(["init", "--guided"]), 0)
         self.assertTrue(Path(".atipspec/config.yaml").read_text().startswith('name: "Mi proyecto"\nlanguage: pt\n'))
         self.assertTrue(Path(CLIENT_PATHS["claude"]).is_file())
         self.assertTrue(Path(CLIENT_PATHS["cursor"]).is_file())
         self.assertFalse(Path(CLIENT_PATHS["codex"]).exists())
 
     def test_without_a_terminal_init_uses_defaults_and_install_asks_for_a_flag(self):
-        self.assertEqual(main(["init"]), 0)
+        self.assertEqual(main(["init", "--guided"]), 0)
         self.assertTrue(Path(".atipspec/config.yaml").read_text().startswith(f"name: {self.root.name}\nlanguage: en\n"))
         self.assertEqual(list(Path(".").rglob("SKILL.md")), [])
         self.assertEqual(main(["install"]), 1)
@@ -106,7 +102,7 @@ class InstallTests(unittest.TestCase):
         Path(".atipspec/config.yaml").write_text("name: Demo\nlanguage: es\ncontext_budget: 300\nstrict_criteria: false\n")
         self.assertEqual(main(["init", "--language", "en"]), 0)
         self.assertEqual(Path(".atipspec/config.yaml").read_text(),
-                         "name: Demo\nlanguage: en\napprove_plan: true\nreview_rounds: 3\ncontext_budget: 300\nstrict_scope: true\ncriteria_syntax: ears\nstrict_criteria: false\nmax_requirements: 5\nmax_tasks: 8\nmax_age_hours: 8\ntrust: optional\nrequire_proof: false\nrequire_isolated_review: false\nexempt_paths: []\n")
+                         "name: Demo\nlanguage: en\napprove_plan: true\nreview_rounds: 3\ncontext_budget: 300\nstrict_scope: true\ncriteria_syntax: ears\nstrict_criteria: false\nmax_requirements: 5\nmax_tasks: 8\nmax_age_hours: 8\nrequire_proof: false\nrequire_isolated_review: false\nexempt_paths: []\n")
         Path(".atipspec/config.yaml").write_text("name: Demo\nlanguage: es\n")
         self.assertEqual(main(["init", "--language", "en"]), 0)
         self.assertIn("\nstrict_criteria: true\n", Path(".atipspec/config.yaml").read_text(),
@@ -308,54 +304,3 @@ class InstallTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-
-
-class EnterpriseTemplateTests(unittest.TestCase):
-    def test_evidence_templates_attest_only_this_run(self):
-        folder = resource_root() / "enterprise"
-        trusted = (folder / "github-evidence-trusted.yml").read_text(encoding="utf-8")
-        caller = (folder / "github-evidence-caller.yml").read_text(encoding="utf-8")
-        for text in ("workflow_call", "ref: ${{ github.event.pull_request.head.sha }}", "clear_evidence(project)",
-                     "records_to_attest(project)", "python -I -m pip install"):
-            self.assertIn(text, trusted)
-        produce = trusted.split("\n  produce:\n", 1)[1].split("\n  attest:\n", 1)[0]
-        self.assertNotIn("id-token", produce, "the job that runs candidate commands holds no OIDC token")
-        self.assertNotIn("attestations:", produce)
-        self.assertEqual(trusted.split("subject-path:", 1)[1].strip(), "${{ steps.records.outputs.paths }}",
-                         "no glob attests what the branch committed")
-        # A job the pull request adds to the caller runs in the same run and can replace an artifact of that name.
-        upload = produce.split("- uses: actions/upload-artifact@v4\n", 1)[1].split("\n      - ", 1)[0]
-        self.assertIn("        id: upload\n", upload)
-        self.assertIn("      artifact-id: ${{ steps.upload.outputs.artifact-id }}\n", produce)
-        attest = trusted.split("\n  attest:\n", 1)[1]
-        download = attest.split("- uses: actions/download-artifact@v4\n", 1)[1].split("\n      - ", 1)[0]
-        self.assertIn("artifact-ids: ${{ needs.produce.outputs.artifact-id }}\n", download)
-        self.assertIn("merge-multiple: true\n", download, "by ID, v4 extracts under the artifact's name without it")
-        self.assertNotRegex(download, r"\n\s+name:")
-        workflow = caller.split("\nname:", 1)[1]
-        self.assertIn("on: pull_request\n", workflow)
-        self.assertNotIn("pull_request_target", workflow)
-        self.assertNotIn("workflow_dispatch", workflow)
-        self.assertRegex(workflow, r"uses: [\w-]+/atipspec-trusted/\.github/workflows/atipspec-evidence\.yml@REPLACE_WITH_40_HEX_COMMIT")
-        with tempfile.TemporaryDirectory() as temporary:
-            written = {path.name for path in scaffold(Path(temporary).resolve() / "enterprise")}
-        self.assertLessEqual({"github-evidence-trusted.yml", "github-evidence-caller.yml", "policy.provider.example.toml"},
-                             written)
-        self.assertNotIn("github-evidence.yml", written)
-
-    def test_the_ssh_collector_signs_no_committed_record(self):
-        adoption = (resource_root() / "enterprise" / "ADOPTION.md").read_text(encoding="utf-8")
-        collector = adoption.split("\n6. ", 1)[1].split("\n7. ", 1)[0]
-        self.assertIn("clear_evidence(Project.find())", collector)
-        self.assertLess(collector.index("clear_evidence(Project.find())"), collector.index("calls `attest`"))
-
-    def test_the_provider_policy_example_loads_only_with_a_pinned_commit(self):
-        with tempfile.TemporaryDirectory() as candidate, tempfile.TemporaryDirectory() as secure:
-            policy = Path(secure) / "provider.toml"
-            text = (resource_root() / "enterprise" / "policy.provider.example.toml").read_text(encoding="utf-8")
-            policy.write_text(text, encoding="utf-8")
-            with self.assertRaisesRegex(AtipSpecError, "signer_digest must pin"):
-                TrustPolicy.load(policy, Path(candidate))
-            policy.write_text(text.replace("REPLACE_WITH_40_HEX_COMMIT", "0123456789abcdef0123456789abcdef01234567"),
-                              encoding="utf-8")
-            self.assertEqual(TrustPolicy.load(policy, Path(candidate)).mode, "provider")

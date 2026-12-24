@@ -1,88 +1,62 @@
-# AtipSpec
+---
+hide:
+  - navigation
+  - toc
+---
 
-**Spec-driven delivery for LLM coding clients. The developer leads, the model
-proposes, the CLI checks evidence and trusted acceptance.**
+<div class="hero" markdown>
 
-You keep talking to the coding client you already use: Claude Code, Codex,
-Cursor, GitHub Copilot, Gemini CLI or Antigravity. AtipSpec gives the model a
-short operating manual, one workflow per phase, and a command-line tool that
-owns everything that must not depend on the model's judgment.
+# Talk to your coding assistant
 
-<div class="grid cards" markdown>
+<p class="lead">AtipSpec asks for your yes on risky steps and does not call a feature done without tests and review. It runs beside Claude Code and Codex, on your machine, and calls no model of its own.</p>
 
--   :material-file-document-check: **The spec is the truth**
-
-    Every delivery starts with scenarios you approve in the conversation,
-    together with the approach and the tests; edit them afterwards and the
-    gate asks you again. The reviewer judges the code against them, criterion
-    by criterion.
-
--   :material-shield-check: **The contract is the law**
-
-    An architecture contract with machine-checked rules: stack, layers,
-    dependencies, required commands. Drift is refused, not discussed.
-
--   :material-check-decagram: **Evidence with authenticated provenance**
-
-    `atipspec verify` runs your test commands and records exit codes bound
-    to the working tree. Local success is `checked`; `verified` additionally
-    requires signed CI evidence and content-bound human approvals.
-
--   :material-source-branch: **Records in your repository**
-
-    Approvals, task progress, evidence and receipts are files next to the
-    code, each bound to the content it covers. Change that content and the
-    gate asks again. No service, no database.
-
--   :material-account-eye: **One adversarial review**
-
-    A reviewer in an isolated session reads a packet, not your conversation,
-    and writes one PASS or FAIL per criterion, each pointing to proof the gate
-    can find.
-
--   :material-scale-balance: **Context that stays small**
-
-    `atipspec context` loads exactly what a delivery needs and measures it
-    against a budget. Cost depends on the delivery, not on the age of the
-    project.
+[Get started](getting-started/installation.md){ .md-button .md-button--primary }
+[What it does not guarantee](limits.md){ .md-button }
 
 </div>
 
-## The flow in thirty seconds
+<div class="chat">
+<p class="you"><b>You</b> Let people search their notes.</p>
+<p class="ai"><b>Assistant</b> I wrote a one-page specification. Read it before I write code.</p>
+<p class="tool"><b>AtipSpec asks</b> Agree the specification before the code? + a search returns the notes that contain the text; + an empty search returns nothing; out of scope: spelling mistakes.</p>
+<p class="you"><b>You</b> Yes.</p>
+<p class="ai"><b>Assistant</b> Done. The tests failed first and pass now, and another agent reviewed the change.</p>
+</div>
+
+<p class="chat-note">Shortened example. AtipSpec's real question is longer; your assistant words its own sentences.</p>
+
+## What changes for you
+
+<div class="grid cards" markdown>
+
+- **Small changes just happen**
+
+    A text fix or a rename needs no question and no specification.
+
+- **A feature is agreed once**
+
+    You read one short page before any code is written, and say yes.
+
+- **Risk stops and asks**
+
+    Deleting, pushing or deploying with a command it recognises asks you first. Weakening an access check is decided before the change is closed. It does not see what a script hides.
+
+- **Work survives the chat**
+
+    Pause, close the session, or continue in the other assistant.
+
+</div>
+
+## A feature, start to end
 
 ```mermaid
-flowchart LR
-    E[explore] --> S[spec]
-    S --> P[plan]
-    P -->|you approve the proposal| B[build]
-    B --> R[review]
-    R -->|you accept the result| D[deliver]
-    C[contract] -.rules.-> P
-    C -.rules.-> R
-    K[curate] -.keeps context small.-> S
+flowchart TD
+    A([You ask]) --> B[Specification]
+    B -->|you agree| C[Test first, then code]
+    C --> D[Review by another agent]
+    D --> E([Done])
 ```
 
-1. **explore** an idea that is not clear yet, if needed.
-2. **spec** it with the model in an interview: scenarios in the living spec;
-   or **fix** a defect without the interview, by correcting the accepted
-   requirement it breaks.
-3. **plan** the approach, the files it will touch and the tests. You approve
-   scenarios, approach and tests together, once, in the conversation: the
-   proposal. The assistant records it with `atipspec accept --code`, the code
-   of what it showed you.
-4. **build** task by task, recording each one with `task-done`; `verify` runs
-   the final checks once.
-5. **review** by a reviewer in an isolated session.
-6. **deliver**: you accept the reviewed result, with its evidence and its
-   diff; the living spec is updated and the delivery archived. Commit, merge
-   and deployment follow your repository's policy; `merge-check` confirms the
-   branch before the merge.
+You ask and agree the specification; then come the test, the code, another agent's review and the end.
 
-You make three decisions: the contract once, each proposal and each result.
-An organization that needs authenticated approvals adds an external trust
-policy, where product, engineering and QA sign with enrolled identities. See
-the [guided delivery](flow/guided.md) end to end, and [enterprise
-acceptance](enterprise.md) for the trust boundary.
-
-[Install AtipSpec](getting-started/installation.md){ .md-button .md-button--primary }
-[Quick start](getting-started/quick-start.md){ .md-button }
+Next: [install it once](getting-started/installation.md), then [make a first change](getting-started/quick-start.md).

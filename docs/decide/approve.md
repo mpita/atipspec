@@ -1,0 +1,65 @@
+# Approve, reject or change the rules
+
+Your answer is recorded with what you approved. It is a record, not a signature.
+
+## Approve in the chat { #chat }
+
+<div class="chat">
+<p class="ai"><b>Assistant</b> This change removes a permission check, so I need your decision. Do you want it?</p>
+<p class="you"><b>You</b> Yes, approve it.</p>
+</div>
+
+Say you agree. The assistant runs exactly one command, alone, and your client asks you; only your answer to that prompt counts. Claude Code shows the whole question; Codex shows it as a message and then asks about the command.
+
+```bash
+atipspec approve 8c4c7ffbff78
+```
+
+If you answer with anything else, nothing is approved and the work goes on: a push or a deletion is asked again if it is tried. The question of a specification, or of work with risk, stays until you decide.
+
+## Decide from your terminal { #terminal }
+
+Use this to reject, ask for changes, redirect or change the scope, or when the client cannot ask. A terminal opened by an assistant does not count:
+
+```bash
+atipspec tasks
+atipspec task show
+atipspec approve
+atipspec task changes TASK_ID --note "Use a feature flag"
+atipspec task reject TASK_ID --note "Not this sprint"
+```
+
+```text
+AtipSpec: error: Refused inside an agent session (started by claude). Decide from your own terminal.
+```
+
+## Ask to approve everything { #all }
+
+By default AtipSpec asks only when there is risk. To be asked on every task, say so, or add the key to `.atipspec/workspace.json`; do not replace the file (the assistant cannot edit it alone):
+
+```json
+{"approvals": "all"}
+```
+
+```text
+This project asks before every change. Do you allow it?
+Proposed: edit on README.md
+Covers: this whole task, except what needs its own decision
+Risk: LOW
+```
+
+## Skip the tests-first rule { #no-tdd }
+
+Say “no tests first this time”. The assistant asks for it and your client asks you. Each criterion still needs a passing test. To turn it off for everyone, see [configure](../configure.md).
+
+```bash
+atipspec approve --no-tdd 88bc8b530700
+```
+
+```text
+Do you agree to go on in this task without tests that fail first (each criterion still needs one that passes)?
+```
+
+## A rejection stands
+
+A rejected task stays stopped until you reopen or cancel it. Finishing, resuming or a later call does not lift it. Full list of options: [CLI reference](../reference/cli.md#atipspec-task).

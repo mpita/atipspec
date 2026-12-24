@@ -4,8 +4,7 @@ Los skills guiados trabajan dentro del asistente de programación activo del
 usuario. Para una ejecución reanudable, `atipspec run <slug>` usa un adaptador
 de proceso configurado explícitamente. Nunca acepta la propuesta ni el
 resultado, y nunca hace commit, push, merge ni despliegue. Solo ejecuta
-entregas guiadas, y se niega bajo una policy de confianza externa, tanto si
-está seleccionada como si es obligatoria.
+entregas guiadas.
 
 El runner de procesos necesita un sistema POSIX para detener los procesos de un
 adaptador: Linux, macOS o WSL. En cualquier otro sistema, `run` se niega antes de leer la
@@ -30,7 +29,7 @@ Crea `.atipspec/adapter.json` antes de aprobar la propuesta:
 
 El ejecutable se ejecuta en la raíz del proyecto con una petición JSON en
 stdin. Debe escribir exactamente una respuesta JSON en stdout; la salida de
-diagnóstico va a stderr. El comando es un array argv, no código de shell. Los
+diagnóstico va a stderr. La orden es un array argv, no código de shell. Los
 cambios en la configuración del adaptador invalidan la aprobación de la
 propuesta guiada. El wrapper debe hacer cumplir los permisos solicitados y
 usar una conversación nueva del modelo para la revisión antes de declarar
@@ -64,7 +63,7 @@ Respuestas:
 `needs_decision`, `blocked` y `failed` también son status válidos y deben
 explicar el problema concreto en `summary`. Al completar una revisión se
 devuelve además `review_markdown`, que debe corresponder a los IDs de criterio
-y al árbol candidato del paquete. El revisor no debe modificar ficheros del
+y al árbol candidato del paquete. El revisor no debe modificar archivos del
 proyecto. El núcleo valida la forma de la respuesta, detecta la deriva del
 acuerdo y ejecuta su propia puerta de evidencia y revisión. Un mensaje `done`
 no establece la corrección ni la aceptación humana.
@@ -107,10 +106,8 @@ en `review-rounds.json`, igual que en `atipspec review`: cada revisión de otro
 candidato, contando la primera; cuando se han contado `review_rounds`, el
 runner se detiene en `needs_decision`.
 
-Las policies de confianza externas usan su propio workflow protegido de
-ejecución y aceptación; este runner inicial no las elude con registros de
-aprobación locales. Las métricas de tokens y de coste se informan como no
-disponibles, no como cero.
+Las métricas de tokens y de coste se informan como no disponibles, no como
+cero.
 
 ## Límites de la validación
 

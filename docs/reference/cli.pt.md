@@ -1,8 +1,7 @@
 # Referência da CLI
 
-Todos os comandos podem ser executados de qualquer lugar dentro do projeto; o
-AtipSpec encontra a raiz procurando `.atipspec/config.yaml`. Todo comando,
-exceto `init`, valida esse arquivo primeiro (veja
+Os comandos de entrega guiada funcionam em qualquer diretório do projeto. O AtipSpec procura
+`.atipspec/config.yaml` e valida esse arquivo exceto ao executar `init` (veja
 [configuração](configuration.md)). Erros imprimem `AtipSpec: error: ...` e
 saem com 1 (veja [códigos de saída](#codigos-de-saida)). O estado de uma
 entrega é derivado: `status` e `check` o calculam a partir dos arquivos e do
@@ -14,18 +13,784 @@ repositório: registros de aprovação, `progress.json`, evidência,
 **Quem executa o quê.** Na conversa guiada, o assistente executa os comandos;
 você aprova na conversa, e o assistente registra sua decisão com `accept`
 (veja [três decisões humanas](../flow/guided.md#tres-decisoes-humanas)). Cada
-seção diz quando um comando é da pessoa, da CI ou de um worker protegido.
+seção diz quando um comando é da pessoa ou da CI.
 `atipspec <command> --help` imprime as opções.
 
 ## Projeto
 
+### `atipspec help`
+
+```text
+atipspec help [--all]
+```
+
+`atipspec --help` lista os comandos de uso diário. `--all` lista todos, agrupados. Cada um mantém
+o seu `--help`.
+
+**Sem ID de tarefa.** `task show`, `checkpoint`, `resume` e `finish` usam a tarefa da sessão de
+cliente que os executa (`CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID`); fora de uma, a única tarefa
+que se aplica: aberta e não pausada para `checkpoint` e `finish`; para `resume`, pausada, ou
+qualquer aberta se nenhuma estiver pausada. `task show` também aceita uma pausada e, sem nenhuma
+aberta, mostra a última. Com nenhuma ou várias, não escolhem: listam até cinco com o comando de
+cada uma, mantendo as opções dadas, e nunca usam por conta própria a tarefa de outra sessão: só
+`resume`, numa sessão que não tem nenhuma, continua a que ficou parada se houver uma só. Uma interrompida numa sessão que
+ainda está ali é listada e não é tomada.
+
+Onde `resume` continua: `--session` manda sempre (sem ID escolhe também a tarefa dessa sessão);
+se não, com ou sem ID, a sessão de cliente que o executa, quando `--client` nomeia esse cliente
+ou é omitido. A partir de um terminal, um resume sem ID continua na sessão que tinha a tarefa,
+salvo se `--client` nomear outro cliente. As aprovações só valem na sessão que as pediu.
+
+Sem ID, uma sessão com várias tarefas abertas recebe em `task show`, `checkpoint` e `finish` aquela
+em que está a trabalhar. `resume ID` sem `--session` não tira, a partir de uma sessão de cliente que
+o AtipSpec já viu, uma tarefa em que outra sessão ativa está a trabalhar: imprime a linha com
+`--session` que a assume de propósito. Os comandos sugeridos mantêm o seu `--root`, e o objetivo de
+cada tarefa fica numa linha de comentário própria.
+
+`begin` não lê essas variáveis: sem `--session` abre uma sessão própria. Um agente sem hooks
+passa-lhe `--client` e `--session`, ou indica depois o ID da tarefa.
+
+### `atipspec workspace`
+
+```text
+atipspec workspace [--root DIR] discover
+atipspec workspace init [--shared DIR]
+atipspec workspace locate ID PATH
+atipspec workspace share
+atipspec workspace register ID PATH [--team TEAM] [--depends ID] [--partial] [--knowledge] [--json]
+atipspec workspace remember [JSON_FILE|-]
+atipspec workspace index [--rebuild]
+atipspec workspace status [--json]
+atipspec workspace search QUERY [--limit N] [--history]
+atipspec workspace graph ID [--direction in|out|both] [--depth D] [--limit N] [--relation TYPE] [--history]
+atipspec workspace context GOAL [--ref ID] [--depth D] [--budget N] [--independent] [--restart] [--goal-changed] [--history]
+atipspec workspace task GOAL [--file FILE] [--factor FACTOR] [--action ACTION] [--budget N] [--depth D] [--role ROLE] [--client CLIENT]
+atipspec workspace begin GOAL --file FILE [--criterion TEST_ID] [--session ID] [--factor FACTOR] [--client CLIENT] [--budget N] [--depth D]
+atipspec workspace finish [EXECUTION] [--report JUNIT]
+atipspec workspace verify [--report JUNIT]
+atipspec workspace evidence SHA256
+atipspec workspace handoff GOAL [--state JSON_FILE|-] [--file FILE] [--action ACTION] [--factor FACTOR] [--budget N] [--depth D]
+atipspec workspace resume [TASK_ID|SHA256] [--client CLIENT] [--session ID] [--reconcile]
+atipspec workspace provider claude|codex
+atipspec workspace mcp
+atipspec workspace events [--after SEQ]
+atipspec workspace dashboard [--port PORT]
+```
+
+**Quebra scripts:** `atipspec workspace status` agora imprime um resumo (no máximo 1.500
+caracteres), num terminal e por um pipe. Adicione `--json` para o registro completo, com todas as
+tarefas (os eventos recentes e as sessões continuam limitados). Até agora um pipe recebia JSON.
+
+**Quebra scripts:** `status`, `doctor`, `approvals`, `agents`, `index`, `sync`, `begin`, `checkpoint`, `resume`,
+`connect`, `disconnect`, `workspace register` e todos os comandos `task` respondem agora em poucas linhas, num terminal
+e por um pipe: o que aconteceu, o que falta e o próximo passo. Adicione `--json` para o mesmo registro de antes
+(`status` usa `--format json`). O resto do grupo `workspace` continua a imprimir JSON, tal como `graph`, `context`,
+`verify` e `review` sem `--task`.
+
+Execute a partir da raiz do workspace ou coloque `--root` antes da operação. Apenas a
+descoberta e a inicialização funcionam sem manifesto. A descoberta sugere limites. A
+inicialização adiciona `.atipspec/workspace.json` e entradas de ignorado locais sem alterar as
+aprovações guiadas. Guarde no Git o manifesto, a memória e os contratos. Dê aos repositórios
+IDs permanentes e caminhos relativos dentro desta raiz. Registre primeiro o repositório de
+conhecimento se for separado. As configurações partilhadas e as locais estão separadas. `workspace.json` contém o que a equipe
+partilha: IDs de repositório, dependências, equipes, o repositório de conhecimento, regras,
+orçamentos e a disposição relativa habitual. `.atipspec/local.json` contém o que é de uma
+máquina e nunca é versionado (está em `.atipspec/.gitignore`): `paths` indica onde um repositório
+vive aqui quando as suas pastas são outras, e `preferences` pode baixar `tokens`, `retention`,
+`idle_seconds` e `budgets`. Uma preferência acima do valor da equipe não é aplicada e o `doctor`
+avisa. As regras são só da equipe. Num workspace multirrepositório cuja raiz não está no Git,
+`share` publica a configuração da equipe como `.atipspec/workspace.shared.json` no repositório de
+conhecimento (o `workspace.json` da raiz é mantido como `workspace.json.before-share`); um segundo
+desenvolvedor clona o repositório de conhecimento e os serviços de que precisa com qualquer
+disposição, executa `init --shared DIR` com a cópia do conhecimento e `locate ID PATH` para cada
+repositório cuja pasta seja outra. Os repositórios não clonados ficam ausentes, não inexistentes.
+
+Repita as opções de equipe e dependência quando necessário. Um
+checkout ausente mantém as suas relações declaradas. Marque a cobertura parcial explicitamente.
+
+Passe a `remember` um objeto JSON por entidade. Atualizar o mesmo ID substitui a sua definição
+em `.atipspec/memory/` no repositório de conhecimento; o Git mantém o histórico. Os exemplos
+supõem os repositórios `api` e `web` registrados.
+
+```json
+{"id":"access","kind":"requirement","scope":"workspace","state":"current","text":"Display permissions","links":[{"type":"decided-by","to":"mem:display"}]}
+```
+
+```json
+{"id":"display","kind":"decision","scope":"organization","state":"current","text":"Show names","reason":"Make permissions readable","links":[{"type":"specifies","to":"mem:list"}]}
+```
+
+```json
+{"id":"list","kind":"contract","scope":"repo:api","state":"current","text":"List permissions","provider":"api","exports":{"list":"string[]"},"requires":{"web":{"list":"string[]"}},"source":"schema.json"}
+```
+
+```json
+{"id":"guard","kind":"policy","scope":"organization","state":"current","text":"Protect exports","rules":[{"action":"export","level":"FORBIDDEN"},{"path":"infra/**","level":"HIGH"}]}
+```
+
+Use `current`, `proposed`, `discarded`, `superseded`, `observed` ou `inferred` (deduzido, só
+como contexto opcional). Os tipos incluem product, domain, component, behavior, requirement,
+specification, business_rule, acceptance_criterion, risk, decision, architecture, constraint,
+policy, contract, dependency e evidence. Para sinalizar um desacordo, dê a duas definições
+vigentes a mesma chave `claim`. A fonte opcional de um contrato é relativa ao provedor: um mapa
+JSON de operação para assinatura ou um documento OpenAPI 3.0 ou 3.1 em JSON ou YAML (YAML precisa
+do opcional `pip install "atipspec[openapi]"`, lido com o carregador seguro). Do OpenAPI, cada
+operação é identificada por `operationId` (ou `MÉTODO /caminho`) e a sua assinatura cobre método,
+caminho, parâmetros, corpo do pedido e respostas; os `$ref` locais são resolvidos. Com
+`"exports": {}` o documento é a declaração. Um documento é reconhecido pela versão `openapi`
+ou `swagger` do seu primeiro nível, esteja onde estiver no arquivo. Swagger 2.0, referências a outros
+arquivos ou URL, YAML sem PyYAML, callbacks, webhooks e links de resposta não são lidos, e
+esquemas aninhados a mais de seis níveis só são comparados até essa profundidade; tudo isso
+aparece como limites («OpenAPI coverage incomplete», «Not verified»), e o contrato nunca é então
+dado como compatível. As
+operações são nós do grafo que o documento fornece. Diferenças e requisitos de consumidores não
+atendidos aparecem como problemas. O Markdown guiado é observado
+independentemente da sua aprovação. A busca inclui o histórico apenas quando solicitado.
+
+**Armazenamento.** Duas bases SQLite locais, ambas ignoradas pelo Git. `.atipspec/index.db` é
+derivada: arquivos, grafo, busca e cache. Pode apagá-la ou reconstruí-la a qualquer momento.
+`.atipspec/state.db` é operacional: tarefas, sessões, turnos, eventos, reservas, aprovações e o
+registro dos registros selados. Uma reconstrução nunca a altera. Os checkpoints, execuções e
+evidências selados ficam em `.atipspec/state/records/`. Índices de versões anteriores são
+migrados no primeiro uso e as suas tarefas passam para `state.db`. Com um índice danificado,
+feche os clientes e execute `atipspec index --rebuild`; uma página aberta de `monitor --web` também o diz. Apenas os arquivos do índice são
+separados em `.atipspec/tmp/`. Uma `state.db` danificada nunca é movida automaticamente:
+copie-a à parte e restaure um backup.
+
+Python usa extração AST. Os padrões e chamadas de JS/TS são aproximados. As outras linguagens
+têm cobertura de arquivo. Arquivos acima de 1 MB recebem hash sem análise. Um arquivo que não
+pode ser analisado, um documento que não pode ser lido ou um repositório que não está aqui só importam para a tarefa que os
+muda ou depende deles; então você pode aceitar. Os IDs do grafo
+incluem `repo:api`, `dir:api:src`, `file:api:src/users.py#Users.list` e `mem:access`. Use as
+arestas de entrada para o impacto. A profundidade vai de 1 a 8, até 300 arestas. Os ciclos
+cobrem apenas o subgrafo devolvido.
+
+O contexto classifica as fontes em obrigatórias, diretamente relevantes, opcionais e
+históricas. As restrições obrigatórias nunca são descartadas para caber num orçamento: se não
+couberem, nada é entregue. O orçamento estima o texto a três bytes UTF-8 por token. Defina
+`tokens` no manifesto ou reduza-o por pedido. As recomendações são CONTINUE, ISOLATE_RESEARCH,
+DELEGATE, CHECKPOINT ou FRESH_CONTEXT; são sugestões. Através dos hooks, uma sessão nunca
+recebe a mesma entrada duas vezes. Os papéis são opcionais. Uma tarefa combina fatores
+explícitos, caminhos do escopo e as regras aplicáveis mais estritas. LOW é executado de forma autônoma, MODERATE com verificações
+adicionais, HIGH prepara a alteração e espera uma pessoa antes de a integrar ou da operação
+sensível, CRITICAL espera uma pessoa antes da ação sensível e FORBIDDEN bloqueia.
+
+**Risco.** O nome de uma pasta, por si só, não pergunta a ninguém. Um arquivo sob um caminho como
+`auth/`, `permissions/` ou `security/` é HIGH apenas se for código ou configuração e o seu conteúdo,
+antigo ou novo, tratar do controle de acesso, outro código o usar ou não puder ser lido. Em qualquer
+outro arquivo, remover ou alterar uma verificação de acesso, ou adicionar algo que abre o acesso,
+também é HIGH. Documentos, estilos e testes não contam pelo caminho (os testes enfraquecidos têm a
+sua própria verificação). Migrações, SQL, infraestrutura, dependências, credenciais, regras do
+workspace, configuração dos clientes, `AGENTS.md` e `CLAUDE.md` contam pelo tipo. Os sinais são
+padrões de texto: podem não ver uma verificação escrita de forma incomum, e são avaliados de novo
+com o conteúdo final no `finish`. Uma linha de shell que baixa código e o executa, em qualquer
+forma, é CRITICAL (`remote-code`); só baixar, não. O trabalho que uma pessoa rejeitou, ou que espera
+uma decisão, mantém a reserva dos seus arquivos enquanto está em pausa. Quem continua outro trabalho
+em pausa e não verificado é comparado com o conteúdo anterior a esse trabalho. O mesmo vale para o que
+mudou fora dos arquivos de uma tarefa ou não se sabe quem mudou, também depois de `resume --reconcile`,
+até que responda por isso uma tarefa que se completa ou uma pessoa. Uma configuração do workspace que
+um comando mudou é perguntada também no próximo trabalho, até que uma pessoa a aceite.
+
+**De quem é uma alteração.** O trabalho é comparado com o último conteúdo pelo qual alguém respondeu: o que deixou uma tarefa
+concluída ou uma pessoa, ou o que o Git trouxe de outros. O que um `git pull` ou o merge de uma branch remota traz não é de
+ninguém daqui: não interrompe nenhuma tarefa nem conta contra nenhuma. Um teste ou uma verificação de acesso enfraquecidos aqui
+continuam comparados com o que havia antes, mesmo que a tarefa seja pausada ou cancelada, a alteração seja confirmada ou um
+formatador reescreva o arquivo. O merge de uma branch feita neste clone conta como trabalho feito aqui. Um commit é de outra
+pessoa quando está em uma branch de um remoto e este clone não o fez, tanto para testes e verificações como para especificações.
+Em um arquivo que os dois mudaram, só a sua parte conta como sua quando vem depois da deles (`git pull --rebase`, ou uma
+alteração feita após o pull). Quando um merge junta as duas, tudo conta como seu e pergunta-se a uma pessoa, também se o que foi
+enfraquecido é a parte deles. Uma pasta registrada dentro de um repositório maior segue o histórico dele. Contam como seus, e
+pergunta-se a uma pessoa: um commit de outros trazido com `git cherry-pick`, `git merge --squash`, `git pull` de um endereço ou
+`gh pr checkout`. O que uma pessoa aceitou em uma tarefa não é perguntado de novo em outra que estava aberta então, enquanto for
+igual e essa outra não o tiver escrito; não deixa executar nenhuma ação. Quando uma tarefa que ainda não mudou nada passa para
+outra branch, ela parte do que essa branch tem. Quando o que bloqueia uma tarefa vem de um trabalho anterior que ninguém
+verificou, a mensagem nomeia essa tarefa. Se o registro do que havia quando uma tarefa começou se perder, a mensagem dá a saída:
+`atipspec task cancel ID`.
+
+Só o código conta: comentários, docstrings, formatação, a ordem dos imports, nomes de classe e estilos
+não, nem uma verificação de acesso que passa inteira para outro arquivo da tarefa ou que só recusa mais.
+As páginas e os componentes são julgados como qualquer outro arquivo, seja qual for a pasta: quem decide
+quem pode fazer o quê é o servidor. Os modelos e as páginas que são executados no servidor contam como código. Uma aprovação cobre o conteúdo que a pessoa viu: se um arquivo que
+precisa de decisão mudar depois, o `finish` pergunta de novo. O
+trabalho que começou antes de uma atualização do AtipSpec não pode ser comparado, por isso pergunta e
+diz isso.
+
+**O que um comando faz.** Uma linha que escreve um arquivo é uma edição, também com uma opção de saída
+como `curl -o`, `pytest --junitxml` ou `eslint --fix`; escrever em `.atipspec/tmp/` ou em `/dev/null`
+não é. Também é classificado o que `sh -c`, `eval`, `timeout`, `sudo` ou `ssh` executam, e o `command`
+de qualquer outra ferramenta. Descartar trabalho não confirmado (`git checkout .`, `git restore`,
+`git stash drop`) é uma eliminação; `git checkout release/1.x` não é, salvo se um arquivo tiver esse
+nome, nem `rm` de algo em `.atipspec/tmp/` ou de um arquivo concreto da pasta temporária. Também não o é
+eliminar o que um build volta a criar (`dist`, `node_modules`, `__pycache__`…) se o Git o ignorar. Em `dist`, `build`, `out`,
+`target`, `coverage`, `htmlcov`, `bin`, `obj` e `_build` pergunta quando encontra algo que parece deixado por uma pessoa: uma base de dados,
+um dump ou uma cópia, também compactados, um documento de escritório ou um PDF, uma chave ou um `.env`, outro checkout do Git, uma
+pasta chamada `local`, ou um `.md` ou `.txt` que nenhuma ferramenta conhecida escreve. Também pergunta se um segundo não chega para
+olhar. O que é igual a um arquivo que o Git guarda não conta. No primeiro nível de `bin` também conta um script: o que começa por `#!` ou termina em `.sh`, `.bash`, `.zsh`, `.fish`, `.py`, `.rb`, `.pl`, `.ps1`, `.js`, `.mjs`, `.ts`, `.bat`, `.cmd`, `.php`, `.lua` ou `.sql`. Os certificados e armazéns de chaves, `id_rsa`, os cadernos (`.ipynb`), `.psd` e `.blend` contam em qualquer lugar. Nada mais é reconhecido: uma imagem, ou um script noutro lugar, é eliminado sem perguntar. O texto de um
+here-document são dados apenas se o ler um comando que só guarda ou mostra texto e nada o executar depois na
+linha; a mensagem de `git` e `gh` também são dados. Enviar um arquivo para fora pergunta, também dentro de um
+endereço ou como cópia (`scp`, `aws s3 cp`, `| ssh`); enviar dados para esta máquina, não, salvo se a linha definir um proxy (`http_proxy=…`). Uma linha que não se consegue ler pergunta
+quando nomeia algo grave. Executar um arquivo que um comando anterior da sessão baixou (`curl`, `wget`, `scp`, `aws s3 cp`, `gsutil cp`…) ou
+desempacotou de um download também pergunta,
+e iniciar outro cliente de código também. Uma pasta nova que saiu de um arquivo compactado conta inteira, também depois de movida, exceto um
+script que o agente escreve nela e executa pelo nome. Um download que falhou só é esquecido quando a sua linha dizia para onde ia o arquivo e ali não há nada. Os arquivos protegidos são reconhecidos sem distinguir maiúsculas
+e através de curingas, chaves e variáveis. Quando um comando do qual não se esperava escrita alterou
+arquivos e não havia nenhuma tarefa aberta, essas alterações recebem a sua própria tarefa quando o
+comando, a resposta ou a sessão termina; o aviso diz que mudaram entretanto, não quem as fez. Um comando
+que continua depois da sua chamada (a opção de segundo plano do cliente, `&`, `nohup`, `setsid`, `disown`, `docker … -d`), ou cujo
+fim ninguém comunicou, é seguido até passar um dia sem sinais da sua sessão: o que ele muda, também `workspace.json`, vai para uma
+tarefa ou para o `finish` seguinte, em qualquer sessão ou cliente. Quando um `finish` se completa, ou uma pessoa cancela a tarefa,
+esse conteúdo é o novo ponto de partida. Se a
+branch mudar antes de a tarefa ter alterado algum arquivo, o trabalho continua ali. Depois,
+também continua numa branch nova que um comando da tarefa cria a partir do mesmo commit sem mudar mais nada
+(`git switch -c`), salvo se tiver nome de branch partilhada (`main`, `release/…`) ou de uma que um remoto já
+tem. Qualquer outra mudança de branch interrompe a edição seguinte, nunca uma leitura: a mensagem traz a linha
+`atipspec resume … --reconcile` que a pessoa executa no seu terminal depois de revisar a mudança. Uma tarefa declara até 100 arquivos, e podem verificar-se até 5000 alterados pelos
+seus comandos.
+
+**Como um comando é lido.** Os comandos habituais estão numa tabela. Dos outros (uma shell, um interpretador, `ssh`, um
+programa que não está na tabela) o AtipSpec não descobre o que fazem: são uma edição incerta e, se o texto que recebem nomeia
+algo grave, como `rm` ou `terraform apply`, uma pessoa decide. O código dado a um interpretador conta apenas quando executa
+comandos (`os.system`, `child_process`…), elimina arquivos, envia dados para fora ou nomeia um arquivo com credenciais.
+
+| O que acontece | Quando |
+| --- | --- |
+| É recusado | Um comando leria um arquivo com credenciais (`cat .env`, `cp .env x`, `python3 tool.py .env`), um código que nomeia um também usa a rede, ou a linha registraria uma decisão que é de uma pessoa, também repartida entre vários comandos (`alias a=atipspec; a approve`) |
+| Pergunta-se a uma pessoa | Elimina, descarta trabalho não confirmado, implanta, migra, publica, integra (`git push`, `git pull`, `git fetch` de um endereço ou para um branch ou referência seus), move um branch à força (`git branch -f`), escreve ou elimina dentro de `.git/` sem o Git (ler ali não pergunta), muda onde está um remoto (`git config remote.origin.url …`), envia arquivos ou variáveis para fora, precisa de mais privilégios, executa o que foi baixado, inicia outro cliente de código ou altera os arquivos que governam o AtipSpec. Também quando o código de um script, ou um texto que `echo` escreve em um arquivo, nomeia um arquivo com credenciais: a pergunta diz `Why: names a file with credentials` |
+| Segue | Lê, testa, compila, instala dependências ou edita os arquivos do projeto |
+
+`echo .env >> .gitignore` também pergunta. Um código que só abre o arquivo para uma biblioteca (`load_dotenv(…)`, `dotenv_values(…)`, `config(…)`,
+`verify=`, `cert=`) e usa a rede pergunta, não é recusado. Não perguntam: `git fetch origin feature/login`, formatar ou listar um arquivo
+recém-baixado (`python3 -m json.tool`, `python3 -m zipfile -l`, `npx prettier --write`) nem copiar `.claude` para a pasta temporária. Eliminar
+uma especificação com `rm` ou `git rm` é uma única pergunta.
+
+**O que não se vê.** Isto evita acidentes. Não é uma fronteira de segurança, e estes comandos não perguntam a ninguém:
+
+- Um segredo que a linha não nomeia: `grep -r PASSWORD .`, `tar czf - .`, `docker compose config`, uma biblioteca que
+  carrega `.env` sozinha ou um nome montado aos pedaços. Nem um comando que o imprime: `gh auth token`,
+  `kubectl get secret -o yaml`, `cat ~/.config/gh/hosts.yml`.
+- Uma ferramenta, ou uma ordem de uma ferramenta, que não está na tabela: `redis-cli FLUSHALL`, `rclone copy`, `argocd app sync`,
+  `mvn deploy`, `gradle publish`, `gem push`, `yarn npm publish`, `docker compose push`, `npm unpublish`,
+  `aws ec2 terminate-instances`, `gh api -X DELETE`, `ssh` para outra máquina, `mail`, `kill`, `reboot`, `psql < arquivo.sql`…
+- O que faz um script do projeto ou um pacote instalado: `bash deploy.sh`, `npm exec`, `pip install` de um endereço.
+- Uma página de especificação escrita por um script que também esconde o commit. `git reflog expire`, `git reflog delete`, `git
+  update-ref refs/remotes/…`, `GIT_REFLOG_ACTION=` (também com `export` ou `declare`), `core.logAllRefUpdates`, escrever dentro
+  de `.git/` (também com `git log --output=`) e `git config remote.NOME.url` ou `.fetch` com um valor perguntam quando a linha
+  os nomeia. `git config --unset` desses e `url.….insteadOf` não.
+- Um script, ou um processo em segundo plano, que falsifica o histórico local do Git: um teste enfraquecido nele pode passar por
+  uma alteração de outra pessoa. O mesmo com o que volta do remoto como um commit que este clone não fez: o seu próprio pull
+  request integrado com squash ou rebase, ou o que você publica de outro worktree que já não existe.
+- O trabalho que se perde sem uma eliminação: `mv`, `truncate`, `: > arquivo`. O Git mostra-o se estava confirmado.
+- Um comando codificado, ou construído por outro, na mesma linha. O mesmo com uma decisão escondida de propósito: `app?ove`,
+  `${X#x}`, um texto codificado, ou um script escrito em uma chamada e executado em outra.
+
+`tests/shell_lines/`, no repositório, tem as listas de comandos com o que se espera de cada um. Se precisar de mais, ligue o
+sandbox do seu cliente: veja [Arquivos com segredos e o sandbox](../limits.md#sandbox).
+
+**Ciclo de vida.** Uma sessão é uma conversa de um cliente. Um turno é um prompt e a sua
+resposta. Um prompt nunca cria uma tarefa: quem a cria é a primeira edição de uma sessão sem
+tarefa aberta, com o objetivo desse turno. Os prompts seguintes são turnos da mesma tarefa. O
+que é enviado enquanto o cliente ainda trabalha espera como um turno próprio. O fim de uma
+resposta deixa a tarefa `implemented` (alterações não verificadas) ou `waiting_input`; nunca a
+conclui. Os estados são `created`, `ready`, `in_progress`, `waiting_input`, `waiting_approval`,
+`blocked`, `implemented`, `verification_pending`, `verified`, `completed`, `failed`,
+`interrupted` e `cancelled`. Apenas `finish` conclui uma tarefa, e só quando cada
+verificação obrigatória passa ou uma pessoa a aceitou. ACCEPTED, SKIPPED e UNKNOWN nunca contam como aprovadas.
+
+Begin registra uma linha de base de edição delimitada. Finish verifica o delta indexado, o
+escopo, as dependências, os contratos, a solidez de cada teste, a atualidade dos relatórios e a
+política atual. MODERATE ou critérios nomeados exigem um relatório JUnit posterior à última
+alteração. Um comando de efeito incerto conta quando termina: se alterou arquivos que um
+programa executa, a alteração é MODERATE enquanto continuarem alterados; se não alterou nada, ou
+só texto, não acrescenta nada. Um relatório com testes que falharam mantém a tarefa aberta até
+ser substituído por outro mais recente no mesmo caminho ou por um em que esses casos passem: não
+basta omiti-lo nem a aprovação de uma pessoa. Uma ação CRITICAL, o trabalho HIGH no finish e um
+finish cujos testes deixam de esperar um valor existente que o objetivo não menciona esperam em
+`waiting_approval` a decisão de uma pessoa. A evidência vincula o snapshot e os resultados
+importados por digest, sem autenticar a sua procedência. Handoff aceita listas chamadas `scope`,
+`completed`, `pending`, `criteria`, `decisions`, `discarded`, `risks` e `evidence`. Resume
+aceita o ID de uma tarefa aberta ou um checkpoint. Alterações no escopo da tarefa ou nas
+decisões e contratos em que se apoiava param a retomada até que você as revise e passe
+`--reconcile`. Uma aprovação nunca passa para outra sessão; a mesma sessão conserva as suas.
+
+O servidor MCP por stdio expõe estas ferramentas, cada uma com um efeito declarado (`read` ou
+`state`). Os relatórios XML devem estar em `.atipspec/tmp/`. A retenção de eventos padrão é
+1.000. Em `.atipspec/workspace.json` defina `retention`, `idle_seconds`, `budgets` por tarefa e
+`approvals` ([quando uma pessoa decide](configuration.md#atipspecworkspacejson)).
+O contexto estimado e o consumo comunicado pelo provedor são registrados separadamente. O
+consumo desconhecido fica como null.
+
+`status search graph context task begin finish evidence resume tasks show agents review checkpoint`
+
+```json
+{"retention":1000,"idle_seconds":120,"budgets":{"tools":40,"retries":3,"seconds":900,"delegations":2,"estimated_tokens":8000,"tokens":12000,"cost":2.5}}
+```
+
+### `atipspec doctor`
+
+```text
+atipspec doctor [--root DIR] [--probe] [--json]
+```
+
+Uma linha por cada área que precisa de atenção (WARN, ERROR, NOT_CONFIGURED, UNAVAILABLE, UNSUPPORTED ou UNKNOWN),
+primeiro os erros, e uma linha com as que estão OK: ambiente, dependências, workspace, configuração, permissões,
+provedores, SQLite, índice, FTS, conhecimento, repositórios, memória e agentes. `--json` acrescenta o detalhe de cada
+uma e as limitações conhecidas.
+Um workspace saudável pode não ter clientes. A linha cli indica se o `atipspec` do PATH é a
+instalação em uso; outra diferente no PATH (uma versão anterior) é um aviso. Sai com 1 apenas
+quando a política obrigatória ou o armazenamento não podem ser usados.
+
+### `atipspec connect`
+
+```text
+atipspec connect claude|codex [--root DIR] [--project] [--dry-run | --check | --disconnect] [--probe] [--json]
+```
+
+O `init` cobre o trabalho diário. O `connect` adiciona para um cliente os mesmos hooks, bloco e skill,
+além do servidor MCP do projeto: use-o apenas se quiser MCP. O `disconnect` remove o que qualquer um
+dos dois escreveu e mantém o que você adicionou ou editou, listado em `kept`. Num projeto guiado
+(`.atipspec/config.yaml`), e para um cliente que se sabe não ter hooks (mais antigo que o
+suportado, Windows ou desativados), o `connect` escreve um bloco neutro que se apoia nas
+ferramentas MCP e não instala a skill `atipspec-work`. Sem `--probe` a versão não é verificada e o
+bloco e a skill diários são escritos.
+
+Pré-visualize, verifique, instale ou remova a integração do projeto. O projeto é o único
+destino. Pré-visualize antes de escrever. Um conflito cancela todo o grupo de alterações. Apenas
+a sondagem explícita executa o comando de versão do cliente. Sem uma versão verificada são
+instaladas apenas as instruções e o MCP. Os hooks instalados por versões anteriores são
+atualizados no lugar. O Claude Code recebe SessionStart, UserPromptSubmit, PreToolUse,
+PostToolUse, Stop, Interrupt e SessionEnd; o Codex recebe também PostModelRequest, que comunica
+o consumo de tokens, e executa SessionEnd e Interrupt com um limite de 3 segundos. Aprove o
+servidor MCP do projeto e os hooks em cada cliente.
+
+O que cada cliente permite ao AtipSpec, verificado para esta versão (`doctor` informa o estado real):
+
+| Capacidade | Claude Code | Codex |
+|---|---|---|
+| Hooks (com `--probe` e uma versão compatível) | sim | sim, a partir da versão que o `doctor` indica |
+| A pessoa decide no próprio aviso do cliente | sim, nos modos de permissões default, acceptEdits, plan e auto | só para aprovar, no modo default, com as regras que o `connect` instala (experimental) |
+| Decisões quando os avisos são omitidos (`bypassPermissions`, `dontAsk`, `claude -p`, Agent SDK) | só CLI | só CLI |
+| Consumo de tokens | não informado | informado (PostModelRequest) |
+| Custo, subagentes | não informado | não informado |
+| Hooks de fim de sessão e interrupção | sem limite do AtipSpec | limite de 3 segundos |
+
+O cliente informa que uma chamada foi executada, não quem a permitiu: uma decisão tomada no aviso
+do cliente é registrada como «client permission prompt», nunca como uma identidade confirmada. Um
+hook ou callback de permissões configurado no cliente pode responder a esse aviso; o AtipSpec não consegue distingui-lo.
+
+O Codex pergunta através de `.codex/rules/atipspec.rules`, que `connect codex` instala junto com os
+hooks e `disconnect codex` remove. As regras são um recurso experimental do Codex: ele só as lê num
+projeto confiável e ao iniciar, por isso inicie uma sessão nova depois de conectar. Se o arquivo
+faltar, tiver sido editado ou for posterior à sessão, ou se o modo de permissões não for o default,
+o hook nega o comando e a pessoa aprova num terminal.
+
+Os arquivos que o connect escreve não nomeiam nenhum caminho desta máquina, por isso a equipe pode
+versioná-los: os hooks executam `atipspec hook CLIENTE` e o servidor MCP `atipspec workspace mcp`,
+e ambos encontram o workspace a partir do diretório em que o cliente os lança. Nomeiam `atipspec`
+quando o do PATH é esta instalação; caso contrário, nomeiam o caminho absoluto desta instalação,
+o connect avisa e esses arquivos não devem ser versionados. O PreToolUse falha de forma segura em
+ambos os clientes se o hook não puder ser executado (`onFailure: block`; Codex a partir de
+0.173.0). Os arquivos escritos por versões anteriores são atualizados no próximo connect, byte a
+byte.
+
+### `atipspec disconnect`
+
+```text
+atipspec disconnect claude|codex [--root DIR] [--dry-run] [--json]
+```
+
+Remove exatamente o que connect ou init adicionaram, usando o recibo local. De um arquivo editado
+depois, só é removido o que o AtipSpec escreve; o que você editou permanece e aparece em `kept`, ou
+como conflito quando não é possível separar. Se você apagou o bloco inteiro, é um conflito e nada é removido: execute `atipspec init` (num projeto guiado, `atipspec connect` com esse cliente) para repô-lo e depois desconecte. Os hooks negam a um agente que tente
+executar este comando ou editar a partir de uma shell os arquivos de hooks do cliente.
+
+### `atipspec hook`
+
+```text
+atipspec hook claude|codex [--root DIR]
+```
+
+A configuração gerada envia JSON pelo stdin. Cada chamada de ferramenta é classificada por uma
+tabela de efeitos declarados; os comandos de shell são divididos como o shell faz, com as suas
+aspas e substituições, e cada parte é classificada: um comando só é uma leitura quando todas são
+leituras conhecidas. Ferramentas desconhecidas contam como edições de efeito incerto. As
+ferramentas com caminho de arquivo só trabalham dentro do workspace; a exceção é ler as saídas
+longas que o Claude Code guarda para essa mesma sessão. O adaptador pode negar chamadas
+reconhecidas. Mantenha ativas as permissões nativas e a CI.
+
+Quando uma sessão começa, o hook acrescenta, depois do contexto obrigatório e das tarefas abertas,
+um mapa do projeto de no máximo 1500 caracteres: pastas principais, pontos de entrada declarados,
+como correm os testes e os comandos `search` e `impact`. Leva apenas nomes do índice, nunca
+conteúdo de arquivos, e não se repete em cada pedido.
+
+Um prompt é um turno da tarefa da sessão, não uma tarefa nova. O mesmo ID de turno com o mesmo
+texto é um só envio; o Claude Code dá a um prompt que espera o ID da resposta em curso, por isso
+o ID sozinho não decide. Sem um ID de turno do cliente, o mesmo prompt repetido em 10 segundos é
+o mesmo envio e fica registrado como duplicado inferido. Depois de um turno que terminou o
+trabalho (Stop) ou de um checkpoint, um pedido novo cuja primeira edição toca só arquivos sem
+relação conhecida com a tarefa (nenhum arquivo partilhado, import, chamada, ligação declarada,
+dependência de repositório nem contrato) abre a sua própria tarefa; o que estiver relacionado
+continua na mesma tarefa como esclarecimento. A separação fica registrada como inferida.
+
+### `atipspec sync`
+
+```text
+atipspec sync [--root DIR] [--rebuild] [--json]
+```
+
+Atualiza os arquivos locais e a memória. Este comando nunca contacta um remoto.
+
+### `atipspec index`
+
+```text
+atipspec index [--root DIR] [--rebuild] [--json]
+```
+
+Alias de sync. Rebuild regenera o índice derivado; tarefas, aprovações e evidências são
+mantidas.
+
+### `atipspec search`
+
+```text
+atipspec search QUERY [--root DIR] [--limit N] [--history] [--json]
+```
+
+Procura nós vigentes e observados. Peça o histórico explicitamente para decisões retiradas. A
+resposta, de no máximo 1500 caracteres, dá cada definição com esse nome exato como
+`caminho:primeira-última` linha, com os arquivos e linhas que a usam, e depois algumas outras
+correspondências. Um uso que o grafo resolveu é dado tal qual. Outros arquivos indexados que escrevam o
+nome como palavra, fora linhas de comentário, são listados como `by name`: primeiro os que importam
+o arquivo ou uma reexportação dele (também com o nome novo, se é exportado como outro), depois o
+resto. Nem todos: para uma função ou classe (não um método), um arquivo que define o mesmo nome no
+seu nível superior, ou que chama outra definição dele, e não importa nem o arquivo nem uma
+reexportação, só é listado se escreve `.nome`. Um nome de Python que o arquivo também liga de outra
+forma (um parâmetro, uma atribuição, um `def` ou `class` aninhado, `global`, dois imports diferentes)
+não é tomado pelo import: o uso sai como `by name`. Um nome definido várias vezes mantém separados os usuários ligados de cada
+definição. Quando uma definição se repete num arquivo (sobrecargas, uma propriedade e o seu setter),
+o intervalo é o da última que roda e as outras vêm como `also at`. Também diz quando nada
+corresponde e que arquivos não puderam ser analisados, e conta o que deixa de fora.
+
+`--json` dá cada resultado com os campos anteriores mais `path`, `line`, `end`, `also` quando existe
+e, nas definições, `used_by`, completo; `workspace search` continua a imprimir JSON.
+
+Por MCP, `search` e `graph` cortam as listas longas `used_by`, `users`, `tests` e `symbols`:
+`..._more` conta o que sobra e `all` é o comando que o imprime,
+com os mesmos `--depth`, `--limit`, `--relation` e `--history`. As definições de um `search`
+dividem 40 entradas de `used_by`.
+
+Limites conhecidos desses usos:
+
+- Só arquivos indexados são lidos. Não são lidos os ignorados, secretos ou ocultos, os de mais de
+  1 MB ou que não sejam UTF-8, a prosa (`.md`, `.rst`, `.txt`, `.adoc`), `.atipspec/` nem os
+  repositórios que não estão aqui.
+- Um nome montado em execução (`getattr`, concatenação de cadeias, reflexão) não é visto.
+- Uma troca de nome por atribuição (`alias = name`) ou por desestruturação de JavaScript
+  (`{name: other}`) não é seguida: a linha que a faz é listada, os usos do nome novo não. Uma reexportação é seguida pelas
+  instruções `import` e `export` (também `exports` do CommonJS) e por `*`; de um arquivo JS/TS que exporta
+  algo supõe-se também que repassa qualquer nome que escreve solto, não como membro.
+- Só definições têm usuários: funções, classes, testes, operações e declarações `const` de JS/TS.
+  Uma constante de módulo do Python ou um método de classe do JS não são; procure-os no texto.
+- `by name` pode ser outra coisa que tem o mesmo nome.
+
+### `atipspec graph`
+
+```text
+atipspec graph ID [--root DIR] [--depth D] [--direction in|out|both] [--limit N] [--relation TYPE] [--history]
+```
+
+Segue por padrão as arestas de saída. Cada aresta indica o seu termo do vocabulário
+(`relation`: implements, depends_on, requires, affects, consumes, provides, validates,
+constrained_by, supersedes, owned_by, related_to; `contains` e `defines` são estrutura), se o
+tipo guardado se lê ao contrário (`inverse`) e a sua `evidence`: confirmed (declarada,
+manifesto, sistema de arquivos, import estático resolvido), inferred (uma chamada resolvida por
+nome, um padrão JS/TS) ou unknown (falta uma ponta). `--relation` aceita um termo do vocabulário
+ou um tipo guardado. Os repositórios são `owned_by` das equipes que o manifesto nomeia. As
+chamadas JS/TS só são registradas através de imports relativos ou declarações do mesmo arquivo.
+Verifique a confiança e a cobertura antes de confiar numa chamada inferida.
+
+### `atipspec impact`
+
+```text
+atipspec impact ID [--root DIR] [--depth D] [--direction in|out|both] [--limit N] [--relation TYPE] [--history] [--json]
+```
+
+Comece pelas arestas de entrada para identificar os consumidores afetados. `ID` é o ID de um nó ou
+um caminho normal, relativo à pasta atual ou ao workspace (com vários repositórios, também a um
+deles quando nenhum outro tem esse arquivo); um caminho ambíguo lista os candidatos. `graph` aceita
+o mesmo. A resposta, de no máximo 1500 caracteres, lista o que o arquivo define, os arquivos que o
+usam com os nomes que usam, e os seus testes (`by name` quando só o nome do arquivo de teste os
+liga). Além das ligações do grafo, um arquivo que escreva um nome que o arquivo define é listado
+`by name`, por último a não ser que o importe. Métodos só são listados onde o grafo os liga: use
+`search Class.name`. `--depth` só continua a partir de arquivos ligados ou que importam, e depois do primeiro passo
+segue apenas as ligações do grafo. `--json` dá
+o registro do grafo mais `start`, `path`, `symbols`, `users`, `tests` e, para um símbolo que o
+arquivo já não tem, `missing_symbol`. Com `--direction out` imprime o registro do grafo. Valem os
+limites de `search`.
+
+### `atipspec approve`
+
+```text
+atipspec approve [TASK_ID] [--root DIR] [--as NAME] [--note TEXT] [--no-tdd] [--json]
+```
+
+Aprova a decisão que espera. No seu terminal, o ID só é necessário quando várias decisões esperam:
+nesse caso, lista-as com o comando de cada uma. `atipspec task approve TASK_ID` é o mesmo.
+
+No chat, diga ao agente que você concorda. Ele executa exatamente `atipspec approve TASK_ID`,
+sozinho na linha, e o cliente pergunta a você. O Claude Code mostra o relatório completo no seu
+aviso de permissões; o Codex mostra o relatório como uma mensagem e pergunta pelo comando. A sua
+resposta vale só para essa chamada, essa pergunta e esse conteúdo: se algo mudou entretanto, nada é
+aprovado. O comando nunca registra nada por si só quando um agente o executa, e é negado quando o
+cliente não mostra os seus avisos a uma pessoa. Qualquer outra resposta precisa do seu terminal. Também ali, se uma
+especificação não é a que foi perguntada, nada é aprovado: a pergunta é retirada e repetida quando o trabalho segue.
+
+`--no-tdd` pergunta se essa tarefa segue sem testes que falhem primeiro; cada critério ainda precisa de um que
+passe. Se a especificação ainda não foi acordada, a mesma pergunta diz as duas coisas. A resposta não permite mais nada.
+
+O que você escrever depois retira a pergunta de uma ação que não foi executada (um push, uma exclusão): um sim ainda vale e,
+com qualquer outra coisa, o trabalho segue e a ação é perguntada de novo se for tentada. A pergunta de uma especificação, e a
+de terminar um trabalho com risco, ficam.
+
+Um sim a um comando cobre essa linha exata, que a pergunta mostra, e o que havia então no workspace: `git push --force`, outra
+branch, `gh pr merge` ou o mesmo push depois de uma nova mudança perguntam de novo. A mesma linha sem mudanças, não.
+
+Um terminal não conta como o de uma pessoa quando as variáveis de um agente estão definidas ou quando
+o Claude Code ou o Codex estão entre os processos que o iniciaram. É uma barreira, não uma garantia:
+um processo pode soltar-se de ambos. Um comando mostrado para uma decisão oculta só os seus segredos,
+diz quantos caracteres oculta e avisa quando está cortado.
+
+### `atipspec task`
+
+```text
+atipspec task [--root DIR] show [TASK_ID] [--root DIR] [--json]
+atipspec task [--root DIR] assess GOAL [--file FILE] [--action ACTION] [--factor FACTOR] [--client CLIENT] [--role ROLE] [--budget N] [--depth D] [--json]
+atipspec task [--root DIR] approve TASK_ID [--as NAME] [--note TEXT] [--json]
+atipspec task [--root DIR] reject TASK_ID [--as NAME] [--note TEXT] [--json]
+atipspec task [--root DIR] changes TASK_ID --note TEXT [--as NAME] [--json]
+atipspec task [--root DIR] redirect TASK_ID --note TEXT [--as NAME] [--json]
+atipspec task [--root DIR] scope TASK_ID --file FILE [--note TEXT] [--as NAME] [--json]
+atipspec task [--root DIR] reopen TASK_ID [--note TEXT] [--json]
+atipspec task [--root DIR] cancel TASK_ID [--reason TEXT] [--json]
+```
+
+**Quebra scripts:** `task show` agora imprime um resumo (no máximo 1.200 caracteres), também por
+um pipe. Adicione `--json` para o registro completo, com todas as verificações, arquivos e
+pedidos. Enquanto houver uma decisão pendente, a sua pergunta é impressa por inteiro, mesmo acima
+desse tamanho. Um comando muito longo é cortado na pergunta, que o diz e indica o comando que o
+mostra completo.
+
+Consulte uma tarefa com os seus turnos ou avalie uma ação proposta sem a executar. Quando é
+precisa uma decisão, o AtipSpec dá ao cliente uma pergunta: primeiro o que se decide, em uma frase, e depois a ação
+exata, o risco e o motivo, e o seu pedido. O que não diz nada (sem dependentes, sem decisões registradas) é omitido;
+`task show --json` guarda-o em `approval.brief`, e a pergunta como foi feita em `approval.question`. No Claude Code a pessoa responde no próprio aviso de
+permissões do cliente, sem sair dele (exceto se o cliente omitir esses avisos), e pode explicar
+os seus motivos na conversa; o agente adapta-se. Nos dois clientes também pode aprovar no chat
+([`atipspec approve`](#atipspec-approve)). Para qualquer outra resposta, e sempre que o cliente não
+puder mostrar um aviso, a pessoa decide a partir de um terminal:
+`approve` deixa continuar; `changes` devolve o trabalho com as alterações de `--note`;
+`redirect` propõe uma alternativa ou uma nova direção; `scope` substitui os arquivos que a
+tarefa pode tocar e o trabalho é avaliado de novo; `reject` para-o até `reopen` ou `cancel`: nem finish, nem retomar, nem uma chamada posterior do
+cliente levantam uma rejeição. `reopen` aceita o que há agora: os arquivos, a branch e os
+repositórios de que depende. Diz em duas linhas que tarefa continua e o que tinha mudado ou foi apagado; `--json` dá o
+registro completo, com `accepted` no início. O
+AtipSpec nunca interpreta um prompt nem uma mensagem do agente como a decisão da pessoa, e
+os hooks negam estes comandos ao cliente, exceto a aprovação exata sobre a qual o próprio cliente
+pergunta à pessoa. Uma decisão é um registro
+simples da tarefa, do motivo, do risco, da ação proposta, da decisão, das alterações pedidas, de
+quando e do resultado; não é uma assinatura, nem uma garantia, nem uma prova de identidade.
+Cobre essa ação sobre esses arquivos, até esse risco, para a sessão que a pediu: arquivos novos,
+um risco maior, outra ação ou outra sessão precisam de uma nova decisão; alterações menores
+dentro dela, não. As expectativas de teste removidas depois da decisão são avaliadas de novo.
+Quando não se sabe que arquivos um comando vai tocar, a decisão cobre apenas esse comando exato.
+O Claude Code não comunica uma recusa: quando a sessão continua com outra coisa, o AtipSpec
+retira a pergunta, não registra nenhuma decisão e volta a perguntar se a chamada se repetir.
+Editar as fontes dos controles (entidades de política e restrição, configuração de hooks e MCP
+do cliente) é CRITICAL: uma pessoa decide antes da alteração. Cancel fecha uma tarefa aberta e
+libera os seus arquivos; cancelar uma tarefa que espera uma decisão, ou que foi rejeitada, também é uma decisão, por isso só
+uma pessoa num terminal pode fazê-lo.
+
+### `atipspec begin`
+
+```text
+atipspec begin GOAL --file FILE [--root DIR] [--client CLIENT] [--session ID] [--factor FACTOR] [--criterion TEST_ID] [--budget N] [--depth D] [--json]
+```
+
+Reserva de forma cooperativa os arquivos indicados. Repita a opção de arquivo ou critério para
+adicionar caminhos ou IDs de casos JUnit obrigatórios. A resposta dá o risco com os seus fatores e como ler aquilo em que se apoia (`atipspec context ID`), e termina com o comando `finish` desta tarefa. `task assess` dá o mesmo sem a começar. Por
+MCP, begin, checkpoint e resume pertencem à sessão cujo hook viu a chamada, seja qual for a
+sessão que o agente escreva. O trabalho HIGH é preparado e decidido antes de integrar; o
+CRITICAL é criado e espera a decisão de uma pessoa.
+
+### `atipspec finish`
+
+```text
+atipspec finish [EXECUTION|TASK_ID] [--root DIR] [--report JUNIT] [--json]
+```
+
+**Quebra scripts:** `finish` agora imprime um resumo (no máximo 800 caracteres), também por um
+pipe: resultado, falhas, o que foi e o que não foi verificado, e o próximo passo.
+Adicione `--json` para o recibo completo, com o seu ID e cada verificação. Os códigos de saída não mudam e `workspace finish`
+continua a imprimir JSON.
+
+Verifica escopo, dependências, desvio de contratos, solidez de cada teste, atualidade dos
+relatórios e resultados obrigatórios, e deixa a tarefa em `completed`, `failed`, `blocked`,
+`verification_pending` ou `waiting_approval`. Uma tarefa concluída fica fechada. Numa tarefa
+descoberta pelas suas edições, uma alteração que nenhuma chamada da sessão explica é nomeada
+como de autor desconhecido, e só se pergunta se foi eliminada, enfraquece um teste ou precisa de uma pessoa pelo que é
+(acesso, infraestrutura). Numa iniciada com begin fica fora do escopo e falha. Uma eliminação que uma pessoa autorizou antes de ser executada passa; qualquer outra
+bloqueia a tarefa. Quando só resta algo que uma pessoa pode aceitar, o `finish` pergunta e ela responde no chat com
+`atipspec approve ID`: essas alterações, uma eliminação, um teste enfraquecido, outra branch, uma dependência ou uma
+configuração do workspace que mudou, um orçamento ou o que não foi possível verificar. A resposta cobre exatamente o que foi
+mostrado, e o que aparecer depois é perguntado de novo. Serve para terminar a tarefa e não deixa executar nada: um push, um merge, uma
+eliminação, uma implantação ou uma publicação são perguntados à parte. Se há muitos arquivos, vêm primeiro os que precisam de uma pessoa pelo que são. Um link que apareceu entretanto é nomeado: nada o segue nem o verifica. Os testes que falham e as alterações proibidas nunca são aceitos assim.
+O que uma pessoa aceitou não aparece como verificado: o resumo diz `Accepted by a person`, ou `Accepted by a person without a
+review` na revisão de segurança, e essa verificação tem o estado `ACCEPTED`. Os recibos locais não provam a aceitação
+funcional. Um relatório está desatualizado quando o seu arquivo ou a sua própria hora de
+execução (`timestamp`) são anteriores à última alteração, por isso tocar num relatório antigo
+não o renova. Uma hora sem fuso é lida como local ou UTC, a mais tardia que o arquivo permite: um relatório anterior à
+alteração em não mais do que a sua diferença para UTC pode passar se alguém o tocou; um relatório idêntico a um usado antes da última alteração e sem hora de execução
+não se distingue de um arquivo reutilizado e não é aceito como atual. Relatórios aprovados
+deixam a tarefa em `reported`, não demonstrada: o AtipSpec não observa a execução. Cada
+verificação indica a sua `basis`: determinística, heurística ou humana.
+
+Quando a tarefa mudou os critérios de uma especificação, `finish` exige também que uma pessoa os tenha acordado, que
+o [teste de cada um](artifacts.md#specscapabilitymd) tenha sido visto falhar e passe agora, e as revisões. `Specs`
+nomeia as especificações que esta mudança deixou para trás e as que estão pela metade, com como seguir cada uma, ou que
+alguém apagou sem acordá-lo: é um aviso. Com vários repositórios diz de qual é, e `(+N more)` quando não cabem todas. Os comandos que um contrato exige com
+`require-command` não são executados aqui: uma pessoa confirma que passaram.
+
+### `atipspec tasks`
+
+```text
+atipspec tasks [--root DIR] [--status STATUS] [--json]
+```
+
+Lista as tarefas recentes, filtradas por um dos estados. Todo comando que aceita um ID de tarefa
+aceita também os seus seis primeiros caracteres, ou mais, se só uma tarefa começar por eles.
+
+**Quebra scripts:** imprime uma tabela (no máximo 1.500 caracteres) também por um pipe; o que não
+cabe é contado. Adicione `--json` para a lista completa.
+
+### `atipspec agents`
+
+```text
+atipspec agents [--root DIR] [--json]
+```
+
+Lista as sessões observadas com os seus turnos. Uma sessão sem sinal durante `idle_seconds`
+aparece como desconhecida, nunca como ativa.
+
+### `atipspec approvals`
+
+```text
+atipspec approvals [--root DIR] [--task TASK_ID] [--json]
+```
+
+Lista as aprovações registradas com aprovador, sessão solicitante, expiração e estado.
+
+### `atipspec checkpoint`
+
+```text
+atipspec checkpoint [TASK_ID] [--root DIR] [--pending WORK] [--json]
+```
+
+Interrompe a tarefa, libera as reservas e guarda o trabalho pendente, as referências e o
+conteúdo dos seus arquivos. A lista de trabalho pendente mantém-se até ser declarada outra.
+A resposta diz o que a detém, o que foi feito e o que mudou sem se saber por quem, o que falta, o que não passou e o
+comando para continuar, na sessão de qualquer um dos dois clientes. Se ninguém disse o que falta, diz como fazê-lo.
+
+### `atipspec resume`
+
+```text
+atipspec resume [TASK_ID|SHA256] [--root DIR] [--client CLIENT] [--session ID] [--reconcile] [--json]
+```
+
+Continua uma tarefa aberta, ou um checkpoint, noutra sessão ou cliente. Sem checkpoint, é tirado
+um antes.
+A resposta é o necessário para continuar sem voltar a ler o projeto, por esta ordem: o que a detém ou o que uma pessoa
+tem de decidir, as alterações que pediu, os pedidos, os arquivos alterados, o trabalho pendente com os problemas da
+revisão, os critérios acordados, as decisões em vigor, cada verificação aberta e o próximo passo. O primeiro pedido e o
+último saem sempre inteiros. Se algo é cortado ou omitido, diz isso e dá o comando que o mostra. A sessão que a lê não a
+recebe outra vez com a mensagem seguinte. Num terminal, `resume TASK_ID` deixa a tarefa na sessão que a tinha; se essa
+terminou, na próxima sessão nova do cliente.
+Alterações alheias são informadas; alterações nos arquivos, referências ou
+dependências da tarefa exigem revisão e `--reconcile`, que torna o estado revisto a nova linha
+de base fora dos arquivos próprios da tarefa,
+salvo o que mudou ali enquanto estava aberta e por que ninguém responde. Use o novo ID de execução com finish. `task show`
+de uma tarefa com checkpoint indica o que exige essa revisão e então sugere `--reconcile`. Os
+handoffs antigos continuam legíveis.
+
+De um terminal, `--client` sem `--session` deixa a tarefa para a próxima sessão nova desse cliente: a primeira que
+edita a continua, se for a única tarefa que espera assim. As aprovações não são herdadas, e uma sessão que já estava
+aberta não a toma.
+
+Quando o cliente perguntou se uma mudança é à parte de uma funcionalidade pela metade e a pessoa diz que não, `resume`
+volta a essa funcionalidade. A tarefa que perguntou é cancelada e os seus arquivos e pedidos passam com ela, a não ser que
+tenha uma especificação ou uma revisão própria: então fica pausada como está.
+
+### `atipspec monitor`
+
+```text
+atipspec monitor [--root DIR] [--once | --json] [--filter TEXT]
+atipspec monitor [--root DIR] --web [--port PORT] [--open]
+```
+
+A vista de terminal lista tarefas, sessões, contagens de atenção e consumo. Selecione com as
+setas ou j/k. Filtre com /, abra com Enter, consulte eventos com e, arquivos com f e evidência
+com v. Role com [ e ] e saia com q. O modo web serve apenas em 127.0.0.1 e é só de leitura.
+Abre no quadro (Board), em inglês: primeiro o que espera por uma pessoa (aprovações, acordos,
+rejeições, orçamento esgotado, tarefas paradas, conflitos de conhecimento que bloqueiam `finish` e
+decisões propostas), com o comando que responde ou, numa decisão, o arquivo e o valor a escrever; a que
+afeta o contrato é aceita com ele (`atipspec proposal contract`) se o projeto usa a entrega guiada. Os
+outros problemas do índice que bloqueiam `finish` (um arquivo que não se consegue analisar, uma
+referência por resolver) aparecem à parte, fora dessa contagem. Depois uma coluna por etapa (Specification,
+Implementation, Review, Validation, Done) com a sua contagem, e em quantas tarefas trabalha agora uma
+sessão: ativa dentro de `idle_seconds`, com o turno aberto ou alterando algo depois de o fechar, e
+sem esperar por si. Uma tarefa em pausa diz para pedir ao seu assistente que a continue; o comando
+exato é dado por `atipspec task show`. A página só mostra o que já está registrado: não atualiza o
+índice nem verifica se os arquivos mudaram depois (isso faz `atipspec index`). Uma tarefa ou uma
+especificação que não se consegue ler diz isso no seu lugar e o resto continua visível. Uma evidência
+anterior a uma mudança do workspace é mostrada com um aviso, e um critério cuja especificação mudou
+depois da verificação não leva resultado. Sem índice, como num clone novo, a página diz para executar `atipspec index` e nada
+do projeto. Cada cartão dá o pedido, o cliente, a pasta
+do repositório se o workspace tiver vários, o risco se for alto, uma marca se falhou, está bloqueada
+ou em pausa, e uma frase curta do que vem a seguir; só mostra um comando quando é a pessoa que o
+executa. Ao abri-lo veem-se os critérios de cada especificação com os seus testes, as revisões, as
+verificações e o que não foi verificado. Done mostra as cinco mais recentes e conta as restantes. As
+tarefas por terminar são sempre servidas; as terminadas, apenas entre as 250 atualizadas por último,
+e as canceladas não
+aparecem. Em Advanced ficam Overview, Live activity, Execution flow, Workspace, Knowledge explorer,
+Context inspector, Reviews, Quality, Usage e Settings & diagnostics. Atualiza por SSE, avisa quando
+o servidor deixa de responder e segue o tema claro ou escuro do sistema enquanto não escolher um. Abra um navegador explicitamente ou use a URL
+impressa: leva um token de acesso gerado a cada arranque e sem ele o dashboard não responde, por
+isso outros usuários e processos desta máquina não o conseguem ler conhecendo a porta. As bases de
+dados e registros locais de `.atipspec/` só o seu proprietário os pode ler. O uso conta também os
+possíveis ciclos (o mesmo pedido três vezes sem alterações), as consultas redundantes, as
+recuperações que não entregaram nada novo e os arquivos relidos sem alterações.
+
 ### `atipspec init`
 
 ```text
+atipspec init
+atipspec init --workspace
+```
+
+`atipspec init` sem opções prepara o trabalho diário e não pergunta nada: o
+workspace e, para o Claude Code e o Codex presentes no `PATH`, os hooks
+(verificando a versão do cliente), o bloco curto em `CLAUDE.md` / `AGENTS.md`
+e a skill `atipspec-work`, sem servidor MCP. Confere todos os arquivos antes de
+escrever qualquer um, amplia os existentes, repetir não altera nada e o
+`disconnect` desfaz por cliente. Um cliente que não pode ter hooks não recebe
+bloco nem skill, e a saída diz o motivo (veja [trabalho
+diário](../clients.md#trabalho-diario)). Em um projeto que já tem
+`.atipspec/config.yaml`, gerencia a instalação guiada, como abaixo.
+`--workspace` inicializa apenas o workspace.
+
+```text
+atipspec init --guided
 atipspec init [--name NAME] [--language LANG] [--client ID]...
 ```
 
-Cria `.atipspec/` com `config.yaml`, `contract.md`, `overview.md`,
+Entrega guiada, que se pede com `--guided` ou com qualquer uma destas opções. Cria `.atipspec/` com `config.yaml`, `contract.md`, `overview.md`,
 `glossary.md`, as pastas `specs/`, `deliveries/`, `archive/`,
 `decisions/`, `initiatives/`, a cópia do framework e as skills dos clientes
 selecionados. Para o Claude Code, também mescla as regras de permissão do
@@ -34,8 +799,8 @@ aprovação](../clients.md#regras-de-permissao-de-aprovacao)). Pergunta pelo
 que as flags não fornecem quando executado em um terminal; caso contrário,
 usa o nome da pasta, `en` e nenhum cliente. `--client` aceita `claude`,
 `codex`, `cursor`, `github-copilot`, `antigravity` ou `gemini` e pode ser
-repetido. `config.yaml` recebe todas as políticas escritas por extenso,
-incluindo `trust: optional`. Fora de um repositório git, avisa: o portão
+repetido. `config.yaml` recebe todas as políticas escritas por extenso.
+Fora de um repositório git, avisa: o portão
 precisa do git e permanece vermelho sem ele. Também avisa quando o
 repositório não tem `.gitignore`.
 
@@ -64,6 +829,12 @@ de atualizar o AtipSpec.
 ### `atipspec status`
 
 ```text
+atipspec status --workspace
+```
+
+Escolha o JSON do workspace quando houver entrega guiada.
+
+```text
 atipspec status [SLUG] [--format text|json|markdown]
 ```
 
@@ -74,12 +845,10 @@ cada entrega aberta com seu status derivado, dono, ticket (com seu link, veja
 [tickets](../teams.md#tickets)), lead time (`open 5h`, ou `accepted after 5h`
 quando seu resultado já foi aceito), aprovações registradas com seu canal e
 próxima ação, um aviso acima de `max_age_hours`, avisos de sobreposição,
-iniciativas com progresso, slugs entregues com seu lead time, uma linha
-`trust:` quando `config.yaml` define `trust: required`, e um aviso quando
-`origin/HEAD` nomeia um branch de integração que não é main nem master e
-`teams.json` não declara nenhum, porque um checkout de CI não o encontraria:
-o aviso pede para declará-lo em `teams.json`, e na política de confiança
-quando uma julga o merge (veja [quando a main
+iniciativas com progresso, slugs entregues com seu lead time, e um aviso
+quando `origin/HEAD` nomeia um branch de integração que não é main nem master
+e `teams.json` não declara nenhum, porque um checkout de CI não o encontraria:
+o aviso pede para declará-lo em `teams.json` (veja [quando a main
 avança](../teams.md#quando-a-main-avanca)). Com um slug: o mesmo
 relatório que `check`, seguido do ticket, das aprovações registradas com seu
 canal, como o status do projeto as mostra, de `review N of M` quando
@@ -290,8 +1059,7 @@ vir de uma sessão isolada), uma linha `Policy changes since the base commit`
 com cada política que `config.yaml` muda desde a base da entrega, e lista os
 avisos da spec, do plano (como seu tamanho frente a `max_tasks`) e do
 contrato (como uma aceitação que não está vigente) que o modelo resolve ou
-nomeia ao apresentar. Apresentar não concede nada; com
-`trust: required`, não mostra nenhum código local.
+nomeia ao apresentar. Apresentar não concede nada.
 
 ### `atipspec accept`
 
@@ -345,8 +1113,9 @@ quem aprovou; a CLI vê apenas esse processo:
 
 Os marcadores de agente (`CLAUDECODE`, `CODEX_SANDBOX`, `CODEX_THREAD_ID`,
 `COPILOT_CLI`, `CURSOR_AGENT`, `GEMINI_CLI`, `AI_AGENT`) só rebaixam o canal.
-Só uma política de confiança externa (`trust: required`) autentica quem
-aprovou.
+Nenhum canal autentica quem aprovou: uma aprovação é a decisão da pessoa,
+registrada com o caminho que o comando seguiu, não uma garantia
+criptográfica.
 
 O que cada forma faz:
 
@@ -355,9 +1124,8 @@ O que cada forma faz:
   `approvals/local-proposal.json` (entregas antigas: também
   `local-spec.json` e `local-plan.json`, com o código de uma visão que
   apresentou a proposta, não a spec ou o plano sozinhos).
-- `result` exige um check local verde e nenhuma política de confiança, e
-  escreve `approvals/local-result.json`; `deliver` o exige quando não há
-  política.
+- `result` exige um check local verde e escreve
+  `approvals/local-result.json`; `deliver` o exige.
 - `spec` recusa em entregas guiadas, e enquanto um requisito não tiver
   critério ou uma pergunta estiver aberta; caso contrário, define
   `status: ready` e registra o hash de `spec.md` e do contrato.
@@ -369,10 +1137,6 @@ O que cada forma faz:
   entregas que incluíram no hash as linhas de status anteriores ficam
   desatualizadas; ele as nomeia.
 
-Com `trust: required` em `config.yaml`, toda forma exceto `contract` recusa:
-a aceitação local fica desativada e os aprovadores assinam com
-`atipspec approve`.
-
 `--by` é um rótulo declarado que usa por padrão o `user.email` do git; o
 assistente só o passa com o nome que o usuário deu. Os registros armazenam o
 hash e seu `subject_version`, o digest de cada parte, o código, quem, quando,
@@ -383,10 +1147,7 @@ a entrega volta a ser draft (ou o plano fica não aceito), com uma pendência
 que nomeia os arquivos, ou os requisitos da spec viva, que mudaram, até que a
 pessoa aprove o conteúdo alterado e ele seja registrado de novo. Incorporar o
 branch de integração não é uma edição desse tipo (veja [quando a main
-avança](../teams.md#quando-a-main-avanca)). Com uma política de confiança, as
-aprovações assinadas prevalecem e esses registros são ignorados.
-`approval-subject` imprime o digest que os modos de confiança assinam; não é
-um código de aprovação local.
+avança](../teams.md#quando-a-main-avanca)).
 
 ### `atipspec build`
 
@@ -422,8 +1183,13 @@ necessário.
 ### `atipspec verify`
 
 ```text
+atipspec verify [--report JUNIT]
+```
+
+Sem identificador de entrega verifique o workspace e importe resultados JUnit opcionais.
+
+```text
 atipspec verify SLUG [--task Tn]... [--timeout SECONDS]
-                [--policy PATH] [--policy-sha256 HASH] [--number N]
 ```
 
 Executa, a partir da raiz do projeto e através do shell, os comandos da
@@ -435,9 +1201,8 @@ desenvolvimento. Imprime a cauda da saída de cada comando e escreve
 os logs completos da saída e a impressão digital da árvore de trabalho.
 `--timeout` limita cada comando (padrão de 1800 segundos). Sai com 1 quando um
 comando falha ou os comandos alteraram a árvore, o que torna essa evidência
-desatualizada na hora. Requer git. Sem uma política, não precisa de
-aprovação; execute-o no candidato finalizado, depois da aprovação da
-proposta.
+desatualizada na hora. Requer git. Não precisa de aprovação; execute-o no
+candidato finalizado, depois da aprovação da proposta.
 
 Com um `Report:`, o caminho deve ser um que o git ignore, como
 `.atipspec/tmp/junit.xml`. `verify` apaga esse arquivo antes de os comandos
@@ -446,11 +1211,31 @@ modificado antes da exclusão (`predates this verification`, com dois
 segundos de tolerância) reprova a evidência, assim como um teste que falhou
 nele. A evidência registra a cópia do relatório com `fresh: true`.
 
-Com `--policy` (ou `ATIPSPEC_TRUST_POLICY`), primeiro exige a spec pronta e
-suas aprovações confiáveis de spec e de plano, e quem o executa é o produtor
-protegido (veja [aceitação confiável](#aceitacao-confiavel)).
-
 ### `atipspec review`
+
+```text
+atipspec review
+```
+
+Sem identificador de entrega liste problemas e tarefas para revisão.
+
+```text
+atipspec review --task [ID] [--security] [--passed | --finding TEXT] [--minor TEXT] [--note TEXT]
+```
+
+A revisão da mudança de uma tarefa do workspace, a desta sessão se não houver ID. Sozinha, escreve em
+`.atipspec/tmp/` o que um agente novo lê: a especificação, ou o pedido, e o diff. Com um resultado, registra-o para
+esse conteúdo:
+
+- `--passed`: nada a corrigir na mudança tal como o pacote a mostrou: depois de outra edição, escreva-o de novo. Depois de achados sobre o mesmo conteúdo precisa de `--note` com o motivo.
+- `--finding "ARQUIVO:LINHA o que falha"`, repetível: o trabalho fica aberto de novo.
+- `--minor TEXT`: uma nota que não detém nada.
+- `--security`: a revisão de segurança, obrigatória quando uma especificação muda junto com acessos, dados,
+  entradas externas ou segredos. Com especificação, detectam-se alguns poucos sinais de entradas externas e de segredos
+  escritos no código; peça-a quando algo escapar.
+
+Uma mudança posterior a deixa vencida. Quem revisou é o que o agente declara: o AtipSpec não demonstra que foi
+outro.
 
 ```text
 atipspec review SLUG [--out FILE]
@@ -476,9 +1261,8 @@ montado não conta nada. `check` considera apenas a revisão do último pacote
 contado: um `review.md` escrito sem executar `review` fica esperando por ele.
 A contagem fica em `review-rounds.json`, que a CLI escreve a partir de
 `accept <slug> proposal`; sem ele, `review` recusa em uma entrega guiada
-criada desde a 0.3.0, conta de novo a partir do `review.md` na pasta, como
-primeira revisão, em uma aprovada sob uma política de confiança, e começa no
-próximo pacote em uma criada antes da 0.3.0, cujo `review.md` nomeia uma
+criada desde a 0.3.0, e começa no próximo pacote em uma criada antes da
+0.3.0, cujo `review.md` nomeia uma
 árvore da impressão digital anterior. O diff mostra o conteúdo
 armazenado: sem filtro textconv, e um arquivo de texto que um atributo local
 marca como binário, ou texto UTF-8 com um byte NUL, é mostrado como texto,
@@ -489,16 +1273,15 @@ uma sessão isolada lê o pacote e escreve `review.md` (veja
 ### `atipspec check`
 
 ```text
-atipspec check SLUG [--json] [--policy PATH] [--policy-sha256 HASH] [--number N]
+atipspec check SLUG [--json]
 ```
 
 O portão. Sai com 0 quando verde, 1 com erros, 2 incompleto. Veja [como
 funciona](../getting-started/how-it-works.md#o-portao) para os níveis.
 Imprime o status derivado, cada achado e a próxima ação; `--json` imprime o
 mesmo relatório como dados. Falha fechado: sem git é um erro (o commit base,
-as regras do contrato e a atualidade da evidência vêm do git), e com
-`trust: required` e sem política também é um erro, assim como um
-`.atipspec/framework/` que não é o que a versão instalada instala (veja
+as regras do contrato e a atualidade da evidência vêm do git), assim como
+um `.atipspec/framework/` que não é o que a versão instalada instala (veja
 [`audit`](#atipspec-audit)), que bloqueia a proposta, as tarefas, o build e
 a revisão até `atipspec install --update`. Nunca executa os testes:
 julga a evidência que `verify` escreveu e a revisão que o revisor escreveu.
@@ -510,20 +1293,19 @@ Um veredito PASS precisa de um ponteiro que ele consiga resolver, e
 criação até a aceitação de seu resultado, e avisa, sem bloquear, quando ele
 passa de `max_age_hours`. Em uma entrega guiada em draft também lista o que
 ainda falta à proposta no plano e no contrato, e seus avisos; quando não falta
-nada, seu único todo é apresentar a proposta para aprovação. Sem uma política, verde é `checked`, e `accepted`
-quando a aceitação do resultado atual está registrada; com `--policy`, o
-verde do portão confiável é `verified`.
+nada, seu único todo é apresentar a proposta para aprovação. Verde é
+`checked`, e `accepted` quando a aceitação do resultado atual está
+registrada.
 
 ### `atipspec report`
 
 ```text
 atipspec report SLUG [--format json|markdown|html] [--out FILE]
-                [--policy PATH] [--policy-sha256 HASH] [--number N]
 ```
 
 O dossiê de aceitação que o assistente apresenta para a aceitação do
 resultado: status, o código de aprovação do resultado enquanto a entrega está
-`checked` e nenhuma política está definida, o tipo, o risco e o lead time, a
+`checked`, o tipo, o risco e o lead time, a
 matriz de rastreabilidade com cada veredito e aquilo a que seu ponteiro foi
 resolvido, o revisor e a sessão da revisão (com um aviso quando
 compartilhada), `Revisão N de M` depois que `atipspec review` contou uma
@@ -545,18 +1327,16 @@ base a partir da qual inspecionar o resto. O recibo arquivado guarda os
 arquivos e o tamanho e o sha256 do diff, não seu texto. `--out` escreve fora
 do repositório, sob `.atipspec/tmp/` ou em `reports/` da entrega, de modo que
 uma exportação não altera nada que a aceitação vincula. O relatório de uma
-entrega arquivada lê seu recibo. Com `--policy`, mostra as aprovações
-confiáveis que o QA assina.
+entrega arquivada lê seu recibo.
 
 ### `atipspec deliver`
 
 ```text
-atipspec deliver SLUG [--policy PATH] [--policy-sha256 HASH] [--number N]
+atipspec deliver SLUG
 ```
 
-Exige um check verde e a aceitação humana do resultado atual: sem uma
-política, o registro que `accept SLUG result` escreve; com uma, um check
-confiável verde com evidência e aprovações autenticadas. Mescla os requisitos
+Exige um check verde e a aceitação humana do resultado atual, o registro que
+`accept SLUG result` escreve. Mescla os requisitos
 na spec viva da capacidade por ID, escreve o recibo `reports/acceptance.json`
 com `code_tree`, o hash de tudo o que está fora de `.atipspec/`,
 `living_spec`, o digest da spec viva que escreveu, e `living_requirements`, o
@@ -567,7 +1347,7 @@ o passo anterior ao merge. Não faz commit, push nem merge.
 ### `atipspec merge-check`
 
 ```text
-atipspec merge-check --base REF [--format text|markdown] [--policy PATH] [--policy-sha256 HASH] [--number N]
+atipspec merge-check --base REF [--format text|markdown]
 ```
 
 O portão de um branch antes do seu merge em `REF` (um branch ou commit, como
@@ -577,8 +1357,7 @@ base de merge com `REF`, nas pastas de `deliveries/` e `archive/` cujo nome
 é um slug, lista cada uma com seu estado e ticket (uma tabela em Markdown,
 com o link do ticket) e bloqueia quando:
 
-- uma entrega aberta não está `accepted` (localmente) ou `verified` (com uma
-  política);
+- uma entrega aberta não está `accepted`;
 - uma entrega arquivada no branch tem um recibo sem resultado aceito ou sem
   `code_tree` (entregue antes da 0.3.0), ou seu `code_tree` difere do código
   no head: qualquer mudança fora de `.atipspec/` depois de `deliver`, inclusive
@@ -587,7 +1366,7 @@ com o link do ticket) e bloqueia quando:
   como seguir: reabrir a entrega revertendo o commit que a arquivou, e
   verificá-la, revisá-la, aceitá-la e entregá-la de novo (reverter os arquivos
   só serve para uma mudança do próprio branch), e trazer o branch de destino
-  antes de `deliver` da próxima vez. Localmente também bloqueia um recibo que mudou depois do
+  antes de `deliver` da próxima vez. Também bloqueia um recibo que mudou depois do
   commit que o arquivou; um removido e adicionado de novo, a menos que o
   commit anterior tenha a entrega aberta, como depois de reverter o commit de
   arquivamento para reabri-la, ou que um arquivamento anterior tenha
@@ -596,18 +1375,15 @@ com o link do ticket) e bloqueia quando:
   uma mudança do código aparece, mas um recibo não é autenticado: um
   histórico reescrito de forma coerente, ou uma reabertura feita à mão (sua
   pasta em `archive/` removida e a entrega restaurada em um commit, e depois
-  arquivada de novo com um recibo escrito à mão), ainda passa; só uma política de
-  confiança verifica a entrega de novo;
+  arquivada de novo com um recibo escrito à mão), ainda passa: o `merge-check`
+  detecta desvios, não autentica quem aceitou;
 - o branch altera ou remove uma entrega arquivada antes dele;
 - o branch altera uma spec viva em `specs/` por outro caminho que não
-  `deliver` (o `living_spec` do recibo; com uma política, o que `deliver`
-  escreve a partir do commit de onde foi entregue) ou a proposta aprovada de
+  `deliver` (o `living_spec` do recibo) ou a proposta aprovada de
   uma entrega guiada aberta. Também compara cada requisito: o head o mantém
   como a base de merge o tinha, como a última entrega arquivada no branch que
   o lista o escreveu (o texto que o `living_requirements` do seu recibo
-  registra, tal como o commit que a arquivou o adicionou; com uma política, o
-  que `deliver` escreve a partir do commit de onde foi entregue, e só de uma
-  entrega que a política autentica), ou como uma
+  registra, tal como o commit que a arquivou o adicionou), ou como uma
   entrega guiada aberta o lista, de modo que um recibo não responde por um
   requisito que sua entrega não listou, nem por uma edição posterior de um que
   ela listou, nem por uma edição posterior do recibo;
@@ -615,11 +1391,7 @@ com o link do ticket) e bloqueia quando:
   spec viva não continha na base de merge e que nenhuma entrega anterior do
   branch escreveu: um fix corrige um requisito aceito;
 - o branch altera o contrato, ou uma decisão que o afeta, e a aceitação do
-  contrato não está atual; com uma política, o branch altera `contract.md` ou
-  uma decisão desse tipo fora de uma entrega verificada sob a política
-  (`contract.md` com uma nova decisão que afeta o contrato, aprovada pela
-  engenharia), ou aceita um contrato em draft com o qual nenhuma entrega
-  desse tipo foi verificada;
+  contrato não está atual;
 - o branch altera um arquivo fora de `.atipspec/` que nenhuma entrega que ele
   arquiva ou deixa aberta cobre e que `exempt_paths` não cobre. Uma entrega
   cobre os arquivos que seu dossiê mostra: os que mudaram entre seu commit
@@ -630,8 +1402,7 @@ com o link do ticket) e bloqueia quando:
   head, que a aceitação do seu resultado vincula: quando a entrega devolve o
   que o branch de integração alterou, essa aceitação nomeia a base de merge,
   então integrar o branch de novo a anula. O de uma entrega arquivada é o que
-  ela tinha ao ser entregue, como o seu recibo o lista (com uma política, como
-  estava no commit a partir do qual foi entregue), menos os arquivos que o
+  ela tinha ao ser entregue, como o seu recibo o lista, menos os arquivos que o
   branch de destino alterou depois do commit que a arquivou, cuja mudança o
   branch desfaz. O código commitado antes de `atipspec new`,
   ou alterado em um arquivo que a entrega altera de novo, fica fora, assim
@@ -652,18 +1423,7 @@ com o link do ticket) e bloqueia quando:
 - a árvore de trabalho difere de `HEAD`: ele julga o head commitado;
 - `.atipspec/framework/` não é o que a versão do AtipSpec que executa
   `merge-check` instala (veja [`audit`](#atipspec-audit));
-- `.atipspec/` não está na raiz do repositório git;
-- `trust: required` está definido no head, em `REF` ou na base de merge e
-  nenhuma política é fornecida. Com uma política, com ou sem
-  `trust: required`, um recibo aceito localmente bloqueia, assim como um
-  recibo confiável cuja entrega não passa de novo em seu check confiável: no
-  commit anterior ao commit de arquivamento, em um checkout de um clone
-  temporário com as refs do repositório e a evidência, a revisão, os termos
-  de adiamento e as aprovações arquivados com ela, o check deve ser
-  `verified` (aprovações e evidência atestada; no modo provider, as revisões
-  do pull request sobre esse commit, ou sobre o head com as mesmas linhas de
-  marcador, lidas com `--number`), e esse commit deve conter o código do
-  head. Faça o commit do arquivamento sozinho, logo depois de `deliver`.
+- `.atipspec/` não está na raiz do repositório git.
 
 A linha de cada entrega entregue ou aceita nomeia o canal que `accept`
 declarou para cada aprovação local: como o comando rodou, não quem aprovou.
@@ -674,7 +1434,7 @@ avisa quando o branch altera `exempt_paths`, que nenhuma aprovação inclui no
 hash. Também avisa, sem bloquear, quando o branch relaxa em relação a `REF`
 uma política do `config.yaml` entre `strict_scope`, `strict_criteria`,
 `criteria_syntax`, `review_rounds`, `max_tasks`, `max_requirements`,
-`max_age_hours`, `require_proof`, `require_isolated_review` e `trust`, listada como a proposta lista suas
+`max_age_hours`, `require_proof` e `require_isolated_review`, listada como a proposta lista suas
 mudanças de políticas, por exemplo `review_rounds 3 → 99`, porque toda
 entrega iniciada depois do merge as herda e nenhuma proposta as lista; e
 quando adiciona, altera ou remove `overview.md`, `glossary.md` ou uma
@@ -686,9 +1446,8 @@ branch altera o contrato ou uma decisão que o afeta, o resultado mostra a
 aceitação do contrato com o canal que `accept contract` declarou. Não executa nenhum comando do candidato, apenas git
 e leituras de arquivos, de modo que um job de pull request o executa sem
 credenciais. `--format markdown` imprime o resultado para um resumo de job de
-CI. Sai com 0 pronto, 1 bloqueado. Os exemplos de CI de `enterprise-init` o
-executam (veja [aceitação
-empresarial](../enterprise.md#ci-antes-do-merge)).
+CI. Sai com 0 pronto, 1 bloqueado. O job de CI do pull request o executa
+(veja [pull requests](../teams.md#pull-requests)).
 
 ### `atipspec ship`
 
@@ -703,6 +1462,12 @@ de `deliver`) e o comando a executar. A fase que ele nomeia sempre cumpre
 seus próprios pré-requisitos. Veja [modo ship](../flow/index.md#modo-ship).
 
 ### `atipspec context`
+
+```text
+atipspec context GOAL --workspace [--ref ID] [--depth D] [--budget N] [--history]
+```
+
+Recupere contexto delimitado mesmo em um projeto guiado.
 
 ```text
 atipspec context SLUG [--out FILE] [--summary]
@@ -811,8 +1576,8 @@ pede contam como `atipspec review` as conta, e ele para em `needs_decision` quan
 `--resume` continua depois que você resolveu uma decisão ou falha reportada;
 `--retry-interrupted` tenta de novo depois que você inspecionou uma mutação
 de agente interrompida. Sai com 0 quando o estado é `ready_for_acceptance` ou
-`accepted`, e com 2 para qualquer outro estado. Recusa uma entrega antiga e,
-com uma política de confiança, selecionada ou exigida. O executor precisa de
+`accepted`, e com 2 para qualquer outro estado. Recusa uma entrega antiga. O
+executor precisa de
 um sistema POSIX (Linux, macOS ou WSL) para encerrar os processos de um adaptador; em outros
 sistemas, recusa antes de ler a entrega ou escrever qualquer coisa, e a
 entrega continua na conversa guiada, que tem as mesmas fases e o mesmo
@@ -863,99 +1628,6 @@ branch ou uma tag, ou cujo conteúdo difere de seu digest. `contracts.json`
 faz parte do que a aprovação da proposta inclui no hash, então fixar de novo
 a anula. Veja [vários repositórios](../teams.md#varios-repositorios).
 
-## Aceitação confiável
-
-Estes comandos servem a uma política de confiança externa (veja [aceitação
-empresarial](../enterprise.md)). Pessoas com chaves cadastradas, um worker de
-CI protegido e um coletor os executam; o assistente nunca assina. `check`,
-`verify`, `report`, `deliver` e `merge-check` recebem a política com:
-
-- `--policy PATH`: o TOML da política de confiança da organização, fora do
-  repositório candidato (ou `ATIPSPEC_TRUST_POLICY`);
-- `--policy-sha256 HASH`: o digest que a política deve ter, fixado em
-  configuração protegida (ou `ATIPSPEC_POLICY_SHA256`);
-- `--number N`: o pull request, para uma política no modo provider (ou
-  `ATIPSPEC_PR_NUMBER`).
-
-Com uma política, `check` exige as aprovações assinadas e a evidência
-atestada, e seu verde é `verified`; `verify` exige as aprovações de spec e de
-plano antes de executar; `deliver` exige o portão confiável verde; os
-registros locais de `accept` são ignorados. Com `trust: required` em
-`config.yaml`, `check`, `accept` (exceto `accept contract`), `deliver` e
-`run` se recusam a funcionar sem uma. Nunca derive esses valores de
-documentos candidatos.
-
-### `atipspec enterprise-init`
-
-```text
-atipspec enterprise-init [--out DIRECTORY]
-```
-
-Escreve os exemplos de política de confiança (`policy.example.toml` para o
-modo ssh, `policy.provider.example.toml` para o modo provider), os jobs de CI
-que executam `merge-check` (`github-local.yml`, `gitlab-local.yml`), os
-workflows de evidência do modo provider (`github-evidence-trusted.yml`,
-`github-evidence-caller.yml`), um script de aceitação protegido e
-`ADOPTION.md` em `DIRECTORY` (padrão `.atipspec/enterprise`). Não ativa nada,
-e recusa quando os arquivos já existem ali.
-
-### `atipspec approval-subject`
-
-```text
-atipspec approval-subject SLUG PHASE
-```
-
-Imprime o marcador que um aprovador coloca em uma revisão de pull request,
-`ATIPSPEC-APPROVE <slug> <phase> <subject> <head>`: o digest do conteúdo da
-fase e o commit head. Lê a política de `ATIPSPEC_TRUST_POLICY`. Não é um
-código de aprovação local.
-
-### `atipspec approve`
-
-```text
-atipspec approve SLUG PHASE --identity ID --key PATH --policy PATH
-                 [--policy-sha256 HASH] [--expires TIME] [--owner ID]
-```
-
-Assina uma aprovação humana a partir de uma identidade cadastrada, na máquina
-confiável dessa pessoa. `PHASE` é `spec`, `plan`, `acceptance`,
-`decision:DEC-nnn` ou `exception:Fn`. `--key` é a chave privada, fora do
-repositório. Exceções exigem `--expires` com um timestamp ISO futuro com fuso
-horário. A aprovação da spec confirma o dono da entrega: `--owner` deve ser o
-`owner` que `spec.md` declara, e é assinado com ela; é obrigatório para
-`spec` e recusado para qualquer outra fase. Esse dono não pode aprovar as
-fases posteriores, e uma aprovação de spec que não confirma nenhum dono, ou
-que confirma outro, não conta; uma assinada antes da 0.3.0 é assinada de novo
-com `--owner`. `approve` recusa um dono que não esteja escrito em letras
-ASCII, dígitos, `_`, `.`, `@` e `-`, como as identidades.
-
-### `atipspec sync-approvals`
-
-```text
-atipspec sync-approvals SLUG PHASE --number N --identity ID --key PATH --policy PATH
-                        [--policy-sha256 HASH] [--expires TIME]
-```
-
-Coleta as aprovações humanas do pull request ou merge request `N` que
-carregam o marcador `approval-subject` da fase, em modo somente leitura pela
-API do GitHub ou do GitLab, e assina o registro normalizado com a identidade
-de coletor cadastrada. Uma fase `exception:Fn` precisa de `--expires` com um
-timestamp futuro. O portão lê o provedor de novo a cada execução, então uma
-revisão revogada falha.
-
-### `atipspec attest`
-
-```text
-atipspec attest SLUG --identity ID --key PATH --run-url URL --policy PATH [--policy-sha256 HASH]
-```
-
-O coletor protegido assina a evidência de cada tarefa, o registro em
-`evidence/` que terminou por último, com a URL da execução de CI. Não
-autentica essa execução: o orquestrador verifica o produtor, o head e o
-artefato antes de chamá-lo, e antes apaga a evidência que o branch commitou
-(`atipspec.verify.clear_evidence`). Recusa evidência cujo relatório de teste
-não tem a marca `fresh`.
-
 ## Pilotos
 
 ### `atipspec pilot`
@@ -990,12 +1662,6 @@ amostra, medianas e limitações, e sinaliza janelas de observação desiguais.
 
 | Variável | Efeito |
 | --- | --- |
-| `ATIPSPEC_TRUST_POLICY` | seleciona a política de confiança externa para todo comando, como `--policy` |
-| `ATIPSPEC_POLICY_SHA256` | o digest que a política deve ter, como `--policy-sha256` |
-| `ATIPSPEC_PR_NUMBER` | o pull request no modo provider, como `--number` |
-| `GITHUB_TOKEN`, `GITLAB_TOKEN` | tokens somente leitura para os adaptadores de provedor no worker protegido; `verify` os remove dos comandos que executa, junto com toda variável `ATIPSPEC_`, `SSH_AUTH_SOCK`, `GIT_ASKPASS`, os tokens dos jobs de CI (`CI_JOB_TOKEN`, `ACTIONS_RUNTIME_TOKEN`) e o token de solicitação OIDC (`ACTIONS_ID_TOKEN_REQUEST_TOKEN`) |
+| `GITHUB_TOKEN`, `GITLAB_TOKEN` | `verify` os remove dos comandos que executa, junto com toda variável `ATIPSPEC_`, `SSH_AUTH_SOCK`, `GIT_ASKPASS`, os tokens dos jobs de CI (`CI_JOB_TOKEN`, `ACTIONS_RUNTIME_TOKEN`) e o token de solicitação OIDC (`ACTIONS_ID_TOKEN_REQUEST_TOKEN`) |
 | `NO_COLOR`, `TERM=dumb` | desligam as cores na saída do terminal |
 | marcadores de agente e `CLAUDE_CODE_ENTRYPOINT` | decidem o canal que `accept` registra; veja [ambiente](configuration.md#ambiente) |
-
-Defina as variáveis de confiança na configuração protegida da organização,
-nunca a partir de valores que o repositório candidato fornece.

@@ -1,9 +1,78 @@
 # Clients
 
-AtipSpec runs inside the coding client you already use. `atipspec init`
-installs the same skills where each client discovers them; the CLI is the same
-everywhere. What differs is how you invoke a skill and how the reviewer gets an
-isolated session.
+AtipSpec runs inside the coding client you already use.
+
+## Daily work
+
+In your project, run:
+
+```bash
+atipspec init
+```
+
+Then open your assistant there and say what you want to change. For each of
+these clients on your `PATH`, `init` writes:
+
+| | Claude Code | Codex |
+| --- | --- | --- |
+| Hooks | `.claude/settings.json` | `.codex/hooks.json`, and `.codex/rules/atipspec.rules` to approve in the chat |
+| Short block between marks | `CLAUDE.md` | `AGENTS.md` |
+| Skill `atipspec-work` | `.claude/skills/` | `.agents/skills/` |
+
+- The first time, trust the project and its hooks when the client asks, and
+  start a new session if one was already open. Open the client in the folder
+  where you ran `init`.
+- Your files are extended, never replaced. Running `init` again changes
+  nothing; after an upgrade it updates the block and the skill you did not
+  edit. In a clone without AtipSpec's local record, an earlier skill is left as
+  it is: delete it and run `init` again.
+- `atipspec disconnect claude` or `codex` removes what AtipSpec wrote and keeps
+  what you added or edited. The client's own folder (`.claude/`, `.codex/`,
+  `.agents/`) stays, even if empty.
+- Linked files and folders are not followed: a linked instruction file or skill
+  folder is named and skipped, a linked client folder leaves that client out,
+  and a linked settings file stops `init`.
+- A broken file stops `init` before it writes anything, and the message names
+  it. An AtipSpec hook you edited, or one of another installation, leaves only
+  that client out, and `init` ends with an error that says what to remove.
+- Hooks need Claude Code 2.1.295 or Codex 0.173.0 or newer, on Linux or macOS.
+  A client without them (older, Windows, hooks disabled) gets no block and no
+  skill: `init` says why and what to do. Hooks installed before stay, and are
+  reported as not acting.
+- `init` says `ready` only when every client's hooks are known to act. To know
+  whether they are turned off it reads, and never writes, the files each client
+  reads; the first that says it wins:
+    - Claude Code: `.claude/settings.local.json` at the Git root (in a linked
+      worktree, that of the main checkout), then the `settings.local.json` and
+      the `settings.json` of the folder where you ran `init`, then yours in
+      `~/.claude/` (or `CLAUDE_CONFIG_DIR`).
+    - Codex: `.codex/config.toml` from that folder up to the Git root, the
+      nearest first, then yours in `~/.codex/` (or `CODEX_HOME`).
+- If one of those files cannot be read, `init` says it is unknown whether the
+  hooks act and which file to check. It says the same of Codex in a linked
+  worktree, where it may take its hooks from the main checkout, and when
+  `project_root_markers` is changed. A repository around a submodule is not
+  read, nor are settings managed by an organization or the system, profiles and
+  command-line options.
+- In a folder inside another AtipSpec workspace, no `atipspec` command lets an
+  agent create one, and a person is warned: the outer rules do not apply there.
+- `init --guided` on a project set up for daily work removes the
+  `atipspec-work` skill and puts the neutral block, while they are as this
+  version writes them; anything else stays and is named.
+- `init`, `connect`, `disconnect` and `workspace init` take turns in a folder:
+  they wait up to 10 seconds and then stop and say so. Where the file system
+  has no locks they go on without. After a run killed half way, run
+  `init` again; `disconnect` also removes what was written, and if it reports a
+  conflict, run `init` (in a guided project, `connect` with that client) and
+  then `disconnect`.
+- A shell command that names `.claude/`, `.codex/` or `.agents/` and does more
+  than read asks for a decision, also `git add` and running a script there.
+- No MCP server is added. If you want one: `atipspec connect claude` (or
+  `codex`).
+- Installed a client later? Run `atipspec init` again.
+
+How to use it is in [work by talking](work/change.md). The rest of this page is about [guided delivery](flow/guided.md), which you ask
+for with `atipspec init --guided` or `--client`. The files that AtipSpec denies to Claude Code, and the sandbox, are in [limits](limits.md).
 
 ## One skill per phase
 
@@ -126,7 +195,7 @@ says so in its `channel`:
 | Client | What AtipSpec installs | Channel of an assistant's `accept` |
 | --- | --- | --- |
 | Claude Code | `.claude/settings.json`: `ask` for `Bash(*atipspec accept *)`, and for `Edit` on `.github/workflows/**`, `.gitlab-ci.yml` and `.claude/settings*.json`; `deny` of `Edit` on `.atipspec/deliveries/*/approvals/**`, `.atipspec/deliveries/*/evidence/**`, `.atipspec/deliveries/*/review-rounds.json`, `.atipspec/approvals/**` and `.atipspec/archive/**` | `client-permission` while those rules are intact and no project hook answers the prompt, `assistant` otherwise |
-| Codex | nothing yet: project rules in `.codex/rules/*.rules` can ask before a command prefix, but they load only for a trusted project layer and their behavior with `approval_policy = never` is not verified | `assistant` |
+| Codex | nothing for `accept` yet (`atipspec connect codex` installs rules only for `atipspec approve`): project rules in `.codex/rules/*.rules` can ask before a command prefix, but they load only for a trusted project layer and their behavior with `approval_policy = never` is not verified | `assistant` |
 | Cursor | nothing: `.cursor/cli.json` has allow and deny lists, no ask, and only for its CLI | `assistant` |
 | GitHub Copilot | nothing: VS Code's terminal auto-approve setting is best effort, not a security boundary | `assistant` |
 | Gemini CLI | nothing: its policy engine can ask, but workspace policies do not load today | `assistant` |
@@ -152,8 +221,8 @@ How the Claude Code rules behave:
   redirection without asking, and any program the session may run can write
   there. The protection that holds is `merge-check`: it blocks a branch that
   changes the CI, the client settings or the skills outside a delivery, and
-  the CI itself is protected on the provider (see [CI before the
-  merge](enterprise.md#ci-before-the-merge)).
+  the CI itself is protected on the provider (see [pull
+  requests](teams.md#pull-requests)).
 - The rules load from the project's `.claude/settings.json`: open the session at
   the project root. A session opened in a subdirectory, or in a parent folder
   or another repository that enters the project with `cd` (some workflow and
@@ -179,8 +248,8 @@ project, not that the session loaded them or that the CLI saw you confirm. In
 a terminal without an agent marker, `accept` asks you to type the code
 (channel `terminal`); an agent can remove its markers and answer that prompt
 from a terminal it creates, so neither channel identifies who approved: they
-describe how the command ran. For authenticated approvals, use an
-[external trust policy](enterprise.md).
+describe how the command ran. An approval is your decision, recorded as
+such, not a cryptographic guarantee.
 
 ## Language
 

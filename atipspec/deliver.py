@@ -1,4 +1,4 @@
-"""Deliver a verified delivery: merge its requirements into the living spec of
+"""Deliver an accepted delivery: merge its requirements into the living spec of
 its capability and move the folder to .atipspec/archive/."""
 from __future__ import annotations
 
@@ -11,16 +11,12 @@ import shutil
 
 from . import frontmatter
 from .check import check_delivery
-from .delivery import Requirement, parse_spec
+from .delivery import Requirement
 from .errors import AtipSpecError
 from .project import Project, template, validate_slug
 from .trust import digest
 
 SECTION = re.compile(r"^###\s+(.+?)\s*$")
-
-
-def _normalize(title: str) -> str:
-    return re.sub(r"\W+", " ", title.lower()).strip()
 
 
 def split_sections(text: str) -> tuple[str, list[tuple[str, str]]]:
@@ -84,17 +80,14 @@ def written_requirements(project: Project, slug: str, text: str) -> dict:
     return {req.id: written.get(req.id.upper()) for req in load_spec(project, slug).requirements}
 
 
-def deliver(project: Project, slug: str, policy=None) -> tuple[Path, Path]:
-    from .trust import selected_policy
-    policy = policy or selected_policy(project)
-    report = check_delivery(project, slug, policy=policy)
+def deliver(project: Project, slug: str) -> tuple[Path, Path]:
+    report = check_delivery(project, slug)
     if not report.ok:
         raise AtipSpecError("Cannot deliver: the check is not green.\n" + report.render())
-    if policy is None:
-        from .accept import is_current
-        if not is_current(project, slug, "result"):
-            raise AtipSpecError(f"The user must accept the current result: present `atipspec report {slug}` and, "
-                                f"after the human approves it, record `atipspec accept {slug} result --code <code>`")
+    from .accept import is_current
+    if not is_current(project, slug, "result"):
+        raise AtipSpecError(f"The user must accept the current result: present `atipspec report {slug}` and, "
+                            f"after the human approves it, record `atipspec accept {slug} result --code <code>`")
     directory = project.delivery_dir(slug)
     target = project.archive / slug
     if target.exists():
@@ -104,7 +97,7 @@ def deliver(project: Project, slug: str, policy=None) -> tuple[Path, Path]:
     project.specs.mkdir(parents=True, exist_ok=True)
     from .reporting import report_data
     import json
-    receipt = report_data(project, slug, policy, report=report)
+    receipt = report_data(project, slug, report=report)
     receipt["code_tree"] = project.code_fingerprint()
     receipt["living_spec"] = {project.rel(living): digest(merged.encode("utf-8"))}
     # What a later check compares with.

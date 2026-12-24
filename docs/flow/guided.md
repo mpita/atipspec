@@ -2,8 +2,7 @@
 
 This page follows one change from the request to the archive: who does what,
 which command the assistant runs, what the CLI checks and which files each
-step writes. The [quick start](../getting-started/quick-start.md) is the short
-version, from your side of the conversation.
+step writes.
 
 ## What a guided delivery is
 
@@ -298,8 +297,6 @@ See [deliver](deliver.md).
 | `accepted` | the current result's acceptance is recorded; `deliver` may run |
 | `delivered` | merged into the living spec and archived |
 
-Under an external trust policy, `verified` replaces `checked` and `accepted`.
-
 ## Ship mode and the runner
 
 `/atipspec-ship <slug>` keeps one conversation: `atipspec ship <slug>` names
@@ -308,14 +305,6 @@ at the two stop points, at a material change and at a blocker. `atipspec run
 <slug>` executes an approved delivery through a configured process adapter,
 with checkpoints and budgets; it never accepts anything. See the [execution
 adapter](../reference/execution-adapter.md).
-
-## With an external trust policy
-
-An organization that needs authenticated approvals adds an external trust
-policy. The gate then ignores the local records and requires signed product,
-engineering and QA approvals and attested CI evidence; success is `verified`,
-and `deliver` requires it. With `trust: required` in `config.yaml`, local
-acceptance is disabled. See [enterprise acceptance](../enterprise.md).
 
 ## What is recorded where
 

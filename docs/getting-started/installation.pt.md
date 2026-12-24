@@ -1,152 +1,77 @@
-# Instalação
+# Instalar uma vez
 
-## Requisitos
+Você instala o programa uma vez por máquina e prepara cada projeto uma vez. Depois é só conversar.
 
-- Python 3.11 ou mais recente.
-- git. O AtipSpec lê do git o commit base, as regras do contrato, a
-  atualidade da evidência e o diff; sem ele, o portão fica vermelho.
-- Um cliente de programação com acesso a arquivos: Claude Code, Codex,
-  Cursor, GitHub Copilot agent mode, Gemini CLI ou Antigravity.
+## O que você precisa
 
-O AtipSpec não tem dependências de terceiros e nunca chama uma API de
-modelo. O modelo que faz o trabalho é aquele dentro do seu cliente.
+- Python 3.11 ou mais novo, Git e [uv](https://docs.astral.sh/uv/) (ou pip num ambiente virtual).
+- Claude Code 2.1.295 ou mais novo, ou Codex 0.173.0 ou mais novo.
+- Um executor de testes que saiba escrever um relatório JUnit, como pytest ([por quê](../quality/tests.md)).
+- Linux ou macOS. No Windows os assistentes não recebem hooks, então o trabalho diário não está disponível.
 
-## Plataformas
+## Instalar o programa
 
-Linux, macOS e Windows; a CI executa a suíte de testes no Linux e no
-Windows, cuja página de código não é UTF-8. No Windows:
-
-- `atipspec run`, o executor de processos opcional, precisa de um sistema
-  POSIX (Linux, macOS ou WSL) para encerrar os processos de um adaptador. A conversa guiada
-  no seu cliente funciona em qualquer lugar, com as mesmas fases e o mesmo
-  portão.
-- Os comandos de Verify do plano rodam no shell da plataforma, `cmd.exe` no
-  Windows. Escreva comandos que os dois shells aceitem, como
-  `python -m pytest`, ou chame um script.
-- As aprovações e a evidência não dependem dos finais de linha: o AtipSpec
-  lê CRLF como LF sempre que calcula o hash de um arquivo ou verifica uma
-  assinatura, então o que é aprovado, aceito ou verificado em um checkout com
-  `core.autocrlf` (o padrão do Git for Windows) vale no Linux e no macOS, e
-  vice-versa. O AtipSpec escreve seus arquivos em UTF-8 com LF.
-
-## Instale a CLI
-
-=== "uv (recomendado)"
-
-    ```bash
-    uv tool install atipspec
-    ```
-
-    Atualize depois com `uv tool upgrade atipspec`.
-
-=== "pip"
-
-    ```bash
-    python -m pip install --user atipspec
-    ```
-
-=== "A partir de um clone"
-
-    ```bash
-    git clone https://github.com/mpita/atipspec.git
-    cd atipspec
-    uv tool install .            # or: python -m pip install .
-    ```
-
-    Para trabalhar no próprio AtipSpec, instale-o em modo editável para que
-    o comando acompanhe o checkout: `uv tool install --reinstall -e .`
-
-Verifique:
+A partir de um clone:
 
 ```bash
+git clone https://github.com/mpita/atipspec.git
+cd atipspec
+uv tool install .
 atipspec --version
 ```
 
-## Configure um projeto
+Esta versão não está publicada em um índice de pacotes.
 
-A partir da raiz de um repositório git:
+`uv tool install` coloca `atipspec` no seu `PATH`. Os hooks do assistente executam o comando por esse nome, então o cliente precisa enxergá-lo. Se o seu terminal não o encontrar, execute `uv tool update-shell` e abra um novo. Se preferir um ambiente virtual, instale com `python -m pip install .` e ative-o antes de abrir o cliente.
+
+## Preparar um projeto
+
+Execute na raiz do seu projeto:
 
 ```bash
 atipspec init
 ```
 
-`init` pergunta o nome do projeto, o idioma de saída para os artefatos, e os
-clientes que você usa, com um seletor (setas ou ++j++/++k++ para mover,
-++space++ para selecionar, ++a++ para todos, ++enter++ para confirmar). Em
-seguida, ele cria `.atipspec/` e instala uma skill por fase onde cada
-cliente as descobre.
+```text
+AtipSpec is ready in /home/ana/notes.
+  Claude Code: hooks, instructions (CLAUDE.md), skill
+  Codex: hooks, instructions (AGENTS.md), skill
+First time: trust this folder and its hooks when your assistant asks. Restart a session that was already open.
+Next: open your assistant here and say what you want to change.
+```
+
+Não pergunta nada. Acrescenta hooks (comandos que o assistente executa antes e depois de cada ação), um bloco curto em `CLAUDE.md` / `AGENTS.md` e uma skill; nunca substitui os seus arquivos. Repetir não muda nada. [O que ele grava](../clients.md#trabalho-diario).
+
+Um projeto que só conservou `.atipspec/specs/` é preparado como qualquer outro, e as suas especificações ficam como estão. Na primeira vez, `init` diz numa linha quantas não nomeiam nenhum código nem teste que ainda exista.
+
+## Confiar nos hooks { #trust }
+
+Na primeira vez, o assistente pede que você confie na pasta e nos hooks. Diga sim e reinicie uma sessão que já estava aberta. Abra o assistente na pasta onde executou `init`.
+
+!!! note "Se você usa o Codex"
+
+    O Codex não consegue perguntar sobre a edição de um arquivo. O AtipSpec a recusa e você aprova com `atipspec approve ID`. Veja [como fica](../work/specification.md#codex).
+
+`init` só diz `ready` quando não conhece nada que desligue os hooks. Ele não vê se você confiou neles: peça uma mudança pequena e olhe `atipspec tasks`. Se nada aparecer, veja [Se algo falhar](../troubleshooting.md#no-hooks).
+
+## Atualizar
+
+Atualize o seu clone, instale de novo e execute `atipspec init` em cada projeto. Isso renova o bloco e a skill que você não editou.
+
+## Remover
+
+`atipspec disconnect claude` ou `atipspec disconnect codex` remove o que o AtipSpec gravou e mantém o que você acrescentou ou editou.
+
+## Opcional: entrega guiada { #guided }
+
+Um modo avançado com cenários, plano e revisão formal aprovados, com uma skill por fase. A maior parte do trabalho não precisa disso. Veja [entrega guiada](../flow/guided.md). O banner da instalação mostra a versão:
+
+```bash
+atipspec init --guided
+```
 
 ```text
-  ▄▀█ ▀█▀ █ █▀█ █▀ █▀█ █▀▀ █▀▀
-  █▀█  █  █ █▀▀ ▄█ █▀▀ ██▄ █▄▄
-  spec-driven delivery with a deterministic gate · v0.3.1
-
-┌  New project
-│
-◇  Project name
-│  shop
-│
-◇  Output language
-│  es
-│
-◇  Which clients do you use?
-│  Claude Code, Cursor
-│
-◇  Project shop, output language es
-◇  Created .atipspec/ with specs/, deliveries/, archive/, decisions/, initiatives/
-◇  Contract, overview and glossary skeletons ready for the contract phase
-◇  Framework in .atipspec/framework/ (23 files)
-◇  Claude Code: .claude/skills/atipspec*/ (11 skills) (installed)
-◇  Cursor: .cursor/skills/atipspec*/ (11 skills) (installed)
-◇  Claude Code: .claude/settings.json asks before `atipspec accept` and before edits to CI workflows or its settings, and denies edits to approval, evidence and review round records (created)
-│
-└  AtipSpec is ready.
-
-Next steps
-  1. Open a new Claude Code session in this project and run /atipspec-contract to define the contract, then /atipspec-spec <slug>: what you want.
-  2. Open a new Cursor session in this project and pick atipspec-contract in the skill picker, then atipspec-spec for each delivery.
-  3. `atipspec status` shows the state and the next action at any time.
+  spec-driven delivery with a deterministic gate · v0.5.0rc1
 ```
 
-Para o Claude Code, o `init` também mescla dois tipos de regras de permissão
-no `.claude/settings.json` compartilhado: o Claude Code pergunta a você antes
-de executar `atipspec accept` e antes que suas ferramentas de edição alterem
-`.github/workflows/**`, `.gitlab-ci.yml` ou `.claude/settings*.json`, e suas
-ferramentas de edição não podem escrever registros de aprovação, de
-evidência, de rodadas de revisão nem do archive.
-Nada mais muda nesse arquivo, e um arquivo que não é JSON puro fica
-intocado, com as regras impressas para que você as adicione manualmente.
-Veja as [regras de permissão de aprovação](../clients.md#regras-de-permissao-de-aprovacao).
-
-Flags pulam as perguntas, que é o que os scripts precisam:
-
-```bash
-atipspec init --name shop --language es --client claude --client cursor
-```
-
-!!! tip "Já inicializado?"
-    Executar `atipspec init` novamente mostra o estado do projeto e oferece
-    um menu: adicionar ou remover clientes, atualizar o framework e as
-    skills para a versão da CLI instalada, mudar o nome ou o idioma. Depois
-    de atualizar o AtipSpec, execute `atipspec install --update` em cada
-    projeto; ele também repara as regras de permissão que estiverem
-    faltando. Até lá `audit`, `check` e `merge-check` falham: o framework que
-    cada fase imprime precisa ser o da versão instalada.
-
-O `init` avisa quando o repositório não tem `.gitignore`: caches de build como
-`__pycache__/` ou `node_modules/` mudam a árvore de trabalho e tornam a
-evidência obsoleta, então faça commit de um antes de `atipspec new`: um
-adicionado dentro de uma entrega é um arquivo fora do seu escopo.
-
-## Faça commit do que o init criou
-
-`.atipspec/` é parte do seu repositório: o contrato, as specs vivas, as
-entregas e suas evidências são compartilhados com a equipe através do git.
-Apenas `.atipspec/tmp/` é ignorado.
-
-```bash
-git add .atipspec .claude .cursor
-git commit -m "chore: initialize AtipSpec"
-```
-
-Próximo: os [primeiros passos](quick-start.md).
+Ele pergunta o nome do projeto, o idioma dos documentos e os seus clientes.

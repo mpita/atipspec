@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>AtipSpec · Engineering monitor</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/app.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="topbar">
+    <a class="brand" href="#board" aria-label="AtipSpec board">
+      <svg viewBox="0 0 32 32" width="22" height="22" aria-hidden="true">
+        <path fill="currentColor" d="M1 27 14 4h5L6 27zm9 0 9-16 12 16h-7l-4.5-6.5L16 27z"/>
+      </svg><span>AtipSpec</span>
+    </a>
+    <span class="sep" aria-hidden="true">/</span>
+    <b id="workspace" class="workspace">Local workspace</b>
+    <span class="spacer"></span>
+    <output id="connection" class="pill" role="status" aria-live="polite">Connecting…</output>
+    <button id="theme" class="icon" type="button" title="Switch light or dark theme" aria-label="Switch light or dark theme"></button>
+  </header>
+  <aside class="sidebar">
+    <nav id="nav" aria-label="Monitor sections"></nav>
+    <div class="footnote">
+      <small>Index snapshot</small><code id="snapshot">—</code>
+      <small id="sequence">No events yet</small>
+      <small class="legend">Signals: <b class="c-confirmed">confirmed</b> · <b class="c-observed">observed</b> · <b class="c-inferred">inferred</b> · <b class="c-unknown">unknown</b></small>
+    </div>
+  </aside>
+  <main id="main" tabindex="-1">
+    <div id="warning" class="warning" role="alert" hidden></div>
+    <div class="titlebar">
+      <div><h1 id="title">Board</h1><p id="subtitle">Waiting for the local event stream…</p></div>
+      <label id="filter" class="filter" hidden>
+        <span class="sr">Filter tasks</span>
+        <input type="search" placeholder="Filter by task, file, status, client…" maxlength="160" autocomplete="off">
+        <kbd>/</kbd>
+      </label>
+    </div>
+    <div id="content" class="content"></div>
+    <noscript>Enable JavaScript to receive the workspace event stream.</noscript>
+  </main>
+  <dialog id="drawer" aria-labelledby="drawer-title">
+    <div class="drawer-head"><h2 id="drawer-title">Details</h2><button id="close" type="button">Close</button></div>
+    <div id="drawer-body"></div>
+  </dialog>
+</body>
+</html>
