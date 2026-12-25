@@ -860,7 +860,7 @@ class Daily(Clients):
         self.assertEqual(said, "deny")
         self.assertIn("not what there is now", why)
         self.assertNotIn("AC-003", why)
-        self.assertIn("No indexed implementation change", self.agent("finish")[1])  # it was undone
+        self.assertIn("nothing is left of it", self.agent("finish")[1])  # it was undone
         self.assertEqual(self.decided(), ["approved"])
 
     def test_no_code_for_now_is_one_question(self):

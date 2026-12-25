@@ -11,7 +11,9 @@ from collections import Counter
 
 from . import naming
 from .approvals import WHOLE, fitted, question
+from .quality import GIT_KEEPS
 from .specs import TO_CHECK
+from .specs import pending as unagreed
 from .store import RUNNING, clean_text, view_line
 from .tracking import next_step
 
@@ -82,7 +84,7 @@ def _room(limit, *parts):
 
 # What proves that the work does what it says, and what is said elsewhere or says that nothing was there to look at.
 PROOF = ("criterion", "review", "security review", "test first", "JUnit")
-SAID = ("objective", "test strength", "specifications")
+SAID = ("objective", "test strength", "specifications", "feature")
 
 
 def _names(checks):
@@ -111,13 +113,18 @@ def _next(steps):
     return [f"{'Or' if n else 'Next':12}{step.removeprefix('or: ').removeprefix('or ')}" for n, step in enumerate(steps)]
 
 
+def _state(task):
+    """Its status, in the words of who reads it: a page that nobody has agreed is nothing implemented."""
+    return "to be agreed" if task.get("stage") == "specification" and task["status"] in ("implemented", "waiting_input") else task["status"]
+
+
 def tasks(items, room=LIMIT["tasks"]):
     if not items:
         return "No tasks recorded. A task starts with the first edit a connected client makes, or with begin."
     items = sorted(items, key=lambda task: task["status"] not in STUCK)  # stable: newest first within each
     header = f"{'':2}{'TASK':12} {'STATUS':21} {'RISK':9} {'CLIENT':7} {'TURNS':>5}  TITLE"
     rows = [
-        f"{MARK.get(task['status'], '?'):2}{task['id'][:12]:12} {task['status']:21} {task.get('risk') or '—':9} "
+        f"{MARK.get(task['status'], '?'):2}{task['id'][:12]:12} {_state(task):21} {task.get('risk') or '—':9} "
         f"{task.get('provider') or '—':7} {task.get('turns', 0):>5}  {_short(naming.of(task), 72)}"
         for task in items
     ]
@@ -144,10 +151,12 @@ def _changes(task):
 def show(task):
     key = task["id"][:12]
     pending = isinstance(task.get("approval"), dict) and task["approval"].get("status") == "pending"
-    head = [f"{naming.of(task)}", f"{MARK.get(task['status'], '?')} {task['id']}  {task['status']}  "
+    head = [f"{naming.of(task)}", f"{MARK.get(task['status'], '?')} {task['id']}  {_state(task)}  "
             f"({task.get('mode')}, risk {task.get('risk')}{', stage ' + task['stage'] if task.get('stage') else ''})"]
     if not pending:  # the brief states the objective as its situation
         head.append(f"Objective   {_short(naming.objective(task), 150)}")
+        if waits := unagreed(task):
+            head.append(_join("Not agreed  ", [ref.split(":", 2)[2] for ref in waits], 200) + ": a person has to agree it")
     checks = task.get("checks") or []
     # What a person checked is said once, in its own line.
     required, optional, passed = _names([c for c in checks if (c["name"], c["status"]) != ("criterion", "ACCEPTED")])
@@ -201,6 +210,8 @@ def receipt(record):
     """What ``finish`` answers: result, failures, what was and was not checked, and the next step."""
     execution = record.get("execution") or {}
     key = str(execution.get("task_id") or execution.get("id"))[:12]
+    if record["result"] == "discarded":
+        return f"discarded  task {key}: nothing is left of it, so there is nothing to check\nNext        what they ask now is work of its own"
     checks = record.get("quality") or []
     stage = (record.get("task_state") or {}).get("stage")
     # What waits for a person to look did not fail, and it is the last thing to do.
@@ -220,7 +231,8 @@ def receipt(record):
     head += _changes(state)
     # A command that lost a report would fail again: it is printed whole or not at all.
     steps = next_step(state, longest=_room(LIMIT["receipt"], head, required, detail) - 110)
-    tail = [*(_next(steps) or ["Next        nothing left to verify"]), *detail]
+    lacks = [str(c["detail"]) for c in checks if c["name"] == "feature"]
+    tail = [*(_next(steps) or [f"Next        nothing {'else is required' if lacks else 'left to verify'}"]), *detail]
     body = []
     if failures:
         title = f"{'Waits for a person' if looks else 'Failures'} ({len(failures)})"
@@ -232,8 +244,11 @@ def receipt(record):
     # Optional checks, passed ones and limits only take what is left.
     specs = [f"Specs       {_short(c['detail'], 260)}" for c in checks if c["name"] == "specifications"]
     others = execution.get("unattributed_changes")
-    extra = [_join("Author unknown  ", others, 180)] if others else []  # nobody is asked about them: they are named
+    extra = [f"{_short(said, 200)}. If this is a new feature, tell the person" for said in lacks]
+    extra += [_join("Author unknown  ", others, 180)] if others else []  # nobody is asked about them: they are named
     extra += [*specs, *(execution.get("consumers") or [])]
+    extra += [_short(f"Deleted     {c['detail'].removeprefix(GIT_KEEPS).replace('file:root:', '')}. Tell them: Git keeps it", 260) for c in checks
+              if c["name"] == "deletion" and str(c["detail"]).startswith(GIT_KEEPS)]
     left = [str(c["detail"]).split(" ")[0] for c in checks if c["name"] == "criterion" and c["status"] == "SKIPPED"]
     extra += [_join("Left unchecked, and nobody was asked  ", left, 180)] if left else []
     extra += [_join("Not verified  ", optional, 180)] if optional else []

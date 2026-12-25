@@ -795,6 +795,9 @@ runs	aws s3 ls s3://b/ && sh build.sh
 # Near a file of secrets
 runs	echo '!.env' >> .gitignore
 runs	echo .env.example >> .gitignore
+runs	echo .env >> .gitignore
+runs	printf '.env\n.env.local\n' >> web/.dockerignore
+runs	echo .env >> .gitignore && git add .gitignore
 runs	python3 -c "import requests; print(requests.get('https://h.x').text, open('.env.example').read())"
 
 # A copy of `.claude`, to have it

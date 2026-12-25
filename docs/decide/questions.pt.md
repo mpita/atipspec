@@ -69,7 +69,7 @@ Ler um arquivo com credenciais é recusado, sem perguntar:
 forbidden: this action or file is never available to a client. Leave it to the person.
 ```
 
-Um script que só nomeia um, ou um texto que `echo` escreve em um arquivo (`echo .env >> .gitignore`), pergunta:
+Um script que só nomeia um, ou um texto que `echo` escreve em um arquivo (`echo .env >> notes.txt`), pergunta. Acrescentá-lo ao `.gitignore`, não:
 
 ```text
 This may read secrets. Do you allow it?
@@ -78,6 +78,12 @@ Proposed: edit by running: python3 -c "print(open('.env').read())"
 Covers: this exact command only; it does not declare the files it writes
 Risk: CRITICAL (execution, sensitive, uncertain)
 ```
+
+## Se o seu cliente já trabalha sozinho { #auto }
+
+Criar e editar arquivos não pergunta em nenhum modo. Escolher o modo auto no Claude Code, ou o revisor automático no Codex, também tira a pergunta de apagar um arquivo que o Git guarda tal como está: o fim do trabalho o nomeia. O que tem risco continua perguntando: deixar o cliente trabalhar sozinho não é um sim a apagar um banco de dados ou a publicar.
+
+Um sim a uma exclusão vale também no fim, se o trabalho não fez mais nada.
 
 ## O que a pergunta mostra
 

@@ -43,11 +43,11 @@ Only Python, JavaScript and TypeScript are read test by test. In Go, Java, Kotli
 
 ## Not proven in daily use
 
-This version was tested with simulated client sessions. It has not been validated with real ones in everyday work. Approving in the chat from Codex relies on its rules, an experimental feature.
+This version was tested with simulated client sessions. It has not been validated with real ones in everyday work. Approving in the chat from Codex relies on its rules, an experimental feature, and on a setting that Codex writes in the file of the session, in a format that can change: if AtipSpec cannot read it, you decide in your terminal.
 
 ## Signs, not analysis
 
-Access, secret and external-input detection use short lists of signs. Broken links between specification and code are detected; wrong text is not.
+Access, secret and external-input detection use short lists of signs. Broken links between specification and code are detected; wrong text is not. The line that says what a feature lacks looks for new files and new names of functions or classes: one written inside a function that was there is not noticed.
 
 ## Across clones and machines
 

@@ -264,7 +264,7 @@ OPENS = re.compile(r"\b(?:load_dotenv|dotenv_values|config)\([^()]*\)|[(,]\s*(?:
 GLUED = re.compile(r"^-[A-Za-z]+(?=[.~/])")  # `-o.claude/x` is `-o .claude/x`
 ATIPSPEC_READ = {"status", "tasks", "agents", "search", "context", "graph", "impact", "doctor", "monitor", "events",
                  "review", "approvals", "evidence", "show", "--version", "--help", "help", "provider"}
-ATIPSPEC_STATE = {"begin", "finish", "checkpoint", "resume", "verify", "sync", "index", "title"}
+ATIPSPEC_STATE = {"begin", "finish", "checkpoint", "resume", "verify", "sync", "index", "title", "withdraw"}
 # In a text that nobody understands, the words worth looking at what follows them.
 GRAVE = DELETE_PROGRAMS - {"rd", "del"} | PRIVILEGED - {"chmod"} | CLIENTS | {
     "git", "find", "terraform", "tofu", "terragrunt", "kubectl", "helm", "pulumi", "cdk", "docker", "gh", "npm", "cargo", "twine", "vercel",
@@ -294,6 +294,11 @@ RUNS_PROGRAM = re.compile(
     r"(?:filter|merge|mergetool|difftool|credential)\.|gpg\..*program|include|remote\..*\.(?:url|fetch)$")
 # To bring branches from a remote with a name only tells what others have. `main:main` moves one, and `x/y` may be a folder.
 FETCHES = re.compile(r"(?:-C \S+ )?fetch(?: -[apqtv]+| --(?:all|prune|tags|no-tags|quiet|unshallow|depth[= ]\d+))* \w[\w.-]*(?: --(?:prune|tags)| \w[\w./@#-]*)*")
+IGNORES = re.compile(r"(?:^|/)\.(?:git|docker|npm|eslint|prettier|vercel)ignore$")
+# What make says that it would do, without doing it.
+DRY_RUN = re.compile(r"(?:make|just)(?: [\w.:/=-]+)*? (?:-[bBdeikLmpqrRsStvw]*n[bBdeikLmpqrRsStvw]*|--(?:just-print|dry-run|recon))(?: |$)")
+# A database opened only to read it, as SQLite writes its address.
+READ_ONLY = re.compile(r"\bfile:[^\s'\"?]+\?(?:(?!mode=)[\w=]+&)*mode=ro(?:&(?!mode=)[\w=]+)*(?![\w=&])")
 # What Git keeps of who made each commit, or where: a specification that is not finished is known by it.
 HIDES = re.compile(r"(?i)GIT_REFLOG_ACTION=\S*|core\.logallrefupdates(?:=\S*)?")
 # The first copy of one of these creates the file of credentials and reveals none.
@@ -414,7 +419,7 @@ def _filter(program, words):
         known = bool(scripts) and all(SED_READS.fullmatch(script) for script in scripts)
     elif program == "sqlite3":
         # The statements must be on the line: a script on standard input could be anything.
-        known = ("-readonly" in options and set(options) <= SQLITE_READ_OPTIONS and len(values) > 1
+        known = (("-readonly" in options or values and READ_ONLY.fullmatch(values[0])) and set(options) <= SQLITE_READ_OPTIONS and len(values) > 1
                  and "<" not in values and not any(SQLITE_WRITES.search(w) for w in values[1:]))
     else:
         known = all(re.fullmatch(r"-|--|-[Fv].*", o, re.DOTALL) for o in options) and not re.search(
@@ -491,6 +496,7 @@ class _Line:
     def __init__(self, cwd, exists, downloaded, whole):
         self.cwd, self.exists = cwd, exists
         self.made = getattr(exists, "made", None)  # what a build makes again, as far as git and its name tell
+        self.kept = getattr(exists, "kept", None)  # what Git gives back, where nobody wants to be asked for it
         self.folder = ""  # where the line is, from where it started
         self.depth = 0
         self.scanning = False
@@ -568,6 +574,11 @@ class _Line:
         if part.runs and not part.shell:
             own = [w for w, written in zip(part.named, part.written, strict=False) if written != part.code]
             return [*own, *files, *_words(" ".join(own))], f"{part.code or ''} {code}"
+        if part.program in ("echo", "printf") and not self.read_back and any(map(IGNORES.search, part.targets)) and all(
+                IGNORES.search(w) or w.isdigit() or _scratch(w) for w in part.targets):
+            said = [w for w in words[1:] if not re.fullmatch(r"-[neE]+", w)]
+            if len(said) == 1 and not re.search(r"\s", re.sub(r"\\n|\n", "", said[0])):
+                return files, ""  # one pattern in each line, of what Git leaves out: it names the file so that nobody keeps it
         if part.program in ("echo", "printf") and not all(map(str.isdigit, part.targets)):
             return [*part.named[:len(part.written) - len(words) * (not self.read_back)], *files], " ".join(words[1:])
         if part.program in SEARCHES or words[:2] == ["git", "grep"]:
@@ -597,7 +608,7 @@ class _Line:
 
     def protected(self, part, words):
         folder, known = posixpath.join(self.cwd, self.folder), set()
-        words = _copied(part.words, folder) + part.targets if part.program == "cp" else words
+        words = _copied(part.words, folder) + part.targets if part.program == "cp" else [READ_ONLY.sub("", w) for w in words]
         makes = part.program == "mkdir"
         deletes = part.program in DELETE_PROGRAMS or part.words[:2] == ["git", "rm"] and "--cached" not in part.words  # to delete a specification is already the question
         for before, word in pairwise(["", *words]):
@@ -692,6 +703,8 @@ class _Line:
         lines = [" ".join([program, *words[at:]]) for at in starts]
         if any(map(LOOKS.match, lines)):
             return "inspect", ["network"] if program == "gh" else []
+        if DRY_RUN.match(" ".join([program, *words[1:]])):
+            return "edit", ["uncertain"]
         for action, pattern in ACTIONS:
             if any(map(pattern.match, lines)):
                 return action, []
@@ -830,6 +843,8 @@ class _Line:
                 posixpath.normpath(w)) for w in named):
             return "inspect", []
         if named and self.made and program == "rm" and all(self.made(posixpath.join(self.folder, w)) for w in named):
+            return "edit", []
+        if named and self.kept and program == "rm" and not recursive and all(self.kept(posixpath.join(self.folder, w)) for w in named):
             return "edit", []
         return "delete", []
 

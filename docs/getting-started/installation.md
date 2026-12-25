@@ -11,10 +11,10 @@ You install the program once per machine and set up each project once. After tha
 
 ## Install the program
 
-From [PyPI](https://pypi.org/project/atipspec/0.5.0rc2/):
+From [PyPI](https://pypi.org/project/atipspec/0.5.0rc3/):
 
 ```bash
-uv tool install atipspec==0.5.0rc2
+uv tool install atipspec==0.5.0rc3
 atipspec --version
 ```
 
@@ -23,10 +23,10 @@ It is a release candidate, so ask for it by its number. Without the number you g
 If your contracts are OpenAPI files in YAML, add the extra that reads them. JSON needs nothing:
 
 ```bash
-uv tool install "atipspec[openapi]==0.5.0rc2"
+uv tool install "atipspec[openapi]==0.5.0rc3"
 ```
 
-`uv tool install` puts `atipspec` on your `PATH`. The assistant's hooks run the command by that name, so the client must see it. If your shell does not find it, run `uv tool update-shell` and open a new terminal. If you prefer a virtual environment, install with `python -m pip install atipspec==0.5.0rc2` and activate it before you start the client.
+`uv tool install` puts `atipspec` on your `PATH`. The assistant's hooks run the command by that name, so the client must see it. If your shell does not find it, run `uv tool update-shell` and open a new terminal. If you prefer a virtual environment, install with `python -m pip install atipspec==0.5.0rc3` and activate it before you start the client.
 
 ## Set up a project
 
@@ -75,7 +75,7 @@ atipspec init --guided
 ```
 
 ```text
-  spec-driven delivery with a deterministic gate · v0.5.0rc2
+  spec-driven delivery with a deterministic gate · v0.5.0rc3
 ```
 
 It asks for the project name, the language of the documents and your clients.

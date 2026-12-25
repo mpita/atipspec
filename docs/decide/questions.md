@@ -69,7 +69,7 @@ Reading a file with credentials is refused, with no question:
 forbidden: this action or file is never available to a client. Leave it to the person.
 ```
 
-A script that only names one, or a text that `echo` writes to a file (`echo .env >> .gitignore`), asks:
+A script that only names one, or a text that `echo` writes to a file (`echo .env >> notes.txt`), asks. To add it to `.gitignore` does not:
 
 ```text
 This may read secrets. Do you allow it?
@@ -78,6 +78,12 @@ Proposed: edit by running: python3 -c "print(open('.env').read())"
 Covers: this exact command only; it does not declare the files it writes
 Risk: CRITICAL (execution, sensitive, uncertain)
 ```
+
+## If your client already works on its own { #auto }
+
+Creating and editing files asks nothing in any mode. Choosing auto mode in Claude Code, or the automatic reviewer in Codex, also skips the question for deleting a file that Git holds just as it is: the end of the work names it. What has risk still asks: that you let the client work alone is not a yes to deleting a database or publishing.
+
+A yes to a deletion also counts at the end, when the work did nothing else.
 
 ## What a question shows
 

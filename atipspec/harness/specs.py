@@ -599,7 +599,7 @@ def checks(db, ws, task, start, found, risk, changed, reports, new_tests):
                                         else f"Nobody reviewed {'this change' if kind == 'code' else 'its security'}: {command}"), True, None
         elif kind == "security" and task["sensitive"]:
             item = f"no security review of this change ({', '.join(task['sensitive'])}) was recorded"
-            yield what, *(("BLOCKED", f"{item}. To have one first: {command}") if item not in risk.get("confirmed", ())
+            yield what, *(("BLOCKED", f"{item}. To have one first: {command}") if item not in risk.get("confirmed", ()) and not risk.get("deleted")
                           else ("ACCEPTED", f"accepted by a person without a review: {item}")), True, [item]
     lost, moved = _drift(db, ws, start, found, changed)
     if lost or moved:

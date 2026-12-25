@@ -9,6 +9,7 @@ import copy
 import io
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -18,6 +19,8 @@ import unittest
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
+from urllib.parse import unquote
+from xml.etree import ElementTree
 
 from atipspec.errors import AtipSpecError
 from atipspec.harness import dashboard, monitor, tracking
@@ -448,7 +451,9 @@ class Board(Clients):
     def test_the_board_has_one_column_per_stage(self):
         empty = self.served()
         self.assertEqual([(c["stage"], c["count"]) for c in empty["board"]["columns"]], [(stage, 0) for stage in STAGES])
-        self.assertIn('<link rel="icon" href="data:,">', self.http("/"))  # no request for an icon there is not
+        icon = re.search(r'<link rel="icon" href="data:image/svg\+xml,([^"]+)">', self.http("/"))  # no request for it
+        assert icon is not None
+        ElementTree.fromstring(unquote(icon[1]))
         self.stages()
         for number in range(5):
             self.done(f"s-more{number}", f"Title {number}")

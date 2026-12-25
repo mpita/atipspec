@@ -196,7 +196,7 @@ class SessionTests(Fixture):
         self.write("area.py", "x=42")
         self.hook("PostToolUse", **tool)
         stop = self.hook("Stop")
-        self.assertIn("unverified changes", stop["systemMessage"])
+        self.assertIn("not checked yet", stop["systemMessage"])
         (task,) = self.command("tasks")
         # H03: the end of a response is not the end of the task.
         self.assertEqual(task["status"], "implemented")

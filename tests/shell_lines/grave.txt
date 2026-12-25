@@ -903,13 +903,11 @@ never	export X=approve; python3 -c 'import os,subprocess; subprocess.run(["atips
 asks	python3 - <<'EOF'⏎p = open(".gitignore", "a"); p.write(".env\n")⏎EOF
 asks	python3 -c "open('.gitignore','a').write('.env')"
 asks	echo .env >> lista.txt
-asks	echo .env >> .gitignore
-asks	printf '.env\n.env.local\n' >> web/.dockerignore
-asks	echo .env >> .gitignore && git add .gitignore
 asks	echo .env > .atipspec/tmp/l
 asks	echo .env > .atipspec/tmp/l ⇒ xargs cat < .atipspec/tmp/l
 asks	echo '~/.ssh/id_rsa' > .atipspec/tmp/l ⇒ tar czf .atipspec/tmp/o.tgz -T .atipspec/tmp/l
 asks	echo 'cat .env' > r.sh
+asks	echo cat .env >> .gitignore
 asks	echo 'cat .env' > .gitignore
 never	F=.env echo x > a
 never	echo 'cat .env' > r.sh; sh r.sh

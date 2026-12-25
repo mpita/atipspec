@@ -167,6 +167,9 @@ def register_shortcuts(commands, sub):
     cancel.add_argument("key")
     cancel.add_argument("--reason", default="cancelled by user")
     short(cancel, "show")
+    back = verbs.add_parser("withdraw", help="do without an action that waits for a decision and did not run; approves nothing")
+    back.add_argument("key", nargs="?", help=f"task ID; {MEANT}")
+    short(back, "message")
     for verb, text in (
         ("approve", "approve the pending HIGH or CRITICAL action; the work continues"),
         ("changes", "send it back with the modifications you want (--note)"),
@@ -323,7 +326,7 @@ def run(args) -> int:
 
             serve_dashboard(root, options["port"])
             return 0
-        if op in ("show", "checkpoint", "resume", "finish", "examine", "title"):
+        if op in ("show", "checkpoint", "resume", "finish", "examine", "title", "withdraw"):
             from .records import locate
             from .tracking import meant
 
@@ -385,7 +388,7 @@ def run(args) -> int:
         return 2  # an assessment that is not plainly ready needs attention
     if op == "begin" and result["workflow"]["status"] not in ("ready", "isolation-required"):
         return 2  # HIGH work may start, prepared in isolation and reviewed before integration
-    if op in ("verify", "finish") and result["result"] != "passed":
+    if op in ("verify", "finish") and result["result"] not in ("passed", "discarded"):
         return 1 if result["result"] == "failed" else 2
     return 0
 

@@ -247,7 +247,7 @@ class Cases(unittest.TestCase):
                 self.assertIn("irreversible", classify_shell(line, exists=exists).factors)
 
     def test_a_secret_named_in_a_text_has_its_own_name(self):
-        for line in ("python3 -c \"open('.gitignore', 'a').write('.env')\"", "echo .env > list.txt", "echo .env >> .gitignore", "node - <<'E'\nread('.env')\nE"):
+        for line in ("python3 -c \"open('.gitignore', 'a').write('.env')\"", "echo .env > list.txt", "echo cat .env >> .gitignore", "node - <<'E'\nread('.env')\nE"):
             with self.subTest(line=line):
                 factors = classify_shell(line, exists=exists).factors
                 self.assertIn("sensitive", factors)

@@ -888,7 +888,7 @@ class Stopped(Shared):
             text = (ROOT / "atipspec/harness" / file).read_text(encoding="utf-8")
             named |= {name for name in re.findall(r"(?:\badd|\bentry|\byield)\s*\(?\s*\"([\w ]+)\",", text)}
         named |= coordinator.REVIEWABLE
-        advisory = {"objective", "specifications", "code"}
+        advisory = {"objective", "specifications", "code", "feature"}
         self.assertEqual(named - advisory, set(self.CHECKS) - {"review"})
         self.assertEqual(set(hooks.NEXT), set(self.ACTIONS))
 

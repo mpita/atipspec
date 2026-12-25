@@ -17,7 +17,7 @@ from .context import Budget, context
 from .coordinator import begin, coordinate, finish
 from .graph import find, impact, resolve, walk
 from .index import refresh
-from .lifecycle import cancel, checkpoint, entitle, external_changes, restore
+from .lifecycle import cancel, checkpoint, entitle, external_changes, restore, take_back
 from .records import check_evidence, handoff, locate, project_evidence, resume, verify
 from .store import (
     CorruptIndex,
@@ -66,6 +66,7 @@ OPERATIONS = {
     "handoff": ("state", ("cli", "mcp"), True, True),
     "resume": ("state", ("cli", "mcp"), True, True),
     "cancel": ("state", ("cli",), True, True),
+    "withdraw": ("state", ("cli",), True, True),
     "title": ("state", ("cli",), False, True),
     **dict.fromkeys(("approve", "reject", "changes", "redirect"), ("approval", ("cli",), False, True)),
     **dict.fromkeys(("scope", "reopen"), ("approval", ("cli",), True, True)),
@@ -192,7 +193,7 @@ def dispatch(ws: Workspace, command: str, **args):
 
 
 # Operations that are one function of the engine.
-PLAIN = {"examine": specs.review, "checkpoint": checkpoint, "cancel": cancel, "title": entitle, "begin": begin, "search": find,
+PLAIN = {"examine": specs.review, "checkpoint": checkpoint, "cancel": cancel, "withdraw": take_back, "title": entitle, "begin": begin, "search": find,
          "context": context, "task": coordinate}
 READS = {"tasks": tasks, "agents": agents, "approvals": approvals.listing, "events": events}
 

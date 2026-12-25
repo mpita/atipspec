@@ -117,7 +117,7 @@ def search(db, query, *, limit=15, history=False):
 # The code map: where something is, who uses it and how the project is run. Uses come from the graph's
 # resolved links; what only coincides by name says so.
 SYMBOL = "kind IN ('function','class','test','const','interface','operation')"  # nodes that define a name
-CODE = (".py", ".js", ".jsx", ".ts", ".tsx")
+CODE = (".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts")
 PROSE = (".md", ".mdx", ".rst", ".txt", ".adoc")  # text that a rename does not break
 # What a line holds only as a comment; in doubt it stays (`# {name}` in a template, a `*` that multiplies). The group
 # is what goes back: a `/*` that neither closes nor starts its line. No pattern here reads a text twice.

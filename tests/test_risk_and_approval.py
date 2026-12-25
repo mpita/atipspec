@@ -1342,7 +1342,7 @@ class CommandsThatWrite(Flow):
 
     def test_a_question_about_a_named_secret_says_it_before_any_cut(self):
         why = "Why: names a file with credentials"
-        for line, says in (("python3 -c \"print(open('.env').read())\"", True), ("echo .env >> .gitignore", True), ("scp dist.tgz h:/x", False), ("rm -rf src", False),
+        for line, says in (("python3 -c \"print(open('.env').read())\"", True), ("echo .env >> notes.txt", True), ("scp dist.tgz h:/x", False), ("rm -rf src", False),
                            ("python3 - <<'E'\n" + "x = 1\n" * 900 + "print(open('.env').read())\nE", True)):
             with self.subTest(line=line[:60]):
                 session = "s" + self.call_id()

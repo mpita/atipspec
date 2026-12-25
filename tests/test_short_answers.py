@@ -71,10 +71,10 @@ class Piped(Clients):
 
     def test_a_failed_finish_keeps_its_exit_code_and_says_what_failed(self):
         for i in range(12):
-            self.write(f"src/module_with_a_rather_long_name_{i}.py", "x = 1\n")
+            (self.root / f"src/module_with_a_rather_long_name_{i}.py").unlink()
         text = self.short("receipt", "finish", self.task["execution"], code=1)
         self.assertTrue(text.startswith("failed"), text)
-        self.assertIn("No indexed implementation change", text)
+        self.assertIn("Deleted without a person's authorization (12)", text)
         self.assertIn(f"atipspec finish {self.task['id'][:12]}", text)
 
     def test_finish_json_and_the_workspace_group_print_the_receipt(self):
@@ -985,7 +985,7 @@ class WhatEachTextSays(daily.Daily):
         key = self.tasks()[0]["id"][:12]
         self.assertEqual(text, f"AtipSpec task {key}. When done: atipspec finish")
         self.write("README.md", "# Mine\n")
-        self.assertEqual(self.hook("Stop", "claude-1")["systemMessage"], "AtipSpec: unverified changes. Next: atipspec finish")
+        self.assertEqual(self.hook("Stop", "claude-1")["systemMessage"], "AtipSpec: this work is not checked yet. Ask your assistant to finish it.")
         code, text = self.agent("finish")
         self.assertEqual((code, text), (0, f"passed  task {key}  risk LOW  stage done\nNot verified  behavioral tests SKIPPED\n"
                                            f"Next        nothing left to verify\nDetail      atipspec task show {key} --json\n"))

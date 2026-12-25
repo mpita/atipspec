@@ -411,6 +411,18 @@ def _main_checkout(repo):
     return repo
 
 
+def codex_reviewer(root):
+    """Who answers what Codex asks, as its settings say: "user", the name of an AI, or None where no file says it. What any of
+    them gives to an AI is not taken as a person, whichever wins."""
+    found = []
+    for folder in (*(p / ".codex" for p in (root, *root.parents)), Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")):
+        with suppress(OSError, ValueError, AttributeError):
+            data = tomllib.loads((folder / "config.toml").read_text(encoding="utf-8"))
+            chosen = data.get("profiles", {}).get(data.get("profile"), {})
+            found += [value for its in (data, chosen) if isinstance(value := its.get("approvals_reviewer"), str)]
+    return next((value for value in found if value != "user"), found[0] if found else None)
+
+
 def _switch(root, name):
     """Read only, the settings that can turn a client's hooks off, the one that wins first (docs/clients.md says
     why). Gives the file that turns them off and the first that leaves it in doubt: both None where they are on."""

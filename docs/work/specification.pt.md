@@ -40,6 +40,16 @@ Slow with many notes.
   - Code: notes.py
 ```
 
+## Antes, as dúvidas { #define }
+
+Antes de escrever a página, o assistente olha o projeto e pergunta a você, uma vez e tudo junto, só o que muda o resultado, com opções e uma sugestão. Se não há dúvidas, não pergunta nada.
+
+<div class="chat">
+<p class="you"><b>Você</b> Deixe as pessoas buscarem nas notas.</p>
+<p class="ai"><b>Assistente</b> Uma coisa muda o resultado: deve encontrar “Chá” se digitarem “chá”? Sugiro que sim.</p>
+<p class="you"><b>Você</b> Sim.</p>
+</div>
+
 ## A pergunta
 
 Escrever a página não pergunta nada. A primeira mudança em outro arquivo, sim:
@@ -73,7 +83,9 @@ O Codex não consegue perguntar sobre a edição de um arquivo. O AtipSpec recus
 
 ```text
 Show this to the person and wait for their answer. If they agree, run exactly this, alone: atipspec approve 0fbf255be3a6
-The client then asks them, and only that answer counts: you must not decide for them. If they want something else, or it is refused, they decide in their terminal: atipspec task approve|changes|redirect|scope|reject|cancel 0fbf255be3a6
+The client then asks them, and only that answer counts: you must not decide for them.
+If they ask for a change, edit the page: it is asked again.
+If it is refused, they decide in their terminal: atipspec task approve|changes|redirect|scope|reject|cancel 0fbf255be3a6
 ```
 
 ## Mudar depois

@@ -1,5 +1,33 @@
 # Release history
 
+## 0.5.0rc3 — You can change your mind
+
+Release candidate. What a simulation of daily use found in 0.5.0rc2: a person who says no or changes their mind, and an assistant that
+asked too much or said too little. The corrections were tested with simulated clients.
+
+- **You can say no in the chat, or ask for a change.** Work that waited for your decision could only be approved, or answered in a
+  terminal. Now the assistant changes the same files, the question goes away and you are asked again at the end. It is never a yes.
+- **In Codex, only a person approves.** With its automatic reviewer another AI could answer, and the yes was recorded as yours. It is
+  refused, and you decide in your terminal or choose "Ask for approval". The same when it is not known who answers.
+- **What a feature lacks is said.** New code without a specification, a new test or a review ended with "nothing left to verify". Now
+  `finish` names what is missing. It stops nothing.
+- **Work you no longer want can be dropped.** Once it is undone it closes as `discarded`. It stayed `failed`, and the next request was
+  recorded under its name.
+- **`.mjs`, `.cjs`, `.mts` and `.cts` are analysed** like `.js` and `.ts`: `search` said that their functions did not exist. Who imports
+  them counts for the risk now, so a change that others use asks for a test report, as in `.js`.
+- **One deletion, one question.** Your yes to delete a file with risk also counts at the end, if the work did nothing else.
+- **Fewer false questions.** Reading the database of AtipSpec, adding `.env` to `.gitignore` and `make -n` ask nothing. In the auto mode of
+  Claude Code, or with the automatic reviewer of Codex, deleting a file that Git holds as it is runs, and the end names it.
+- **A refused action does not stop the assistant.** In Codex it blocked every edit until your next message. `atipspec task withdraw` does
+  without it, and approves nothing.
+- **The specification is defined with you.** Before the page, the assistant asks once, with options, only what changes the result.
+- **Clearer messages.** A change that the assistant's own command made is not "of nobody knows who"; a page that nobody agreed is
+  `to be agreed`, not `implemented`; the end of a turn gives you no command to run; `task show` says when your agreement is missing.
+- **A logo of its own,** in the dashboard, the browser tab and the documentation.
+
+**For scripts:** `finish` can answer `discarded`, with exit code 0; `tasks` and `task show` print `to be agreed` where `status` in `--json` is
+still `implemented` or `waiting_input`.
+
 ## 0.5.0rc2 — What the first real run showed
 
 Release candidate. The first whole run with the real Claude Code and Codex went from the request to the end, with a hand over between

@@ -11,10 +11,10 @@ Você instala o programa uma vez por máquina e prepara cada projeto uma vez. De
 
 ## Instalar o programa
 
-A partir do [PyPI](https://pypi.org/project/atipspec/0.5.0rc2/):
+A partir do [PyPI](https://pypi.org/project/atipspec/0.5.0rc3/):
 
 ```bash
-uv tool install atipspec==0.5.0rc2
+uv tool install atipspec==0.5.0rc3
 atipspec --version
 ```
 
@@ -23,10 +23,10 @@ atipspec --version
 Se os seus contratos são arquivos OpenAPI em YAML, adicione o extra que os lê. Para JSON não é preciso nada:
 
 ```bash
-uv tool install "atipspec[openapi]==0.5.0rc2"
+uv tool install "atipspec[openapi]==0.5.0rc3"
 ```
 
-`uv tool install` coloca `atipspec` no seu `PATH`. Os hooks do assistente executam o comando por esse nome, então o cliente precisa enxergá-lo. Se o seu terminal não o encontrar, execute `uv tool update-shell` e abra um novo. Se preferir um ambiente virtual, instale com `python -m pip install atipspec==0.5.0rc2` e ative-o antes de abrir o cliente.
+`uv tool install` coloca `atipspec` no seu `PATH`. Os hooks do assistente executam o comando por esse nome, então o cliente precisa enxergá-lo. Se o seu terminal não o encontrar, execute `uv tool update-shell` e abra um novo. Se preferir um ambiente virtual, instale com `python -m pip install atipspec==0.5.0rc3` e ative-o antes de abrir o cliente.
 
 ## Preparar um projeto
 
@@ -75,7 +75,7 @@ atipspec init --guided
 ```
 
 ```text
-  spec-driven delivery with a deterministic gate · v0.5.0rc2
+  spec-driven delivery with a deterministic gate · v0.5.0rc3
 ```
 
 Ele pergunta o nome do projeto, o idioma dos documentos e os seus clientes.

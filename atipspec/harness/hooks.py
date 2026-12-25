@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
@@ -17,6 +18,7 @@ from .clients import CLIENTS
 from .effects import NATIVE, SHELLS, classify_tool, command_of
 from .specs import SPEC, only
 from .store import Told, bounded, bounded_command, connect, get, put, view_line
+from . import tracking
 from .tracking import call_digest, downloaded, session_id, unpacking
 from .index import raise_error
 from .naming import unpasted
@@ -54,6 +56,34 @@ def person_sees_prompt(name, payload):
 
 # The only Codex mode known to show a rule's prompt to a person.
 RULE_MODES = frozenset({"default"})
+TURN_SETTINGS = '"type":"turn_context"'
+MANUAL = 'To answer in the chat, they choose "Ask for approval" in Codex (approvals_reviewer = "user").'
+
+
+def reviewer(ws, payload):
+    """Who answers what Codex asks in this session: "user" is a person, another name is an AI, None is not known. Its hooks do
+    not say it. Of the file of the session only this setting is read, in the lines that hold no conversation."""
+    from .integrations import codex_reviewer
+
+    file, said = payload.get("transcript_path"), None
+    if isinstance(file, str) and os.path.isfile(file):
+        with suppress(OSError), open(file, encoding="utf-8", errors="replace") as lines:
+            for line in lines:
+                if TURN_SETTINGS in line[:200].replace(" ", ""):
+                    with suppress(ValueError, AttributeError):
+                        said = json.loads(line).get("payload") or said  # the last one is that of this turn
+    if isinstance(said, dict) and isinstance(said.get("approvals_reviewer"), str):
+        return said["approvals_reviewer"]
+    # A version that does not write it there asks a person, unless its settings say something else.
+    return codex_reviewer(ws.root) or ("user" if said else None)
+
+
+def acts_alone(ws, name, payload):
+    """Whether the person chose that this client works without asking for each action. Never a reason to skip a decision
+    that is theirs: only to leave for the end what Git gives back."""
+    if name == "claude":
+        return payload.get("permission_mode") == "auto" and person_sees_prompt(name, payload)
+    return payload.get("permission_mode") in RULE_MODES and reviewer(ws, payload) not in ("user", None)
 
 
 def _rules_changed(ws):
@@ -76,6 +106,10 @@ def _channel(ws, name, payload):
     changed = _rules_changed(ws)
     if changed is None:
         return {"channel": None, "no_channel": "The rule that makes Codex ask is missing or was edited: run atipspec connect codex."}
+    if (who := reviewer(ws, payload)) != "user":
+        return {"channel": None, "no_channel": ("In this session another AI answers what Codex asks" if who else
+                "It is not certain that a person answers what Codex asks in this session")
+                + f", and only a person can approve. {MANUAL}"}
     return {"channel": "rule", "rules_changed": changed}
 
 
@@ -219,6 +253,17 @@ def _made_again(ws, path):
         return False
 
 
+def _given_back(ws, path):
+    """The content of this file, if Git gives it back as it is: the latest commit holds the same."""
+    if path.is_symlink() or not path.is_file() or not path.resolve().is_relative_to(ws.root):
+        return None
+    try:
+        kept = git(path.parent, "rev-parse", "-q", "--verify", f"HEAD:./{path.name}").stdout.strip()
+        return digest(path.read_bytes()) if kept and kept == git(path.parent, "hash-object", "--", path.name).stdout.strip() else None
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
 # A line that only downloads, and says where: what is not there afterwards was not brought. Anything else in it (another command, an
 # option that is not here) may leave the file in another place.
 SURE = re.compile(r"\s*(?:curl|wget)(?: +(?:-[fsSLkqoO]+|--(?:fail|silent|location)|[\w./~][\w./~-]*|([\"']?)https?://[^\s\"'$`;&|<>()\\]+\1))+\s*")
@@ -274,8 +319,8 @@ def _brought(ws, name, session, cwd, request, ended, line=""):
     return {way for n in known for way in ((n, near(n)) if os.path.isabs(n) else (n,))} - {""}
 
 
-def _action(ws, name, tool, args, cwd, session, ended=False):
-    """Classify a tool call from the declared effect table; resolve its file scope."""
+def _action(ws, name, tool, args, cwd, session, ended=False, alone=lambda: False):
+    """Classify a tool call from the declared effect table; resolve its file scope. ``alone``: see acts_alone."""
     require(isinstance(args, dict), "Unrecognized tool input")
     if tool in SHELLS and tool != "Monitor":
         require(command_of(args), "Missing shell input")
@@ -295,7 +340,19 @@ def _action(ws, name, tool, args, cwd, session, ended=False):
                 put(db, "made_again", [*(k for k in known[-19:] if k != said), *[said] * found])
         return found
 
-    exists.made = made
+    def kept(path):
+        """To delete it loses nothing, and the person asked not to be asked for each step: it is said at the end instead."""
+        said = [name, session_id(session), call_digest(tool, args), os.path.normpath(cwd / path)]
+        with connect(ws) as db:
+            known = get(db, tracking.GIVEN_BACK, [])
+            if ended:
+                return said in [entry[:4] for entry in known]
+            if not (content := _given_back(ws, Path(said[-1]))) or not alone():
+                return False
+            put(db, tracking.GIVEN_BACK, [*(k for k in known[-199:] if k[:4] != said), [*said, _scope(ws, cwd, path), content]])
+        return True
+
+    exists.made, exists.kept = made, kept
     known = ()
     if tool not in NATIVE and command_of(args):
         known = _brought(ws, name, session_id(session), cwd, call_digest(tool, args),
@@ -371,7 +428,8 @@ def _forward(ws, name, event, payload):
         tool = payload.get("tool_name")
         require(isinstance(tool, str) and re.fullmatch(r"[\w.:-]{1,200}", tool), "Invalid tool name")
         args = payload.get("tool_input")
-        action, files, factors, effect = _action(ws, name, tool, args, cwd, session, event == "PostToolUse")
+        action, files, factors, effect = _action(ws, name, tool, args, cwd, session, event == "PostToolUse",
+                                                 lambda: acts_alone(ws, name, payload))
         correlation = payload.get("tool_use_id")
         options["client_prompt"] = person_sees_prompt(name, payload)
         options.update(

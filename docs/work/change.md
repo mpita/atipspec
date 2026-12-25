@@ -25,6 +25,17 @@ Not verified  behavioral tests SKIPPED
 Next        nothing left to verify
 ```
 
+If the assistant wrote something new and skipped the page, the tests or the review, the end says so. It does not stop a small change; for a feature, ask for what is missing:
+
+```text
+passed  task 912a1b082e39  risk LOW  stage done
+Without specification, new test, review. It adds booking.py. If this is a new feature, tell the person
+Not verified  behavioral tests SKIPPED
+Next        nothing else is required
+```
+
+If you change your mind, say it: the work is undone and closed. See [say no](../decide/approve.md#change).
+
 ## Reuse before writing
 
 Before it writes something new, the assistant looks for what exists. AtipSpec answers from a local map of your code:

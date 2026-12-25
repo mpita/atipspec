@@ -43,11 +43,11 @@ Só Python, JavaScript e TypeScript são lidos teste a teste. Em Go, Java, Kotli
 
 ## Sem comprovação no uso diário
 
-Esta versão foi testada com sessões de cliente simuladas. Não foi validada com sessões reais no trabalho do dia a dia. Aprovar no chat pelo Codex depende das regras dele, um recurso experimental.
+Esta versão foi testada com sessões de cliente simuladas. Não foi validada com sessões reais no trabalho do dia a dia. Aprovar no chat pelo Codex depende das regras dele, um recurso experimental, e de um ajuste que o Codex escreve no arquivo da sessão, num formato que pode mudar: se o AtipSpec não consegue lê-lo, você decide no seu terminal.
 
 ## Sinais, não análise
 
-A detecção de acesso, segredos e entrada externa usa listas curtas de sinais. Detecta links quebrados entre especificação e código; não um texto errado.
+A detecção de acesso, segredos e entrada externa usa listas curtas de sinais. Detecta links quebrados entre especificação e código; não um texto errado. A linha que diz o que falta a uma funcionalidade procura arquivos novos e nomes novos de funções ou classes: não nota uma escrita dentro de uma função que já existia.
 
 ## Entre clones e máquinas
 

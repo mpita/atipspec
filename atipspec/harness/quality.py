@@ -20,7 +20,7 @@ from ..gitrepo import contents, git, history, lineage
 from ..junit import read_report, report_time
 from ..trust import date_time, digest, read_regular
 from .store import conflicts, unread
-from .tracking import REPORT, SETTLED, commit_of, delicate, difference, drifted, footprint, revisions
+from .tracking import REPORT, SETTLED, commit_of, delicate, difference, drifted, footprint, given_back, revisions
 from .workspace import local
 
 TEST_PATH = re.compile(r"(^|/)(test[s]?/|test_|__tests__/)|[._](test|spec)\.")
@@ -119,7 +119,7 @@ def _javascript(text):
 # deterministic: computed from files, the index and the reports given; repeatable.
 # heuristic: pattern analysis of tests (assertion counting, expected values); can miss or over-report.
 # human: only a person can settle it (functional acceptance, the decision on HIGH or CRITICAL work).
-BASIS = {"objective": "human", "risk": "human", "test strength": "heuristic", "test expectations": "heuristic"}
+BASIS = {"objective": "human", "risk": "human", "test strength": "heuristic", "test expectations": "heuristic", "feature": "heuristic"}
 
 
 def _kind(name):
@@ -362,6 +362,41 @@ def entry(name, status, detail, required=True, **more):
     return {"name": name, "status": status, "detail": detail, "required": required, **{k: v for k, v in more.items() if v}}
 
 
+PROGRAM = re.compile(r"\.(?:py|[cm]?[jt]sx?|vue|svelte|go|rs|rb|java|kt|cs|php|swift)$")
+DEFINES = re.compile(r"^[ \t]*(?:(?:export|default|async|public|static|pub|open)[ \t]+)*(?:"
+                     r"(?:def|function\*?|class|func|fn|fun|interface|struct|trait)[ \t]+(\w+)|"
+                     r"(?:const|let|var)[ \t]+(\w+)[ \t]*=[ \t]*(?:async[ \t]*)?(?:function\b|\([^()\n]*\)[ \t]*=>|\w+[ \t]*=>))", re.M)
+
+
+def additions(ws, start, own, after):
+    """What this work adds to the program, outside its tests: the files that were not there, and the names that others define
+    now and did not when it started. In doubt (a file that Git does not have), nothing."""
+    code = [path for path in own if path in after and PROGRAM.search(path) and _kind(path.split(":", 2)[2]) != "test"]
+    files, names, asked = [path for path in code if path not in start["before"]], [], {}
+    for path in set(code) - set(files):
+        _, repo, name = path.split(":", 2)
+        commit = str(commit_of(start.get("revisions"), repo) or "")
+        asked.setdefault(repo, {})[path] = f"{commit if re.fullmatch('[0-9a-f]{7,64}', commit) else 'HEAD'}:./{name}"
+    for repo, its in asked.items():
+        held = _held(ws, repo, its.values())
+        for path, place in its.items():
+            with suppress(OSError, ValueError, AtipSpecError):
+                if place in held:
+                    then, now = ({a or b for a, b in DEFINES.findall(text.decode("utf-8", "replace"))} for text in (
+                        held[place], read_regular(local(ws.repository(repo), path.split(":", 2)[2]))))
+                    names += sorted(now - then)
+    return files, names
+
+
+GIT_KEEPS = "Deleted, and Git gives it back (git checkout COMMIT -- PATH): "
+
+
+def reviewed(task):
+    """Whether somebody reviewed the code of this task as it is now."""
+    done = (task.get("reviews") or {}).get("code") or {}
+    return done.get("result") == "passed" and not done.get("stale")
+
+
 def checks(db, ws, start, task, after, risk, changed, unexpected, reports, *, unattributed=(), found=None):
     outcomes = []
     failures = []
@@ -394,8 +429,8 @@ def checks(db, ws, start, task, after, risk, changed, unexpected, reports, *, un
     add(
         "implementation",
         "PASSED" if own else "FAILED",
-        f"{len(own)} indexed changes" if own else "No indexed implementation change. Make the change, or cancel the task "
-        "if it was undone on purpose",
+        f"{len(own)} indexed changes" if own else "No indexed implementation change. Make the change. If there is "
+        f"nothing to change, a person closes it: atipspec task cancel {task['id'][:12]}",
         True,
     )
     settle("scope", named(unexpected), f"Files outside the declared scope ({len(unexpected)}): {', '.join(unexpected)}", "Scoped change", "FAILED")
@@ -405,8 +440,11 @@ def checks(db, ws, start, task, after, risk, changed, unexpected, reports, *, un
                + ". Revert them, or a person confirms that they are not part of this task", "")
     before = start["before"]
     deleted = delicate([key for key in own if key in before and key not in after], risk)
-    unauthorized = [key for key in deleted if key not in (task.get("authorized_deletions") or [])]
-    if deleted:
+    back = given_back(db, before, deleted)
+    unauthorized = [key for key in deleted if key not in (task.get("authorized_deletions") or []) and key not in back]
+    if deleted and not unauthorized and back:
+        add("deletion", "PASSED", f"{GIT_KEEPS}{', '.join(back)}", True)
+    elif deleted:
         what = "Taken out of Git" if "taken out of Git" in map(absent.get, unauthorized) else "Deleted"
         settle("deletion", named(unauthorized), f"{what} without a person's authorization ({len(unauthorized)}): "
                + ", ".join(unauthorized) + f". Restore the files, or a person accepts that they are {what.lower()}",
@@ -502,6 +540,12 @@ def checks(db, ws, start, task, after, risk, changed, unexpected, reports, *, un
                 new_tests=[case for path in tests_changed for case in current[path].get("cases", {}).keys()
                            - baseline.get(path, {}).get("cases", {}).keys()]):
             add(name, status, detail, needed, items, None, *spec)
+        if not found and not task.get("specs"):
+            files, names = additions(ws, start, own, after)
+            lacks = ["specification", *["new test"] * (not tests_changed), *["review"] * (not reviewed(task))]
+            if files or names and not tests_changed:
+                add("feature", "SKIPPED", f"Without {', '.join(lacks)}. It adds " + ", ".join(
+                    [*(path.split(":", 2)[2] for path in files), *names][:6]))
     elif any(re.search(r":\.atipspec/specs/", path) for path in own):
         add("specifications", "UNKNOWN", "This task is older than the agreement of specifications: nobody agreed what it changed in them")
     stale, undecidable = stale_reports(ws, reports, changed, db)

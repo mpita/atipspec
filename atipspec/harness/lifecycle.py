@@ -20,7 +20,7 @@ from ..legacy import LegacyConfigUnreadable, LegacyTrustRequired
 from ..trust import canonical, date_time, digest, read_regular, timestamp
 from . import access, approvals, naming, specs, tracking
 from .context import Budget, context, summary
-from .coordinator import (LOOSE, access_profiles, as_it_is, begin, claim_changes, coordinate, keep_loose, left_outside,
+from .coordinator import (LOOSE, NOTHING_LEFT, access_profiles, as_it_is, begin, claim_changes, coordinate, keep_loose, left_outside,
                           loose_changes, test_baseline, unrelated_changes, unsettled)
 from .graph import project_map
 from .index import refresh
@@ -299,8 +299,9 @@ def restore(db, ws, key, *, client=None, session=None, reconcile=False):
         tracking.attach_turn(db, provider, session, new)
         if question:
             # Resuming is not a decision: what a person has not answered is still their question.
+            heard = {"heard": True} if "accepts" in question and tracking._session_turns(db, provider, session, "open") else {}
             new.update(status="waiting_approval", reason=question["reason"],
-                       approval={**question, "via": "cli", "call": None})
+                       approval={**question, "via": "cli", "call": None, **heard})
         elif held and not new.get("rejected"):
             # Approvals stay with the session that got them: the new session asks a person again.
             approvals.request(new, action="edit", level=packet["risk"]["level"], files=state["files"],
@@ -433,10 +434,15 @@ def _held_reason(db, task):
 
 
 def _how(task):
-    return (f"If they agree, run exactly this, alone: atipspec approve {task['id'][:12]}\n"
-            "The client then asks them, and only that answer counts: you must not decide for them. If they want "
-            "something else, or it is refused, they decide in their terminal: atipspec task "
-            f"approve|changes|redirect|scope|reject|cancel {task['id'][:12]}")
+    key, question = task["id"][:12], task.get("approval") or {}
+    other = (f"To go on without it: atipspec task withdraw {key}\n" if question.get("unrun") else
+             "If they ask for a change, make it in the same files: this question goes away and finish asks again.\n"
+             if "accepts" in question else "If they ask for a change, edit the page: it is asked again.\n"
+             if str(question.get("reason")).startswith(specs.AGREE) else "")
+    return (f"If they agree, run exactly this, alone: atipspec approve {key}\n"
+            f"The client then asks them, and only that answer counts: you must not decide for them.\n{other}"
+            "If it is refused, they decide in their terminal: atipspec task "
+            f"approve|changes|redirect|scope|reject|cancel {key}")
 
 
 def _waiting(task):
@@ -467,10 +473,24 @@ def _watch(db, ws, task, files, extra, current, seen, mutation, factors):
         tracking.count(task, factors)  # nothing identifies the call, so its end will not be recognized
 
 
-def withdraw(db, ws, task, *, revising=False):
+def take_back(db, ws, key):
+    """The session does without an action that waits for a person and did not run. It approves nothing: the same action is
+    asked again, and what is already done keeps its question."""
+    task = tracking.required_task(db, key)
+    require(not approvals.agent_marker() or (task["provider"], task["session"]) in tracking.asking(),
+            "Another session asked that. It, or a person in their terminal, takes it back")
+    question = approvals.pending(task)
+    require(question, "Nothing waits for a person in this task: go on with the work")
+    require(question.get("unrun"), "That question is about work that is there, not about an action that did not run: only a "
+                                   "person answers it. If they asked for a change, make it in the same files")
+    withdraw(db, ws, task, gone=True)
+    return {"task": task["id"], "message": f"Taken back  task {task['id'][:12]}: that action did not run and nothing was approved. Go on without it."}
+
+
+def withdraw(db, ws, task, *, revising=False, gone=False):
     """The person did not let the call run in the client's prompt and the session goes on with something
     else: what that call would have added to the task goes with it."""
-    question = approvals.unanswered(task, revising=revising)
+    question = approvals.unanswered(task, revising=revising, gone=gone)
     if not question:
         return
     tracking.unwatch(task, question.get("call"))
@@ -625,7 +645,7 @@ def _act(db, ws, provider, session, task, stage, files, action, factors, extra):
                     task, started(ws, task, db), tracking.footprint(db)):
                 # It would keep its files from the next one. A feature, or what was reviewed, may come back: it may be in a stash.
                 kept = task.get("_specs") or task.get("reviews")
-                tracking.set_status(db, task, "interrupted" if kept else "cancelled", reason="nothing is left of it")
+                tracking.set_status(db, task, "interrupted" if kept else "cancelled", reason=NOTHING_LEFT)
             elif splits:
                 tracking.set_status(db, task, "implemented", phase="implement")
             else:
@@ -676,6 +696,8 @@ def _act(db, ws, provider, session, task, stage, files, action, factors, extra):
     if stage == "pre_action" and mutation and (writing or extra.get("client_prompt") or any(
             map(asked.get, ("no_tdd", "spec"))) or extra.get("request") and asked.get("passed")):
         withdraw(db, ws, task, revising=True)  # what a specification asks for is asked again below, as it is now
+    if stage == "pre_action" and mutation and approvals.changing(task, set(files), extra.get("command")):
+        withdraw(db, ws, task, gone=True)
     if stage == "pre_action" and task.get("_asked"):
         # The same call again is judged again: what was asked about it before was about another content.
         task["_asked"] = [asked for asked in task["_asked"] if asked.get("call") != extra.get("request")]
@@ -1010,9 +1032,10 @@ def _turn_started(db, ws, provider, session, task, goal, extra):
 def _continue(db, task):
     """A request reaches a task: work goes on unless something only a person clears holds it."""
     finished = task["status"] == "implemented"
-    if (approvals.pending(task) or {}).get("unrun"):
-        # A person said something. If it is yes, it can still be approved. If anything else is done, it waits no more.
-        task["approval"]["passed"] = True
+    if question := approvals.pending(task):
+        # A person said something. If it is yes, it can still be approved. If anything else is done, an action that did not run
+        # waits no more. What is done and has to be accepted waits, unless it is changed.
+        task["approval"].update({"passed": True} if question.get("unrun") else {"heard": True} if "accepts" in question else {})
     if tracking.paused(task):
         # Paused on purpose: only a resume continues it. The request may be about something else.
         task["_after_checkpoint"] = True
@@ -1127,10 +1150,14 @@ def _turn_completed(db, ws, provider, session, task):
                 if news:
                     notice = ("AtipSpec: the specification waits for you to agree it. Nothing else is needed now."
                               if specs.pending(task) and specs.only(task["changed"]) else
-                              "AtipSpec: unverified changes. Next: atipspec finish")
+                              "AtipSpec: this work is not checked yet. Ask your assistant to finish it.")
             elif task["automatic"] and not (task["files"] or task.get("_specs")):
                 # It was opened to ask about an action, that ran or did not, and changed nothing here.
                 tracking.set_status(db, task, "cancelled", reason="nothing changed here", topic="task.cancelled")
+            elif task["automatic"] and task.get("_touched") and not (task.get("_specs") or task.get("reviews") or task.get(
+                    "pending_declared") or task.get("_config") or left_outside(db, task, before, current, ws)):
+                # What it did was undone. A feature may come back (it may be in a stash), and only finish closes it.
+                tracking.set_status(db, task, "cancelled", reason=NOTHING_LEFT, topic="task.cancelled")
             else:
                 tracking.set_status(db, task, "waiting_input")
         else:
@@ -1295,11 +1322,14 @@ def _dispatch(db, ws, provider, session, stage, goal, files, action, factors, ex
         ended, over = extra.get("request") if stage == "post_action" else None, stage not in ("pre_action", "turn.started")
         found = _settle_loose(db, ws, provider, session, ended, over=over) if stage != "post_action" or ended else None
         if found and stage == "post_action":
+            line, edits = str(extra.get("command")), action != "inspect"
+            own = edits and all(file.rpartition("/")[2].rpartition(":")[2] in line for file in found["files"])
             return _response(found, (
-                f"AtipSpec task {found['id'][:12]} (risk {found['risk']}): changed while this command ran: "
-                f"{', '.join(found['files'][:8])}"
-                f"{' and more' if len(found['files']) > 8 else ''}. It is not certain who changed them: leave them as they are, and "
-                "tell the person if they are not yours. When done: atipspec finish"))
+                f"AtipSpec task {found['id'][:12]} (risk {found['risk']}): {'this command changed' if own else 'changed while this command ran:'} "
+                f"{', '.join(found['files'][:8])}{' and more' if len(found['files']) > 8 else ''}. "
+                + ("" if own else "If something there is not yours, tell the person. " if edits else
+                   "It is not certain who changed them: leave them as they are, and tell the person if they are not yours. ")
+                + "When done: atipspec finish"))
     task = tracking.session_task(db, provider, session)
     if stage in RESPONSE and tracking.take_queued(db, provider, session, extra.get("turn")) and task:
         with tracking.scope(task):

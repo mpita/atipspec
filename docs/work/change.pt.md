@@ -25,6 +25,17 @@ Not verified  behavioral tests SKIPPED
 Next        nothing left to verify
 ```
 
+Se o assistente escreveu algo novo e pulou a página, os testes ou a revisão, o fim diz isso. Não trava uma mudança pequena; numa funcionalidade, peça o que falta:
+
+```text
+passed  task 912a1b082e39  risk LOW  stage done
+Without specification, new test, review. It adds booking.py. If this is a new feature, tell the person
+Not verified  behavioral tests SKIPPED
+Next        nothing else is required
+```
+
+Se mudar de ideia, diga: o trabalho é desfeito e encerrado. Veja [dizer não](../decide/approve.md#change).
+
 ## Reaproveitar antes de escrever
 
 Antes de escrever algo novo, o assistente procura o que já existe. O AtipSpec responde a partir de um mapa local do código:

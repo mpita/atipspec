@@ -40,6 +40,16 @@ Slow with many notes.
   - Code: notes.py
 ```
 
+## First, the doubts { #define }
+
+Before writing the page, the assistant looks at the project and asks you, once and all together, only what changes the result, with options and a suggestion. If nothing is in doubt, it asks nothing.
+
+<div class="chat">
+<p class="you"><b>You</b> Let people search their notes.</p>
+<p class="ai"><b>Assistant</b> One thing changes the result: should it find “Tea” when they type “tea”? I suggest yes.</p>
+<p class="you"><b>You</b> Yes.</p>
+</div>
+
 ## The question
 
 Writing the page asks nothing. The first change to another file does:
@@ -73,7 +83,9 @@ Codex cannot ask about a file edit. AtipSpec refuses the edit with the same text
 
 ```text
 Show this to the person and wait for their answer. If they agree, run exactly this, alone: atipspec approve 0fbf255be3a6
-The client then asks them, and only that answer counts: you must not decide for them. If they want something else, or it is refused, they decide in their terminal: atipspec task approve|changes|redirect|scope|reject|cancel 0fbf255be3a6
+The client then asks them, and only that answer counts: you must not decide for them.
+If they ask for a change, edit the page: it is asked again.
+If it is refused, they decide in their terminal: atipspec task approve|changes|redirect|scope|reject|cancel 0fbf255be3a6
 ```
 
 ## Changing it later

@@ -19,6 +19,7 @@ from .workspace import MANIFEST, RANKS, Workspace, decode, identifier, local, re
 
 # The calls that run without a task, and the configuration among what there was before each one, as if it were indexed.
 LOOSE, CONFIG = "loose_calls", f"file:root:{MANIFEST}"
+NOTHING_LEFT = "nothing is left of it"
 AGREED = "answered_config"  # the latest configuration that a person accepted
 
 
@@ -416,6 +417,10 @@ def _finish(db, ws, start, task, reports):
         for field in ("because", "review"):
             risk[field] += external[field]
         risk["content"].update(external["content"])
+    config = digest(canonical(ws.config))
+    if set(relevant) <= set(unexplained) and not unexpected and _undone(db, task, start, config) and not any(
+            path not in after or path in risk["content"] for path in unexplained):
+        return _discard(db, task)
     emit(db, "risk.evaluated", action="edit", level=risk["level"], phase="verify")
     risk["consumers"] = specs.consumers(db, ws, relevant, found)
     new = [link for link in get(db, "links", []) if link not in start.get("links", [link])]
@@ -427,10 +432,13 @@ def _finish(db, ws, start, task, reports):
     if ws.config.get("approvals") == "all" and not approvals.agreed(db, task):
         risk["whole"] = True
     granted = approvals.valid(db, {**task, "risk": risk["level"]}, "integrate", task["files"], now=after)  # not that of an action that was only asked
+    if not granted and not risk.get("whole") and not unexplained and (gone := approvals.deleting(db, task, relevant, after)):
+        # That deletion is all there is: at the end it would be the same question, with nothing left to review.
+        granted, risk["deleted"] = gone, True
     risk["approved_by"] = granted["approver"] if granted else None
     # What the person saw when deciding: anything removed since then is not covered.
     seen = json.loads(granted["body"] or "{}") if granted else {}
-    risk["approved_review"] = seen.get("review", [])
+    risk["approved_review"] = risk["review"] if risk.get("deleted") else seen.get("review", [])
     risk["approved_content"] = seen.get("content") or {}
     # A command they ran or a review that is missing they confirmed for the content they saw: that of every
     # file, without comments in those that control access.
@@ -439,7 +447,6 @@ def _finish(db, ws, start, task, reports):
     risk["confirmed"] = [*risk["approved_review"], *seen.get("unreviewed", [])] if same else ()
     outcomes, failures = quality.checks(db, ws, start, task, after, risk, relevant, unexpected, reports,
                                         unattributed=unattributed, found=found)
-    config = digest(canonical(ws.config))
     said = {}
     if config not in (start["config"], get(db, AGREED)):
         said["workspace configuration"] = (f"configuration {config[:12]}", "Workspace policy or registry changed")
@@ -546,6 +553,20 @@ def _finish(db, ws, start, task, reports):
     receipt["task_state"]["stage"] = specs.stage(task)
     receipt["task_state"]["approval"] = {k: (task.get("approval") or {}).get(k) for k in ("status", "optional")}
     return receipt
+
+
+def _undone(db, task, start, config):
+    """Whether this work, of which nothing is left, changed something once and leaves nothing else that a person answers for."""
+    return (task.get("_touched") and not task.get("rejected") and not (approvals.pending(task) or {}).get("unrun")
+            and config in (start["config"], get(db, AGREED)))
+
+
+def _discard(db, task):
+    """The work was undone: it is closed without a verification, and what is asked next has a task of its own."""
+    task.update(approval=None, changed=[], _unattended=True)
+    tracking.set_status(db, task, "cancelled", reason=NOTHING_LEFT, topic="task.cancelled")
+    return {"result": "discarded", "execution": {"id": task["execution"], "task_id": task["id"], "risk": task["risk"], "changed": []},
+            "quality": [], "failures": [], "limits": [], "task_state": {"status": "cancelled"}}
 
 
 def claim_changes(db, task, unexplained, current):

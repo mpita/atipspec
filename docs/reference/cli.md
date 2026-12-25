@@ -134,7 +134,7 @@ specification, business_rule, acceptance_criterion, risk, decision, architecture
 policy, contract, dependency and evidence. To flag disagreement, give two current definitions the
 same `claim` key. The optional contract source is provider-relative: either a JSON map of
 operation to signature, or an OpenAPI 3.0 or 3.1 document in JSON or YAML (YAML needs the optional
-`uv tool install "atipspec[openapi]==0.5.0rc2"`, read with the safe loader). From OpenAPI, each operation is
+`uv tool install "atipspec[openapi]==0.5.0rc3"`, read with the safe loader). From OpenAPI, each operation is
 keyed by `operationId` (or `METHOD /path`) and its signature covers method, path, parameters,
 request body and responses; local `$ref` are resolved. With `"exports": {}` the document is the
 declaration. A document is recognized by the `openapi` or `swagger` version at its top level,
@@ -534,7 +534,10 @@ another branch, `gh pr merge` or the same push after a new change ask again. The
 
 What you write next takes back the question of an action that has not run (a push, a deletion): a yes still counts, and with
 anything else the work goes on and the action is asked again if it is tried. The question of a specification, and the one
-of ending work with risk, stay.
+of ending work with risk, stay until the same files are changed: that takes the question back, approves nothing and `finish` asks again.
+
+In Codex, a yes counts only when the session says that a person answers (`approvals_reviewer = "user"`). With its automatic
+reviewer, or when it is not known, the command is denied and you decide in your terminal.
 
 A terminal does not count as a person's when an agent's variables are set or when Claude Code or
 Codex is among the processes that started it. This is a barrier, not a guarantee: a process can cut
@@ -553,6 +556,7 @@ atipspec task [--root DIR] redirect TASK_ID --note TEXT [--as NAME] [--json]
 atipspec task [--root DIR] scope TASK_ID --file FILE [--note TEXT] [--as NAME] [--json]
 atipspec task [--root DIR] reopen TASK_ID [--note TEXT] [--json]
 atipspec task [--root DIR] cancel TASK_ID [--reason TEXT] [--json]
+atipspec task [--root DIR] withdraw [TASK_ID] [--json]
 ```
 
 **Breaking for scripts:** `task show` now prints a summary (at most 1,200 characters), through a
@@ -588,6 +592,9 @@ hook and MCP configuration) is CRITICAL: a person decides before the change. Can
 open task and releases its files; cancelling a task that waits for a decision, or that was
 rejected, is a decision too, so only a person at a terminal can do it.
 
+`withdraw` is for the assistant: it does without an action that waits for a decision and did not run, and goes on. It approves
+nothing, and the same action is asked again. It does not apply to work that is already done, nor to a specification.
+
 ### `atipspec begin`
 
 ```text
@@ -616,7 +623,8 @@ JSON.
 
 Check scope, dependencies, contract drift, per-test strength, report freshness and required
 results, then set the task to `completed`, `failed`, `blocked`, `verification_pending` or
-`waiting_approval`. A completed task stays closed. In a task discovered from its edits, a change
+`waiting_approval`. A completed task stays closed. Work that was undone, with nothing left of it, is
+`discarded`: the task is `cancelled`, the exit code is 0 and what is asked next has a task of its own. In a task discovered from its edits, a change
 that no call of the session explains is named as of unknown author, and is asked only if it is
 deleted, weakens a test or needs a person by what it is (access, infrastructure). In one started with begin it is outside the scope and fails. A deletion a person authorized before
 it ran passes; any other blocks the task. When all that is left is something that a person can accept, `finish` asks for it
@@ -625,6 +633,9 @@ dependency or a workspace configuration that changed, a budget, or what could no
 what was shown, and what appears later is asked again. It serves to end the task and
 lets nothing run: a push, a merge, a deletion, a deployment or a publication is asked on its own. With many files, the ones that
 need a person by what they are go first. A link that appeared meanwhile is named: nothing follows or verifies it. Failed tests and forbidden changes are never accepted this way.
+A new file of code, or a new function in a file without a new test, in a task without a specification gives a line
+`Without specification, new test, review` with what is missing: it informs and stops nothing. `Deleted` names what was deleted without a
+question because Git holds it as it was.
 What a person accepted is not listed as checked: the summary says `Accepted by a person`, or `Accepted by a person without a
 review` for the security review, and that check has the status `ACCEPTED`. Local receipts cannot prove
 functional acceptance. A report is stale when its file or its own run time (`timestamp`) is
@@ -648,7 +659,8 @@ atipspec tasks [--root DIR] [--status STATUS] [--json]
 ```
 
 List recent tasks, filtered by one of the task states. Every command that takes a task ID also
-takes its first six or more characters when only one task starts with them.
+takes its first six or more characters when only one task starts with them. A task whose specification waits for you says `to be agreed`;
+in `--json`, its `status` and its `stage`.
 
 **Breaking for scripts:** it prints a table (at most 1,500 characters) through a pipe too; what
 does not fit is counted. Add `--json` for the whole list.

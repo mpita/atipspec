@@ -110,7 +110,7 @@ def artifact(name):
         if not cli.is_file():
             return "BLOCKED", "isolated install not present: build the wheel and install it under build/local/rc/venv"
         out = subprocess.run([cli, "--version"], capture_output=True, text=True, encoding="utf-8", timeout=30, check=False)
-        if out.returncode or "0.5.0rc2" not in out.stdout:
+        if out.returncode or "0.5.0rc3" not in out.stdout:
             return "FAILED", out.stdout.strip()
         # A real first use outside the source tree: init, index and doctor in an empty folder.
         import tempfile

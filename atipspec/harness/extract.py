@@ -272,7 +272,7 @@ def openapi_document(graph: Graph, owner: str, path: Path, text: str, revision: 
 
 EXTRACTORS = {
     ".py": python,
-    **{s: javascript for s in (".js", ".jsx", ".ts", ".tsx")},
+    **{s: javascript for s in (".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts")},
     **{s: openapi_document for s in (".json", ".yaml", ".yml")},
 }
 

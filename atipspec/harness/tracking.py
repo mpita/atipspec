@@ -296,6 +296,7 @@ def persist(db, task, topic="task.updated"):
     # A person's rejection stands, whatever else happens to the task, until a person lifts it.
     if task.get("rejected") and task["status"] not in ("blocked", "interrupted", "cancelled"):
         task.update(status="blocked", reason=task["rejected"])
+    task["_touched"] = bool(task.get("_touched") or task.get("changed"))  # it changed something once, also if it was undone
     task["updated"] = timestamp()
     task["title"], task["title_from"] = naming.name(task)
     task["version"] = previous + 1
@@ -367,7 +368,7 @@ def asking():
 
 
 def meant(db, verb, options, root=None):
-    """``options`` of ``verb`` (show, checkpoint, resume, finish, title or examine) with the task meant when no ID is given: the
+    """``options`` of ``verb`` (show, checkpoint, resume, finish, title, withdraw or examine) with the task meant when no ID is given: the
     one of the session that runs it (its current one when it holds several), else the only one that fits: of
     another session, only to resume one that stopped. For resume, also the client and session that go on with it.
     ``root`` is the one given, for the commands it suggests."""
@@ -427,7 +428,7 @@ def meant(db, verb, options, root=None):
             options["client"], options["session"] = going_on(task)
         return options
 
-    command = {"show": "task show", "examine": "review --task"}.get(verb, verb)
+    command = {"show": "task show", "withdraw": "task withdraw", "examine": "review --task"}.get(verb, verb)
     kept = "".join(f" --{name} {shlex.quote(value)}" for name, given in (("report", "reports"), ("pending", "pending"))
                    for value in options.get(given) or ())
     if len(own) < 2 or len(mine) > 1:
@@ -628,6 +629,16 @@ def session_id(session):
 
 
 # Names of the files that the commands of a session brought from elsewhere: to run one asks a person.
+# What a client that asks for nothing deleted and Git gives back: who, session, call, path, file and its content.
+GIVEN_BACK = "given_back"
+
+
+def given_back(db, before, paths):
+    """Those of ``paths`` that were deleted so, as they were ``before`` the work."""
+    known = {(entry[4], entry[5]) for entry in get(db, GIVEN_BACK, [])}
+    return [path for path in paths if (path, before.get(path)) in known]
+
+
 DOWNLOADS = "downloads"
 UNPACKING = "unpacking"
 
@@ -880,7 +891,8 @@ def next_step(task, *, longest=300):
                      f"atipspec task cancel {key}", True)]
     if isinstance(approval, dict) and approval.get("status") == "pending":
         return [Step(f"{chat} approve {key}", "Needs your approval", f"atipspec approve {key}", True),
-                Step(f'or: atipspec task changes {key} --note "what to change"', "Or ask for changes",
+                Step("or: if they want it different, change it and finish again; they, in a terminal: "
+                     f'atipspec task changes {key} --note "what to change"', "Or ask for changes",
                      f'atipspec task changes {key} --note "what to change"'),
                 Step(f"or: atipspec task reject {key}", "Or reject it", f"atipspec task reject {key}")]
     if task.get("rejected"):

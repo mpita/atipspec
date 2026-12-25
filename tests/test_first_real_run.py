@@ -319,7 +319,7 @@ class FewerQuestions(Run):
         self.assertNotIn("atipspec finish", said)
         self.prompt("Fix the title", "s2")
         self.assertIsNone(self.edit("README.md", "# x\n", "s2"))
-        self.assertIn("atipspec finish", str(self.hook("Stop", "s2", "claude", stop_hook_active=False)))
+        self.assertIn("not checked yet", str(self.hook("Stop", "s2", "claude", stop_hook_active=False)))
 
     def test_the_end_of_a_turn_does_not_repeat_what_a_finish_has_just_said(self):
         self.built()
@@ -328,7 +328,7 @@ class FewerQuestions(Run):
         self.assertEqual(self.hook("Stop", *CLAUDE, stop_hook_active=False), {})
         self.prompt("One more thing")
         self.assertIsNone(self.edit("notes.py", CODE + "\n# later\n"))
-        self.assertIn("atipspec finish", str(self.hook("Stop", *CLAUDE, stop_hook_active=False)))
+        self.assertIn("not checked yet", str(self.hook("Stop", *CLAUDE, stop_hook_active=False)))
 
     def test_who_loads_a_file_that_is_not_analysed(self):
         self.write("web/list.mjs", "export function add() {}\n")
@@ -337,7 +337,7 @@ class FewerQuestions(Run):
         self.write("web/other.html", '<script src="my-app.mjs"></script><script src="app.mjs.map"></script>\n')
         self.write("notes.md", "web/list.mjs\n")
         self.prompt("What uses it?")
-        self.assertRegex(self.said("impact", "web/list.mjs"), r"Used by \(1 files, 1 only by name\):\n  web/app\.mjs:1 ")
+        self.assertRegex(self.said("impact", "web/list.mjs"), r"Used by \(1 files, 0 only by name\):\n  web/app\.mjs:1 ")
         self.assertRegex(self.said("impact", "web/app.mjs"), r"Used by \(1 files, 1 only by name\):\n  web/index\.html:1 ")
         self.assertIn("Used by: no mention", self.said("impact", "web/other.html"))
 

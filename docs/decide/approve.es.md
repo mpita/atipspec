@@ -15,7 +15,20 @@ Di que estás de acuerdo. El asistente ejecuta exactamente una orden, sola, y tu
 atipspec approve 8c4c7ffbff78
 ```
 
-Si contestas otra cosa, no se aprueba nada y el trabajo sigue: un push o un borrado se vuelve a preguntar si se intenta. La pregunta de una especificación, o de un trabajo con riesgo, se queda hasta que decidas.
+Si contestas otra cosa, no se aprueba nada y el trabajo sigue: un push o un borrado se vuelve a preguntar si se intenta. La pregunta de una especificación, o de un trabajo con riesgo, se queda hasta que decidas o pidas un cambio.
+
+## Decir que no, o pedir un cambio { #change }
+
+<div class="chat">
+<p class="ai"><b>Asistente</b> La migración añade la columna <code>email</code>. ¿La aceptas como está?</p>
+<p class="you"><b>Tú</b> No, llámala <code>correo</code>.</p>
+</div>
+
+El asistente lo cambia y la pregunta desaparece. Eso nunca es un sí: al final se te pregunta otra vez, sobre lo que haya entonces. Si ya no quieres el trabajo, dilo: el asistente lo deshace, la tarea se cierra como descartada y lo siguiente que pidas tiene su propia tarea.
+
+## En Codex, solo cuando contestas tú { #codex }
+
+Codex puede dar sus preguntas a otra IA («Approve for me», `approvals_reviewer = "auto_review"`). AtipSpec no toma ese sí como tuyo: aprueba en tu terminal, o elige «Ask for approval» en Codex. Hace lo mismo cuando no puede saber quién contesta.
 
 ## Decidir desde tu terminal { #terminal }
 

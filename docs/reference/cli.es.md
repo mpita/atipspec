@@ -138,7 +138,7 @@ specification, business_rule, acceptance_criterion, risk, decision, architecture
 policy, contract, dependency y evidence. Para señalar un desacuerdo, da a dos definiciones
 vigentes la misma clave `claim`. La fuente opcional de un contrato es relativa al proveedor: un
 mapa JSON de operación a firma o un documento OpenAPI 3.0 o 3.1 en JSON o YAML (YAML necesita el
-opcional `uv tool install "atipspec[openapi]==0.5.0rc2"`, leído con el cargador seguro). De OpenAPI, cada
+opcional `uv tool install "atipspec[openapi]==0.5.0rc3"`, leído con el cargador seguro). De OpenAPI, cada
 operación se identifica por `operationId` (o `MÉTODO /ruta`) y su firma cubre método, ruta,
 parámetros, cuerpo de la petición y respuestas; los `$ref` locales se resuelven. Con
 `"exports": {}` el documento es la declaración. Un documento se reconoce por la versión `openapi`
@@ -555,7 +555,11 @@ espera nada más. La respuesta se registra como `ACCEPTED` para ese texto y ese 
 
 Lo que escribas después retira la pregunta de una acción que no se ha ejecutado (un push, un borrado): un sí sigue valiendo y,
 con cualquier otra cosa, el trabajo sigue y la acción se vuelve a preguntar si se intenta. La pregunta de una especificación,
-y la de terminar un trabajo con riesgo, se quedan.
+y la de terminar un trabajo con riesgo, se quedan hasta que cambian los mismos archivos: eso retira la pregunta, no aprueba nada y `finish`
+vuelve a preguntar.
+
+En Codex, un sí solo cuenta cuando la sesión dice que contesta una persona (`approvals_reviewer = "user"`). Con su revisor automático,
+o cuando no se sabe, la orden se deniega y decides en tu terminal.
 
 Un sí a una orden cubre esa línea exacta, que la pregunta enseña, y lo que había entonces en el workspace: `git push --force`, otra
 rama, `gh pr merge` o el mismo push tras un cambio nuevo preguntan otra vez. La misma línea sin cambios, no.
@@ -577,6 +581,7 @@ atipspec task [--root DIR] redirect TASK_ID --note TEXT [--as NAME] [--json]
 atipspec task [--root DIR] scope TASK_ID --file FILE [--note TEXT] [--as NAME] [--json]
 atipspec task [--root DIR] reopen TASK_ID [--note TEXT] [--json]
 atipspec task [--root DIR] cancel TASK_ID [--reason TEXT] [--json]
+atipspec task [--root DIR] withdraw [TASK_ID] [--json]
 ```
 
 **Rompe guiones:** `task show` imprime ahora un resumen (1.200 caracteres como máximo), también
@@ -614,6 +619,9 @@ restricción, configuración de hooks y MCP del cliente) es CRITICAL: una person
 cambio. Cancel cierra una tarea abierta y libera sus archivos; cancelar una tarea que espera una
 decisión, o que fue rechazada, también es una decisión, así que solo puede hacerlo una persona en una terminal.
 
+`withdraw` es para el asistente: prescinde de una acción que espera una decisión y no se ha ejecutado, y sigue. No aprueba nada, y la
+misma acción se vuelve a preguntar. No sirve para un trabajo ya hecho ni para una especificación.
+
 ### `atipspec begin`
 
 ```text
@@ -642,7 +650,8 @@ imprimiendo JSON.
 
 Comprueba alcance, dependencias, deriva de contratos, solidez de cada test, vigencia de los
 informes y resultados obligatorios, y deja la tarea en `completed`, `failed`, `blocked`,
-`verification_pending` o `waiting_approval`. Una tarea completada queda cerrada. En una tarea
+`verification_pending` o `waiting_approval`. Una tarea completada queda cerrada. Un trabajo deshecho, del que no queda nada, es
+`discarded`: la tarea queda `cancelled`, el código de salida es 0 y lo siguiente que se pida tiene su propia tarea. En una tarea
 descubierta por sus ediciones, un cambio que ninguna llamada de la sesión explica se nombra
 como de autor desconocido, y solo se pregunta si se borró, debilita una prueba o necesita a una persona por lo que es
 (acceso, infraestructura). En una iniciada con begin queda fuera del alcance y falla. Un borrado que una persona autorizó antes de ejecutarse pasa; cualquier otro
@@ -651,6 +660,9 @@ bloquea la tarea. Cuando solo queda algo que una persona puede aceptar, `finish`
 workspace que cambió, un presupuesto o lo que no se pudo verificar. La respuesta cubre exactamente lo que se mostró, y lo que
 aparece después se vuelve a preguntar. Sirve para terminar la tarea y no deja ejecutar nada: un push, un merge, un borrado, un
 despliegue o una publicación se preguntan aparte. Si hay muchos archivos, van primero los que necesitan a una persona por lo que son. Un enlace que apareció entre medias se nombra: nada lo sigue ni lo verifica. Las pruebas que fallan y los cambios prohibidos nunca se aceptan así.
+Un archivo de código nuevo, o una función nueva sin una prueba nueva, en una tarea sin especificación da una línea
+`Without specification, new test, review` con lo que falta: informa y no detiene nada. `Deleted` nombra lo que se borró sin preguntar porque Git
+lo guarda como estaba.
 Lo que una persona aceptó no aparece como comprobado: el resumen dice `Accepted by a person`, o `Accepted by a person without
 a review` en la revisión de seguridad, y esa comprobación tiene el estado `ACCEPTED`. Los recibos locales no prueban la aceptación
 funcional. Un informe es obsoleto cuando su archivo o su propia hora de ejecución (`timestamp`)
@@ -675,7 +687,8 @@ atipspec tasks [--root DIR] [--status STATUS] [--json]
 ```
 
 Lista las tareas recientes, filtradas por uno de los estados. Toda orden que acepta un ID de
-tarea acepta también sus seis primeros caracteres, o más, si solo una tarea empieza por ellos.
+tarea acepta también sus seis primeros caracteres, o más, si solo una tarea empieza por ellos. Una tarea cuya
+especificación espera tu acuerdo dice `to be agreed`; en `--json`, su `status` y su `stage`.
 
 **Rompe guiones:** imprime una tabla (1.500 caracteres como máximo) también por una tubería; lo
 que no cabe se cuenta. Añade `--json` para la lista completa.

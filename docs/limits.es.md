@@ -43,11 +43,11 @@ Solo Python, JavaScript y TypeScript se leen prueba a prueba. En Go, Java, Kotli
 
 ## Sin demostrar en el uso diario
 
-Esta versión se probó con sesiones de cliente simuladas. No se ha validado con sesiones reales en el trabajo de cada día. Aprobar en el chat desde Codex se apoya en sus reglas, una función experimental.
+Esta versión se probó con sesiones de cliente simuladas. No se ha validado con sesiones reales en el trabajo de cada día. Aprobar en el chat desde Codex se apoya en sus reglas, una función experimental, y en un ajuste que Codex escribe en el archivo de la sesión, con un formato que puede cambiar: si AtipSpec no puede leerlo, decides en tu terminal.
 
 ## Señales, no análisis
 
-La detección de acceso, secretos y entradas externas usa listas cortas de señales. Detecta enlaces rotos entre especificación y código; no un texto equivocado.
+La detección de acceso, secretos y entradas externas usa listas cortas de señales. Detecta enlaces rotos entre especificación y código; no un texto equivocado. La línea que dice qué le falta a una funcionalidad busca archivos nuevos y nombres nuevos de funciones o clases: no nota una escrita dentro de una función que ya estaba.
 
 ## Entre clones y máquinas
 

@@ -220,6 +220,13 @@ def granted(db, task_id, requester=None):
                       "AND decision='approved' AND status='granted' ORDER BY created DESC", (task_id, requester))
 
 
+def deleting(db, task, files, after):
+    """The yes of a person to delete, if that is all this work did: every file of it is gone, and they let each one go."""
+    if not files or not set(files) <= set(task.get("authorized_deletions") or []) or not after.keys().isdisjoint(files):
+        return None
+    return next((row for row in granted(db, task["id"], f"{task['provider']}:{task['session']}") if row["action"] == "delete"), None)
+
+
 def valid(db, task, action, files, *, call=None, unknown=False, wrote=(), content=None, acting=False, now=None,
           snapshot=None):
     """An approval of this task, by its current session, covering the action and every file.
@@ -381,12 +388,24 @@ def ask_no_tdd(task, via="client-prompt", spec=None):
     task.update(status="waiting_approval", reason=task["approval"]["reason"])
 
 
-def unanswered(task, *, revising=False):
+def changing(task, files, line):
+    """Whether this action writes again what a person was asked to accept as it was, once they have said something: a change
+    that they want. It is no answer: what is there at the end is asked again."""
+    request_ = pending(task) or {}
+    if not request_.get("heard"):
+        return False
+    names = [path.split(":", 2)[2] for path in request_["files"]]
+    return not files.isdisjoint(request_["files"]) if files else any(
+        re.search(rf"(?<![\w./-]){re.escape(name)}(?![\w/-])", line or "") for name in names)
+
+
+def unanswered(task, *, revising=False, gone=False):
     """Withdraw a question asked in the client's prompt: the session went on, so that call did not run.
     Nothing is granted and no decision is recorded; the same call would be asked again. ``revising``: the
-    specification it is about is being written again. ``passed``: a person answered with something else."""
+    specification it is about is being written again. ``passed``: a person answered with something else. ``gone``: what it
+    is about is done without, or is being changed."""
     request_ = pending(task)
-    if not request_ or not (
+    if not request_ or not (gone or
             request_.get("via") == "client-prompt" or revising and request_.get("spec") or request_.get("passed")):
         return None
     task["_asked"] = [*(task.get("_asked") or [])[-7:], request_]

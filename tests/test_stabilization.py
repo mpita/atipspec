@@ -934,9 +934,10 @@ class PlainMessages(Clients):
         app = (ROOT / "atipspec/resources/dashboard/app.js").read_text(encoding="utf-8")
         for text in (notice, shown, app):
             self.assertNotIn("<junit.xml>", text)
-        command = notice[notice.index("atipspec finish"):].split("\n")[0]
+        self.assertNotIn("atipspec ", notice)  # it is for a person: the assistant is who runs it
+        command = shown[shown.index("atipspec finish"):].split("\n")[0]
         words = shlex.split(command)
-        self.assertEqual(words, ["atipspec", "finish"])
+        self.assertEqual(words, ["atipspec", "finish", task["id"][:12]])
         # A LOW change needs no report, so the command it prints finishes the task as it is.
         out = io.StringIO()
         with contextlib.redirect_stdout(out), patch.dict(os.environ):

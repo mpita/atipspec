@@ -15,7 +15,20 @@ Say you agree. The assistant runs exactly one command, alone, and your client as
 atipspec approve 8c4c7ffbff78
 ```
 
-If you answer with anything else, nothing is approved and the work goes on: a push or a deletion is asked again if it is tried. The question of a specification, or of work with risk, stays until you decide.
+If you answer with anything else, nothing is approved and the work goes on: a push or a deletion is asked again if it is tried. The question of a specification, or of work with risk, stays until you decide or ask for a change.
+
+## Say no, or ask for a change { #change }
+
+<div class="chat">
+<p class="ai"><b>Assistant</b> The migration adds the column <code>email</code>. Do you accept it as it is?</p>
+<p class="you"><b>You</b> No, call it <code>correo</code>.</p>
+</div>
+
+The assistant changes it and the question goes away. That is never a yes: at the end you are asked again, about what there is then. If you no longer want the work, say so: the assistant undoes it, the task closes as discarded, and what you ask next has a task of its own.
+
+## In Codex, only when you answer { #codex }
+
+Codex can give its questions to another AI (“Approve for me”, `approvals_reviewer = "auto_review"`). AtipSpec does not take that yes as yours: approve in your terminal, or choose “Ask for approval” in Codex. It does the same when it cannot tell who answers.
 
 ## Decide from your terminal { #terminal }
 
