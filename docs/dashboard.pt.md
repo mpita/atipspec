@@ -22,7 +22,13 @@ atipspec monitor
 
 ## Ler
 
-Primeiro, o que espera por você, com o comando que responde. Depois uma coluna por etapa: Specification, Implementation, Review, Validation, Done. Abra um cartão para ver critérios, testes, revisões, o que não foi verificado e, à parte, o que uma pessoa aceitou.
+Primeiro, o que espera por você, com o comando que responde. Depois uma coluna por etapa: Specification, Implementation, Review, Validation, Done. Cada tarefa tem um nome: o título da especificação que ela escreve ou a primeira frase do seu pedido. Abra um cartão para ler o que foi pedido, qual assistente trabalha nela, o que está feito, o que falta, os riscos e cada critério: verificado por um teste, conferido por uma pessoa ou sem verificar. Os identificadores, as verificações e os comandos estão em Technical details.
+
+Para dar outro nome a uma tarefa:
+
+```bash
+atipspec title "Clientes prioritários"
+```
 
 ## Só mostra o que foi registrado
 
@@ -36,7 +42,7 @@ atipspec task show
 ```
 
 ```text
-  TASK         STATUS                RISK      CLIENT  TURNS  OBJECTIVE
+  TASK         STATUS                RISK      CLIENT  TURNS  TITLE
 ✔ 50a24008feea completed             LOW       claude      1  Change the title of the readme
 ‖ 7fa46d70577b interrupted           LOW       claude      2  Let people search their notes
 ```

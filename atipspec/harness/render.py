@@ -9,7 +9,9 @@ import re
 import shlex
 from collections import Counter
 
+from . import naming
 from .approvals import WHOLE, fitted, question
+from .specs import TO_CHECK
 from .store import RUNNING, clean_text, view_line
 from .tracking import next_step
 
@@ -113,10 +115,10 @@ def tasks(items, room=LIMIT["tasks"]):
     if not items:
         return "No tasks recorded. A task starts with the first edit a connected client makes, or with begin."
     items = sorted(items, key=lambda task: task["status"] not in STUCK)  # stable: newest first within each
-    header = f"{'':2}{'TASK':12} {'STATUS':21} {'RISK':9} {'CLIENT':7} {'TURNS':>5}  OBJECTIVE"
+    header = f"{'':2}{'TASK':12} {'STATUS':21} {'RISK':9} {'CLIENT':7} {'TURNS':>5}  TITLE"
     rows = [
         f"{MARK.get(task['status'], '?'):2}{task['id'][:12]:12} {task['status']:21} {task.get('risk') or '—':9} "
-        f"{task.get('provider') or '—':7} {task.get('turns', 0):>5}  {_short(task.get('goal'), 60)}"
+        f"{task.get('provider') or '—':7} {task.get('turns', 0):>5}  {_short(naming.of(task), 72)}"
         for task in items
     ]
 
@@ -130,22 +132,25 @@ def tasks(items, room=LIMIT["tasks"]):
 
 def _changes(task):
     """What a person asked to change, and what they accepted as it is: nobody checked it."""
-    kept = dict.fromkeys(c["name"] for c in task.get("checks") or [] if c["status"] == "ACCEPTED")
+    done = [c for c in task.get("checks") or [] if c["status"] == "ACCEPTED"]
+    kept = dict.fromkeys(c["name"] for c in done if c["name"] != "criterion")
+    seen = [str(c.get("detail")).split(" ")[0] for c in done if c["name"] == "criterion"]
     alone = ["Accepted by a person without a review  security review"] if "security review" in kept else []
     rest = _join("Accepted by a person  ", [name for name in kept if name != "security review"], 200)
     note = [f"To change   {_short(task['note'], 300)}"] if task.get("note") else []
-    return note + alone + [rest] * (len(kept) > len(alone))
+    return note + alone + [rest] * (len(kept) > len(alone)) + ([_join("Checked by a person  ", seen, 200)] if seen else [])
 
 
 def show(task):
     key = task["id"][:12]
     pending = isinstance(task.get("approval"), dict) and task["approval"].get("status") == "pending"
-    head = [f"{MARK.get(task['status'], '?')} {task['id']}  {task['status']}  "
+    head = [f"{naming.of(task)}", f"{MARK.get(task['status'], '?')} {task['id']}  {task['status']}  "
             f"({task.get('mode')}, risk {task.get('risk')}{', stage ' + task['stage'] if task.get('stage') else ''})"]
     if not pending:  # the brief states the objective as its situation
-        head.append(f"Objective   {_short(task.get('goal'), 150)}")
+        head.append(f"Objective   {_short(naming.objective(task), 150)}")
     checks = task.get("checks") or []
-    required, optional, passed = _names(checks)
+    # What a person checked is said once, in its own line.
+    required, optional, passed = _names([c for c in checks if (c["name"], c["status"]) != ("criterion", "ACCEPTED")])
     head += [*_changes(task), *required]
     tail = []
     tail += _next(next_step(task))
@@ -159,18 +164,28 @@ def show(task):
             # Whoever decides reads all of it: the size limit is for the rest of the view.
             brief = ["  " + view_line(line, 1900 if RUNNING in line else 700)
                      for line in question(approval).splitlines()]
+    of = {True: [], False: [], None: []}
+    seen = {(str(c.get("spec")).split(":", 2)[-1], str(c.get("detail")).split(" ")[0]) for c in task.get("checks") or []
+            if c["name"] == "criterion" and c["status"] == "ACCEPTED"}
+    for its in task.get("criteria_tests") or []:
+        if (its["spec"], its["criterion"]) in seen:
+            continue  # "Checked by a person" says it
+        of[None if its["method"] == "manual" else its["failed_first"]].append(its["criterion"])
+    body.extend(_join(label, of[which], 200) for which, label in (
+        (True, "Test seen failing first      "), (False, "Test not seen failing yet    "), (None, "For a person to check        ")) if of[which])
     if optional:
         body.append(_join("Not passed (optional)  ", optional, 160))
     if task.get("reason"):
         body.append(f"Reason      {_short(task['reason'], 200)}")
     body.extend(dict.fromkeys(f"  {c['status']:8} {c['name']}: {_said(str(c.get('detail')), 90)}"
-                              for c in sorted(checks, key=lambda c: not c.get("required")) if c["status"] != "PASSED"))
+                              for c in sorted(checks, key=lambda c: not c.get("required"))
+                              if c["status"] != "PASSED" and (c["name"], c["status"]) != ("criterion", "ACCEPTED")))
     for label, field in (("Author unknown  ", "unattributed_changes"), ("Changed     ", "changed"),
                          ("Files       ", "files"), ("Contracts   ", "contracts"),
                          ("Pending deps ", "pending_dependencies")):
         if task.get(field):
             body.append(_join(label, task[field], 150))
-    body.extend(f"Request {n:<3} {_short(text, 150)}" for n, text in enumerate(task.get("requests") or [], 1))
+    body.extend(f"Request {n:<3} {_short(naming.asked(text), 150)}" for n, text in enumerate(task.get("requests") or [], 1))
     body.append(f"Client      {task.get('provider')}:{_short(task.get('session'), 60)}   turns {task.get('turns', 0)}")
     if task.get("evidence"):
         body.append(f"Evidence    {task['evidence']} ({task.get('assurance') or 'structural'})")
@@ -188,11 +203,13 @@ def receipt(record):
     key = str(execution.get("task_id") or execution.get("id"))[:12]
     checks = record.get("quality") or []
     stage = (record.get("task_state") or {}).get("stage")
-    head = [f"{record['result']}  task {key}  risk {execution.get('risk')}{'  stage ' + stage if stage else ''}"]
+    # What waits for a person to look did not fail, and it is the last thing to do.
+    failures = sorted(record.get("failures") or [], key=lambda f: TO_CHECK in f)
+    looks = bool(failures) and all(TO_CHECK in f for f in failures)
+    head = [f"{'waiting' if looks else record['result']}  task {key}  risk {execution.get('risk')}{'  stage ' + stage if stage else ''}"]
     required, *_ = _names(checks)
     optional = _names([c for c in checks if c["name"] not in SAID or "Not compared" in str(c.get("detail"))])[1]
     passed = _names(sorted((c for c in checks if c["name"] in PROOF), key=lambda c: PROOF.index(c["name"])))[2]
-    failures = record.get("failures") or []
     detail = [f"Detail      atipspec task show {key} --json"]
     state = {
         **execution, "id": key, "execution": execution.get("id"), "checks": checks,
@@ -206,7 +223,7 @@ def receipt(record):
     tail = [*(_next(steps) or ["Next        nothing left to verify"]), *detail]
     body = []
     if failures:
-        title = f"Failures ({len(failures)})"
+        title = f"{'Waits for a person' if looks else 'Failures'} ({len(failures)})"
         room = _room(LIMIT["receipt"], head, required, [title], tail)
         width = max(60, min(160, room - 40))
         body = [title, *_rows([f"  - {_said(f, width)}" for f in failures], room,
@@ -217,6 +234,8 @@ def receipt(record):
     others = execution.get("unattributed_changes")
     extra = [_join("Author unknown  ", others, 180)] if others else []  # nobody is asked about them: they are named
     extra += [*specs, *(execution.get("consumers") or [])]
+    left = [str(c["detail"]).split(" ")[0] for c in checks if c["name"] == "criterion" and c["status"] == "SKIPPED"]
+    extra += [_join("Left unchecked, and nobody was asked  ", left, 180)] if left else []
     extra += [_join("Not verified  ", optional, 180)] if optional else []
     extra += [_join("Checked  ", passed, 130)] if passed else []
     extra += [_join("Limits  ", record["limits"], 90)] if record.get("limits") else []
@@ -353,6 +372,7 @@ def impacted(data, start, notes):
         notes = [*notes, "Methods: only what the graph links is listed. atipspec search Class.name gives the rest."]
     tail = [f"  · {_short(note, 160)}" for note in notes]
     full = f"atipspec impact {name} --json"
+    head += [_join(f"Criteria in {its['path']}: ", its["criteria"], 200) for its in data.get("criteria") or [] if its["criteria"]]
     lines = [*head, f"Used by ({len(rows)} files, {guessed} only by name):" if rows else
              "Used by: only tests" if data["users"] else "Used by: no mention in the indexed files"]
     room = _room(LIMIT["impact"], lines, tail, [f"Tests ({len(checks)}):"])
@@ -393,7 +413,7 @@ def checkpoint(record):
         f'nobody said it: atipspec checkpoint {task["id"][:12]} --pending "what is left"']
     held = task.get("rejected") or f"a person has to decide: {task['reason']}" * (task["status"] == "waiting_approval")
     return "\n".join([
-        f"Paused      task {task['id'][:12]}: {_short(task['goal'], 100)}",
+        f"Paused      task {task['id'][:12]}: {naming.of(task)}",
         *([f"Stopped     {_short(held, 300)}"] if held else []),
         _join("Done        ", task["changed"] or ["nothing changed yet"], 300),
         *([_join("Unknown     ", task["unattributed_changes"], 200)] if task.get("unattributed_changes") else []),
@@ -443,15 +463,15 @@ def approved(record):
         return record["message"]
     what = f"{RUNNING.lstrip()}{fitted(record['command'], WHOLE, record['task'])}" if record.get("command") else (
         _join("on ", record["files"], 200) if record["files"] else "")
-    return (f"Approved    task {record['task'][:12]}: {_short(record['goal'], 100)}\n"
+    return (f"Approved    task {record['task'][:12]}: {_short(record.get('title') or record['goal'], 100)}\n"
             f"            {record['action']} {what}\nBy          {record['approver']}")
 
 
 def approvals(items):
     if not items:
         return "No approvals recorded."
-    return _listed([f"{a.get('decision') or a['status']:18} task {a['task_id'][:12]} {a['action']:9} by {a['approver']} "
-                    f"for {a['requester']}  {_short(a.get('note') or '', 300)}".rstrip() for a in items])
+    return _listed([f"{a.get('decision') or a['status']:18} task {a['task_id'][:12]} {a['action']:9} {_short(a.get('about') or '', 90)}  "
+                    f"by {a['approver']}  {_short(a.get('note') or '', 300)}".rstrip() for a in items])
 
 
 # What the index calls the page of a guided delivery or a specification: people know it by its file.

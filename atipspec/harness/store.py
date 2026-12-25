@@ -17,6 +17,7 @@ import sqlite3
 from contextlib import closing, contextmanager, suppress
 from contextvars import ContextVar
 from datetime import UTC, datetime
+from stat import S_ISREG
 from uuid import uuid4
 
 from ..errors import AtipSpecError
@@ -319,7 +320,14 @@ def migrate(db):
 def _safe(ws: Workspace):
     for name in (INDEX, STATE):
         for target in _paths(ws, name):
-            require(not target.exists() or (target.is_file() and target.stat().st_nlink == 1), "Unsafe database path")
+            try:
+                found = target.stat()  # asked once: when another session closes the database, its sidecars go at any moment
+            except FileNotFoundError:
+                continue
+            except NotADirectoryError:
+                raise AtipSpecError("Unsafe database path") from None
+            # A file that is being deleted has no name left. More than one is a link to it from another place.
+            require(S_ISREG(found.st_mode) and found.st_nlink <= 1, "Unsafe database path")
 
 
 def _current(db):
@@ -336,8 +344,9 @@ def _private(ws: Workspace):
         return
     for name in (INDEX, STATE):
         for path in _paths(ws, name):
-            if path.is_file() and path.stat().st_mode & 0o077:
-                os.chmod(path, 0o600)
+            with suppress(FileNotFoundError):  # another session closed the database
+                if path.stat().st_mode & 0o077:
+                    os.chmod(path, 0o600)
     for folder in (".atipspec/state", ".atipspec/tmp"):
         path = local(ws.root, folder)
         if path.is_dir() and path.stat().st_mode & 0o077:
@@ -655,6 +664,7 @@ def legacy_rejection(task):
 
 
 def public_task(row):
+    from .naming import name
     from .specs import stage
 
     task = legacy_rejection(json.loads(row["body"]))
@@ -664,6 +674,11 @@ def public_task(row):
         task["usage"]["seconds"] = round(
             task.get("_prior_seconds", 0) + elapsed(task.get("_started", task["created"])), 3
         )
+    if task["status"] in ("completed", "cancelled"):
+        # What was left belongs to its checkpoints, that keep it. Nothing waits in work that ended.
+        task.update(pending=[], pending_declared=False)
+    if not task.get("title"):
+        task["title"], task["title_from"] = name(task)
     return {**{k: v for k, v in task.items() if not k.startswith("_")}, "stage": stage(task)}
 
 
@@ -680,7 +695,7 @@ def listed(row):
         from .specs import stage
 
         return {**{k: row[k] for k in ("id", "execution", "session", "provider", "status", "updated")}, "created": row["updated"],
-                "goal": UNREADABLE, "phase": "unknown", "risk": "UNKNOWN", "mode": "unknown", "files": [], "turns": 0, "usage": {},
+                "goal": UNREADABLE, "title": UNREADABLE, "phase": "unknown", "risk": "UNKNOWN", "mode": "unknown", "files": [], "turns": 0, "usage": {},
                 "stage": stage({"status": row["status"]}), "unreadable": True}
 
 

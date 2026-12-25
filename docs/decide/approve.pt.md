@@ -9,7 +9,7 @@ A sua resposta fica registrada com o que você aprovou. É um registro, não uma
 <p class="you"><b>Você</b> Sim, aprove.</p>
 </div>
 
-Diga que concorda. O assistente executa exatamente um comando, sozinho, e o seu cliente pergunta; só vale a sua resposta a esse diálogo. O Claude Code mostra a pergunta inteira; o Codex mostra como mensagem e depois pergunta sobre o comando.
+Diga que concorda. O assistente executa exatamente um comando, sozinho, e o seu cliente pergunta; só vale a sua resposta a esse diálogo. O Claude Code mostra as primeiras dez linhas, mais ou menos, que dizem quantos critérios são novos, mudam ou saem e começam por eles, e `atipspec task show` a dá inteira; o Codex mostra como mensagem e depois pergunta sobre o comando.
 
 ```bash
 atipspec approve 8c4c7ffbff78

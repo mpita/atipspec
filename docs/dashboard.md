@@ -22,7 +22,13 @@ atipspec monitor
 
 ## Read it
 
-First, what waits for you, with the command that answers it. Then one column per stage: Specification, Implementation, Review, Validation, Done. Open a card to see its criteria, tests, reviews, what was not verified and, apart, what a person accepted.
+First, what waits for you, with the command that answers it. Then one column per stage: Specification, Implementation, Review, Validation, Done. Each task has a name: the heading of the specification that it writes, or the first sentence of your request. Open a card to read what was asked, which assistant works on it, what is done, what is left, its risks and each criterion: verified by a test, checked by a person or not verified. IDs, checks and commands are under Technical details.
+
+To give a task another name:
+
+```bash
+atipspec title "Priority customers"
+```
 
 ## It only shows what is recorded
 
@@ -36,7 +42,7 @@ atipspec task show
 ```
 
 ```text
-  TASK         STATUS                RISK      CLIENT  TURNS  OBJECTIVE
+  TASK         STATUS                RISK      CLIENT  TURNS  TITLE
 ✔ 50a24008feea completed             LOW       claude      1  Change the title of the readme
 ‖ 7fa46d70577b interrupted           LOW       claude      2  Let people search their notes
 ```

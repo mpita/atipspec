@@ -11,18 +11,22 @@ Instalas el programa una vez por máquina y preparas cada proyecto una vez. Desp
 
 ## Instalar el programa
 
-Desde un clon:
+Desde [PyPI](https://pypi.org/project/atipspec/0.5.0rc2/):
 
 ```bash
-git clone https://github.com/mpita/atipspec.git
-cd atipspec
-uv tool install .
+uv tool install atipspec==0.5.0rc2
 atipspec --version
 ```
 
-Esta versión no está publicada en un índice de paquetes.
+Es una versión candidata, así que pídela por su número. Sin el número recibes la 0.3.1, la última estable, que no incluye el trabajo diario.
 
-`uv tool install` deja `atipspec` en tu `PATH`. Los hooks del asistente ejecutan la orden por ese nombre, así que el cliente debe verla. Si tu terminal no la encuentra, ejecuta `uv tool update-shell` y abre uno nuevo. Si prefieres un entorno virtual, instala con `python -m pip install .` y actívalo antes de abrir el cliente.
+Si tus contratos son archivos OpenAPI en YAML, añade el extra que los lee. Para JSON no hace falta nada:
+
+```bash
+uv tool install "atipspec[openapi]==0.5.0rc2"
+```
+
+`uv tool install` deja `atipspec` en tu `PATH`. Los hooks del asistente ejecutan la orden por ese nombre, así que el cliente debe verla. Si tu terminal no la encuentra, ejecuta `uv tool update-shell` y abre uno nuevo. Si prefieres un entorno virtual, instala con `python -m pip install atipspec==0.5.0rc2` y actívalo antes de abrir el cliente.
 
 ## Preparar un proyecto
 
@@ -56,7 +60,7 @@ La primera vez, tu asistente te pide confiar en la carpeta y sus hooks. Di que s
 
 ## Actualizar
 
-Actualiza tu clon, instala de nuevo y ejecuta `atipspec init` en cada proyecto. Renueva el bloque y la skill que no hayas editado.
+Instala la versión nueva de la misma forma, con su número, y ejecuta `atipspec init` en cada proyecto. Renueva el bloque y la skill que no hayas editado.
 
 ## Quitar
 
@@ -71,7 +75,7 @@ atipspec init --guided
 ```
 
 ```text
-  spec-driven delivery with a deterministic gate · v0.5.0rc1
+  spec-driven delivery with a deterministic gate · v0.5.0rc2
 ```
 
 Pregunta el nombre del proyecto, el idioma de los documentos y tus clientes.

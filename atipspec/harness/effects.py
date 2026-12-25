@@ -103,7 +103,7 @@ READ_PROGRAMS = {
     "less", "more", "which", "whoami", "date", "env", "printenv", "du", "df", "diff", "cmp", "sort",
     "uniq", "cut", "tr", "jq", "yq", "basename", "dirname", "realpath", "readlink", "true", "false",
     "test", "[", "[[", "echo", "printf", "uname", "id", "hostname", "sha256sum", "shasum", "md5sum",
-    "nl", "tac", "xargs", "od", "hexdump", "strings", "column", "fold", "comm", "paste", "join", "seq", "sleep", "ps",
+    "nl", "tac", "xargs", "od", "hexdump", "strings", "column", "fold", "comm", "paste", "join", "seq", "sleep", "ps", "lsof",
     # Shell builtins that only change the shell itself. `cd` also moves the base of relative paths.
     "cd", "pushd", "popd", "dirs", "type", "export", "set", "unset", "shift", "local", "declare", "read", "wait",
     "exit", "return", "break", "continue", ":",
@@ -112,7 +112,7 @@ READ_PROGRAMS = {
 WRITE_OPTIONS = {program: re.compile(pattern) for program, pattern in {
     "sort": r"-[bCcdfghiMmnRrsuVz]*o|--o|--com", "tree": r"-[A-Za-z]*o|--output", "date": r"-[uRj]*s|--s",
     "yq": r"-[CMNPrjneRSyYct0]*[is]|--in-?place|--split", "rg": r"--pre(?:=|$)|--hostname-bin",
-    "less": r"-[A-Za-z]*[oO]|--(?i:log)", "file": r"-[A-Za-z]*C|--comp",
+    "less": r"-[A-Za-z]*[oO]|--(?i:log)", "lsof": r"[-+]\w*D", "file": r"-[A-Za-z]*C|--comp",
 }.items()}
 # How many plain arguments a program takes before one of them is something to write or set.
 ARGUMENTS = {"uniq": 1, "hostname": 0}
@@ -264,7 +264,7 @@ OPENS = re.compile(r"\b(?:load_dotenv|dotenv_values|config)\([^()]*\)|[(,]\s*(?:
 GLUED = re.compile(r"^-[A-Za-z]+(?=[.~/])")  # `-o.claude/x` is `-o .claude/x`
 ATIPSPEC_READ = {"status", "tasks", "agents", "search", "context", "graph", "impact", "doctor", "monitor", "events",
                  "review", "approvals", "evidence", "show", "--version", "--help", "help", "provider"}
-ATIPSPEC_STATE = {"begin", "finish", "checkpoint", "resume", "verify", "sync", "index"}
+ATIPSPEC_STATE = {"begin", "finish", "checkpoint", "resume", "verify", "sync", "index", "title"}
 # In a text that nobody understands, the words worth looking at what follows them.
 GRAVE = DELETE_PROGRAMS - {"rd", "del"} | PRIVILEGED - {"chmod"} | CLIENTS | {
     "git", "find", "terraform", "tofu", "terragrunt", "kubectl", "helm", "pulumi", "cdk", "docker", "gh", "npm", "cargo", "twine", "vercel",
@@ -363,6 +363,10 @@ def _may_be_protected(path):
         if part == UNKNOWN and following.lower() in PROTECTED_FILES:
             return True
     return False
+
+
+# The folder of the specifications. To make it is nobody's decision; what is written in it, is.
+SPECIFICATIONS = re.compile(r"(?:^|/)\.atipspec/specs$")
 
 
 def _scratch(path):
@@ -594,6 +598,7 @@ class _Line:
     def protected(self, part, words):
         folder, known = posixpath.join(self.cwd, self.folder), set()
         words = _copied(part.words, folder) + part.targets if part.program == "cp" else words
+        makes = part.program == "mkdir"
         deletes = part.program in DELETE_PROGRAMS or part.words[:2] == ["git", "rm"] and "--cached" not in part.words  # to delete a specification is already the question
         for before, word in pairwise(["", *words]):
             if part.opaque and before in ("cd", "pushd") and len(folder) < 4096:
@@ -603,7 +608,7 @@ class _Line:
             known.add((folder, word))
             for piece in _pieces(word):
                 path = posixpath.normpath(posixpath.join(folder, piece))
-                if not (deletes and re.search(r"(?:^|/)\.atipspec/specs/[^/]+\.md$", path)) and (
+                if not (deletes and re.search(r"(?:^|/)\.atipspec/specs/[^/]+\.md$", path) or makes and word not in part.targets and SPECIFICATIONS.search(path)) and (
                         PROTECTED.search(path) or PROTECTED.search(piece) and ".." not in piece.split("/")
                         or _wild(path) and _may_be_protected(path)):
                     return True

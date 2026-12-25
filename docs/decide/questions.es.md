@@ -81,7 +81,7 @@ Risk: CRITICAL (execution, sensitive, uncertain)
 
 ## Qué enseña una pregunta
 
-Primero, en una frase, qué decides. Después, la acción exacta, qué cubre el sí, el riesgo y su motivo, y tu petición. El impacto y las decisiones vigentes aparecen cuando los hay. Un sí cubre esa acción sobre esos archivos en esa sesión. Archivos nuevos, más riesgo u otra sesión preguntan otra vez.
+Primero, en una frase, qué decides. En una especificación siguen sus criterios, porque los clientes solo enseñan las primeras líneas. En lo demás, la acción exacta, qué cubre el sí, el riesgo y su motivo, y tu petición. El impacto y las decisiones vigentes aparecen cuando los hay. Un sí cubre esa acción sobre esos archivos en esa sesión. Archivos nuevos, más riesgo u otra sesión preguntan otra vez.
 
 ## Sin respuesta o sin diálogo
 

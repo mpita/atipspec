@@ -24,7 +24,7 @@ from ..gitrepo import blobs, history, texts
 from ..junit import bare, covers, read_report, report_time, unloadable
 from ..trust import canonical, date_time, digest, read_regular, timestamp
 from ..ui import visible
-from . import access, tracking
+from . import access, naming, tracking
 from .quality import TEST_PATH
 from .records import started
 from .store import bounded, clean_text, emit
@@ -34,7 +34,7 @@ CRITERION = "criterion"  # the provenance of the links between a specification, 
 FOLDER = ".atipspec/specs"
 SPEC = re.compile(rf"file:[^:]+:{re.escape(FOLDER)}/[^/]+\.md")
 # What a checkpoint keeps of a task: whoever goes on has its agreement, its evidence and its reviews.
-KEPT = ("specs", "written", "_specs", "_agreed", "specified", "tdd", "failed_first", "reviews", "sensitive", "_before")
+KEPT = ("named", "_heading", "specs", "written", "_specs", "_agreed", "_seen", "specified", "tdd", "failed_first", "reviews", "sensitive", "_before")
 # Risk factors of a change in access, data, external input or secrets.
 SENSITIVE = {"authentication", "authorization", "security", "migration", "sensitive", "credentials"}
 # A secret written in the code, and signs of input from outside or of running something with it. They are few and
@@ -43,6 +43,7 @@ SECRET = re.compile(r"""((?:passw(?:or)?d|secret|api_?key|token)\w{0,40}["']?\s*
 EXTERNAL = re.compile(
     r"\breq(?:uest)?\.\w|\bargv\b|\binput\(|\benviron\b|getenv|process\.env|subprocess|child_process|os\.system|\b(?:exec|eval)\(|"
     r"\.(?:execute|query|raw)\(|innerHTML|@\w+\.(?:route|get|post|put|patch|delete)\(")
+TO_CHECK = "is for a person to check"
 AGREE = "agree the specification before the code"
 APART = "apart "  # before the content of a specification that is half done: a person said that the change is something else
 # A person reads it whole, or is not asked: the longest line and the longest question about specifications.
@@ -87,6 +88,16 @@ def _naming(db, files):
     """The specifications whose criteria name one of these files, or something in it."""
     return {row[0] for path in files for row in db.execute(
         "SELECT owner FROM edges WHERE provenance=? AND (target=? OR (target>=? AND target<?))", (CRITERION, path, path + "#", path + "$"))}
+
+
+def naming_file(db, ws, file):
+    """The specifications that name a file as a test or as code of a criterion, and which criteria do."""
+    path, found = file.split(":", 2)[2], []
+    for ref in sorted(_naming(db, [file])):
+        which = [ac for ac, its in shape(ws, ref).get("criteria", {}).items() if any(
+            re.split(r"::|#", OTHER.sub("", name, count=1))[0] == path for name in [*its["tests"], *its["code"]])]
+        found.append({"path": ref.split(":", 2)[2], "criteria": which})
+    return found
 
 
 def _held(db, ref):
@@ -309,6 +320,9 @@ def follow(db, ws, task, start, current):
         take(db, ws, task, start, current, new)
     found = changes(db, ws, task, start)
     task["specs"] = {ref: _mark(new) for ref, (_, new) in found.items()}
+    # The page that this task writes says what the work is better than the first line of the request.
+    task["_heading"] = next((name for ref, (old, new) in sorted(found.items()) if new and not old and (
+        name := naming.heading(_text(ws, ref) or ""))), None)
     task["written"] = {ref: _mark(shape(ws, ref)) for ref in found}  # the same with what others changed: what is in the file
     for ref in found.keys() - set(pending(task)):
         # What was agreed. A criterion agreed with another text starts again: what failed before says nothing of it.
@@ -319,8 +333,71 @@ def follow(db, ws, task, start, current):
     content = reviewed(task, start, current)
     for review in (task.get("reviews") or {}).values():
         review["stale"] = review["content"] != content
+    if task.get("_seen"):
+        there = _there(found, current)
+        for ref, its in task["_seen"].items():
+            for ac, had in its.items():
+                had["stale"] = had["mark"] != _looked(found.get(ref, ({}, {}))[1], ac, there)
+        looked(task)
     observe(ws, task, current)
     return found
+
+
+TESTS = re.compile(r"(?:.*/)?(?:tests?|__tests__)/")  # a folder of tests
+PROGRAM = re.compile(r"\.(?:py|[cm]?[jt]sx?|go|rs|rb|java|kt|cs|php|swift)$")
+
+
+def _there(found, current):
+    """What a person has in front of them: every file as it is, whoever changed it, but the specifications, the tests that
+    the criteria name and the code that is with them in their folder of tests. What a criterion names as its code counts."""
+    criteria = [c for _, new in found.values() for c in new.get("criteria", {}).values()]
+
+    def named(kind, its):
+        return {re.split("#|::", OTHER.sub("", link, count=1))[0] for c in its for link in c[kind]}
+
+    product, tests = named("code", criteria), named("tests", [c for c in criteria if c["method"] != "manual"])
+    folders = tuple({folder[0] for test in tests - product if (folder := TESTS.match(test))})
+
+    def apart(name):
+        return name not in product and PROGRAM.search(name) and (name in tests or name.startswith(folders))
+
+    return {ref: sha for ref, sha in current.items() if not (SPEC.fullmatch(ref) or apart(ref.split(":", 2)[2]))}
+
+
+def _looked(spec, ac, there):
+    """What a person saw when they checked a criterion: what it says and what there was."""
+    return digest(canonical([_terms(spec).get(ac), there]))
+
+
+def looked(task):
+    """What the last verification says of the criteria that a person checks, with what they have said since."""
+    for check in task.get("checks") or []:
+        ac = str(check.get("detail")).split(" ")[0]
+        if check["name"] == "criterion" and (had := (task.get("_seen") or {}).get(check.get("spec"), {}).get(ac)) and (
+                TO_CHECK in check["detail"] or check["status"] in ("ACCEPTED", "SKIPPED")):  # else, it is of another kind now
+            said = (task.get("_agreed") or {}).get(check["spec"], {}).get("criteria", {}).get(ac, {}).get("text", "")
+            check.update(status="UNKNOWN" if had["stale"] else "ACCEPTED", required=had["stale"], detail=_of(ac, had, said))
+
+
+def _of(ac, had, text):
+    """The line of a criterion that a person checks: ``had``, what they said of it, if they did."""
+    said = TO_CHECK if not had else f"{TO_CHECK}, again: the work changed after they did" if had["stale"] else "was checked by a person"
+    return f"{ac} {said}: {clean_text(text, 120)}"
+
+
+def manual(db, ws, task):
+    """What a person still has to check of this task, for the question: its marks and its lines."""
+    start, current = started(ws, task, db), tracking.footprint(db)
+    found, had = follow(db, ws, task, start, current), task.get("_seen") or {}
+    require(not pending(task), "The specification is agreed first: atipspec approve " + task["id"][:12])
+    there, marks, lines = _there(found, current), {}, []
+    for ref, (old, new) in found.items():
+        for ac, criterion in new.get("criteria", {}).items():
+            if criterion["method"] == "manual" and _terms(old).get(ac) != _terms(new)[ac] and had.get(ref, {}).get(ac, {}).get("stale", True):
+                marks.setdefault(ref, {})[ac] = _looked(new, ac, there)
+                lines.append(f"  {ac}: {clean_text(criterion['text'], LONGEST_LINE)}")
+    require(marks, "This task has no `[manual]` criterion left for a person to check")
+    return marks, lines
 
 
 def reviewed(task, start, current):
@@ -360,13 +437,17 @@ def _cut(text, limit, name):
 def _rows(name, old, new):
     """What a specification asks for now and did not, and what it no longer asks for."""
     def said(criterion, text):
+        under = clean_text(criterion.get('under') or '', 10**6)
+        if not before and (known := re.match(r"REQ-\d+", under)):
+            under = known[0] if under in placed else under  # of a new page, the first one of each place says it whole
+            placed.add(clean_text(criterion.get("under") or "", 10**6))
         manual = criterion["method"] == "manual"
         lacks = [] if manual or text != clean_text(criterion["text"], 10**6) else [k[:4] for k in ("tests", "code") if not criterion[k]]
-        return f"{' [manual: no test]' * manual}: {text} ({clean_text(criterion.get('under') or '', 10**6)})" + (
+        return f"{' [manual: no test]' * manual}: {text} ({under})" + (
             f" [names no {' or '.join(lacks)}]" if lacks else "")
 
-    before, now = old.get("criteria", {}), new.get("criteria", {})
-    rows, gone = [], [f"  - {key}: {_cut(c['text'], 160, name)}" for key, c in before.items() if key not in now]
+    before, now, placed = old.get("criteria", {}), new.get("criteria", {}), set()
+    lost, rows = [f"  - {key}: {_cut(c['text'], 160, name)}" for key, c in before.items() if key not in now], []
     for key, c in now.items():
         if key not in before or _terms(old)[key] != _terms(new)[key]:
             rows.append(f"  {'~' if key in before else '+'} {key}{said(c, clean_text(c['text'], 10**6))}")
@@ -374,8 +455,20 @@ def _rows(name, old, new):
     was, rest = old.get("rest", []), new.get("rest", [])
     # When those that stay are in another order, all of them are shown.
     rows += [f"  | {clean_text(line, 10**6)}" for line in rest if line not in was or _moved(old, new)]
-    gone += [f"  - | {_cut(line, 160, name)}" for line in was if line not in rest]
-    return rows + gone[:20] + ([f"  - {len(gone) - 20} more removed: read {name}"] if len(gone) > 20 else [])
+    gone = [f"  - | {_cut(line, 160, name)}" for line in was if line not in rest]
+    return [r for its, more in ((lost, rows), (gone, [])) for r in (
+        *its[:20], *[f"  - {len(its) - 20} more removed: read {name}"] * (len(its) > 20), *more)]
+
+
+def _many(old, new):
+    """How many criteria are new, changed or gone, before their lines: a client may show only the first ones."""
+    before, now = _terms(old), _terms(new)
+    kinds = ((len(now.keys() - before.keys()), "new"), (sum(before[k] != now[k] for k in now.keys() & before.keys()), "changed"),
+             (len(before.keys() - now.keys()), "removed"))
+    if not before:
+        return f", {len(now)} criteria" if len(now) > 1 else ""
+    said = ", ".join(f"{n} {kind}" for n, kind in kinds if n)
+    return f": criteria {said}" if said else ""
 
 
 def question(db, ws, task, found, files=()):
@@ -404,11 +497,13 @@ def question(db, ws, task, found, files=()):
         lacks += new.get("problems", [])
         lacks += [f"a criterion that can be read in {key} (as `- AC-001: ...`)"
                   for key in new.get("unread", []) if key not in old.get("unread", [])]
-        shown = [f"Specification: {name} ({'deleted' if not new else 'retired' if new['retired'] else 'changed since it was agreed' if seen else 'changed' if old else 'new'})"]
+        rows = _rows(name, seen or old, new)
+        what = "deleted" if not new else "retired" if new["retired"] else "changed since it was agreed" if seen else "changed" if old else "new"
+        # What it asks for goes first: a client may show only some lines. How many there are is said before them.
+        shown = [f"Specification: {name} ({what}{_many(seen or old, new) if new and not new['retired'] else ''})", *rows]
         for key, label in PAGE.items():
             if key != "out_of_scope" and new.get("page", {}).get(key) and (not old and not seen or key == "fits"):
                 shown.append(f"{label.capitalize()}: {_cut(new['page'][key], 400, name)}")
-        shown += _rows(name, seen or old, new)
         if any(len(line) > LONGEST_LINE for line in shown) or sum(map(len, shown)) > LONGEST:
             lacks.append(f"brevity: a person cannot be shown it whole (a line of {LONGEST_LINE} characters and {LONGEST} in all). "
                          "Simplify it, or agree it in parts")
@@ -423,7 +518,8 @@ def question(db, ws, task, found, files=()):
 
 def outdated(db, ws, task):
     """Whether what a person was asked about specifications is not what there is now."""
-    asked = (task.get("approval") or {}).get("spec")
+    waits = task.get("approval") or {}
+    asked = waits.get("status") == "pending" and waits.get("spec")
     return bool(asked) and question(db, ws, task, follow(db, ws, task, started(ws, task, db), tracking.footprint(db))).get("spec") != asked
 
 
@@ -462,7 +558,10 @@ def checks(db, ws, task, start, found, risk, changed, reports, new_tests):
             if _terms(old).get(ac) == _terms(new)[ac]:
                 continue
             if criterion["method"] == "manual":
-                yield "criterion", "UNKNOWN", f"{ac} is observed by a person: {clean_text(criterion['text'], 120)}", False, None, ref
+                had = (task.get("_seen") or {}).get(ref, {}).get(ac)
+                state = "ACCEPTED" if had and not had["stale"] else "SKIPPED" if task.get("_unchecked") else "UNKNOWN"
+                line = f"{ac} was left unchecked: {clean_text(criterion['text'], 120)}" if state == "SKIPPED" else _of(ac, had, criterion["text"])
+                yield "criterion", state, line, state == "UNKNOWN", None, ref
                 continue
             tests = [OTHER.sub("", test, count=1).replace("#", "::", 1) for test in criterion["tests"]]
             results = [[c["status"] for c in cases if covers(test, c)] for test in tests]
@@ -583,6 +682,14 @@ def stage(task):
     if not handed or "findings" in live.values():
         return "implementation"
     return "validation" if all(live.get(kind) == "passed" for kind in reviews(task)) else "review"
+
+
+def traced(task):
+    """The criteria that a person agreed in a task, the tests that each one names and whether one was seen failing first."""
+    failed = list((task.get("failed_first") or {}).values())
+    return [{"spec": ref.split(":", 2)[2], "criterion": ac, "method": its["method"], "tests": its["tests"], "failed_first": any(
+                covers(OTHER.sub("", test, count=1).replace("#", "::", 1), case) for test in its["tests"] for case in failed if case["at"] > its.get("since", 0))}
+            for ref, spec in (task.get("_agreed") or {}).items() for ac, its in spec.get("criteria", {}).items()]
 
 
 def told(task):

@@ -81,7 +81,7 @@ Risk: CRITICAL (execution, sensitive, uncertain)
 
 ## What a question shows
 
-First, in one sentence, what you decide. Then the exact action, what the yes covers, the risk and its reason, and your request. The impact and the decisions in force appear when there are any. A yes covers that action on those files for that session. New files, higher risk or another session ask again.
+First, in one sentence, what you decide. For a specification, its criteria come next, because clients show only the first lines. Otherwise, the exact action, what the yes covers, the risk and its reason, and your request. The impact and the decisions in force appear when there are any. A yes covers that action on those files for that session. New files, higher risk or another session ask again.
 
 ## No answer, or no prompt
 

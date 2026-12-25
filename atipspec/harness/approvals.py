@@ -29,16 +29,17 @@ import os
 import posixpath
 import re
 import subprocess
+from contextlib import suppress
 from uuid import uuid4
 
 from ..errors import AtipSpecError
 from ..legacy import refuse_required_in
 from ..trust import canonical, digest, timestamp
 from .workspace import RANKS
-from . import records, tracking
+from . import naming, records, tracking
 from .effects import _names_secret, _words
 from .policy import DECLARED, OF_ACTION, assessment
-from .store import RUNNING, bounded, clean_text, emit, printable
+from .store import RUNNING, bounded, clean_command, clean_text, emit, printable
 from .workspace import require
 
 PROVIDERS = ("claude", "codex", "cli", "mcp", "hook", "agent")
@@ -87,6 +88,8 @@ def _title(risk, reason):
     """What is decided, in one sentence for somebody who does not know AtipSpec."""
     if risk.get("beside"):
         return f"Before going on: {reason}"
+    if risk.get("seen"):
+        return "Did you check this yourself, and is it as it says?"
     if risk.get("spec") or risk.get("no_tdd"):
         said = reason.removeprefix("agree ").replace("before the code", "before the code is written", 1)
         return f"Do you agree {said.replace('go on in', 'to go on in', 1)}?"
@@ -122,7 +125,7 @@ def brief(task, risk, files, reason, command=None):
     beside = risk.get("beside")
     # One line, of the least that it covers: two would contradict each other.
     covers = ("ending this task as it is now. A push, a merge or any other action is asked on its own" if "accepts" in risk else
-              "what the specification below asks for. An action of HIGH or CRITICAL risk is asked on its own" if risk.get("spec") and not beside else
+              "what the specification asks for. An action of HIGH or CRITICAL risk is asked on its own" if risk.get("spec") and not beside else
               "this whole task, except what needs its own decision" if risk.get("whole") else "")
     proposed = f"Proposed: {_proposed(risk['action'], files, command, key)}"
     repos, contracts, uses = (risk.get(k) or [] for k in ("repositories", "contracts", "affected"))
@@ -134,12 +137,17 @@ def brief(task, risk, files, reason, command=None):
         f"Risk: {level} ({', '.join(risk.get('factors') or []) or 'no extra factors'})",
         *([f"Why: {fitted(clean_text('; '.join(why), 10**6), 600, key)}"] if why else []),
     ]
+    # A client shows about ten lines. Of a page to agree, they are its risk and what it asks for: the action is only to begin.
+    first = [] if beside or command else risk.get("specification") or []
+    if first:
+        at = whole.index(proposed)
+        whole = [*whole[:at], *(line for line in whole[at:] if line.startswith(("Risk: ", "Why: "))), *first,
+                 *(line for line in whole[at:] if not line.startswith(("Risk: ", "Why: ")))]
     whole += beside or [
         f"Impact: repositories {', '.join(repos) or '-'}; contracts {', '.join(contracts) or '-'}; "
         f"{len(uses)} dependents",
-        f"Situation: {fitted(clean_text(task['goal'], 10**6), 300, key)}",
+        f"Situation: {fitted(clean_text(naming.objective(task), 10**6), 300, key)}",
         f"Current decisions and contracts: {', '.join(current[:6]) or 'none recorded for these files'}",
-        *(risk.get("specification") or []),
         *(risk.get("consumers") or []),
         OPTIONS,
     ]
@@ -147,10 +155,11 @@ def brief(task, risk, files, reason, command=None):
     alone = ("before integration", "review and approve it")
     open_ = [c for c in risk.get("open") or [] if not c["detail"].endswith(alone)]
     said = f"{', '.join(c['name'] for c in open_)}: " * (len(open_) > 1) + "; ".join(c["detail"] for c in open_)
-    calm = risk.get("spec") or risk.get("no_tdd")
+    calm = risk.get("spec") or risk.get("no_tdd") or risk.get("seen")
     if not (calm or beside or "open" in risk or reason == "authorization-required"):
         said = reason or ""  # what else stops it
     empty = ("Options: ",) + ("Covers: what",) * (not risk.get("whole")) if calm else ()
+    empty += ("Proposed: ",) * bool(risk.get("seen"))
     if risk["action"] != "deploy":  # it leaves the project: what is not known of it is said as well
         empty += ("Impact: ",) * (not contracts and not uses and len(repos) < 2)
         empty += ("Current decisions",) * (not current)
@@ -174,9 +183,9 @@ def question(approval):
 
 # What a decision remembers of the risk it was taken on: that it covers the whole task, the content of the
 # files that control access, that of every file of a verified change, the criteria of the specifications it changes,
-# and that the task does without tests that fail first. ``unrun``: it was asked before the action, that waits for it.
+# that the task does without tests that fail first, and what a person says they checked themselves. ``unrun``: it was asked before the action, that waits for it.
 # ``snapshot``: what there was then in the workspace, which is what a command acts on.
-KEPT = ("whole", "content", "accepts", "spec", "no_tdd", "unreviewed", "unrun", "snapshot", "revisions")
+KEPT = ("whole", "content", "accepts", "spec", "no_tdd", "seen", "unreviewed", "unrun", "snapshot", "revisions")
 
 
 def request(task, *, action, level, files, reason, via="cli", call=None, review=(), risk=None, command=None):
@@ -184,6 +193,8 @@ def request(task, *, action, level, files, reason, via="cli", call=None, review=
     (removed test expectations): the decision covers those and nothing else. `command` is a call
     whose files are unknown: the decision covers that call (`only`), not whatever else could run."""
     files = sorted(set(files))
+    if not pending(task):  # if nobody answers, the pause goes on
+        task["_on_pause"] = task["reason"] if tracking.paused(task) else None
     whole, asked = brief(task, {**(risk or {}), "action": action, "level": level}, files, reason, command)
     task["approval"] = {
         "status": "pending",
@@ -228,7 +239,7 @@ def valid(db, task, action, files, *, call=None, unknown=False, wrote=(), conten
     for row in sorted(granted(db, task["id"], requester), key=later):
         allowed = COVERS.get(row["action"], {row["action"]})
         body = json.loads(row["body"] or "{}") or {}
-        if body.get("no_tdd") or body.get("spec") or acting and "accepts" in body:
+        if any(map(body.get, ("no_tdd", "spec", "seen"))) or acting and "accepts" in body:
             continue  # it says how to work, or what is wanted, and lets nothing sensitive through
         approved_level = body.get("level") or "CRITICAL"
         approved = set(json.loads(row["files"] or "[]"))
@@ -293,7 +304,7 @@ def resolved_in_client(db, task, call, *, prompted=True):
 
 # The commands the client itself asks the person about, exactly as written: anything else in the line
 # could run together with the approval.
-EXACT = re.compile(r"atipspec +(?:approve(?: +--no-tdd)?(?: +([0-9a-f]{6,64}))?|task +approve +([0-9a-f]{6,64})) *")
+EXACT = re.compile(r"atipspec +(?:approve(?: +--(?:no-tdd|seen))?(?: +([0-9a-f]{6,64}))?|task +approve +([0-9a-f]{6,64})) *")
 
 
 def approving(command):
@@ -341,11 +352,29 @@ OUTDATED = "What was asked is not what there is now. Go on: what a person has to
 IN_CHAT = "AtipSpec records the person's answer when this command ends"
 
 
+def resume_first(task):
+    return f"This work is paused. First: atipspec resume {task['id'][:12]}"
+
+
+def _asks(task, kind):
+    """A person can be asked this ``kind`` of thing now."""
+    question = pending(task)
+    require(not question or question.get(kind), "Another decision of this task waits for a person: that one goes first")
+    require(task["status"] not in tracking.TERMINAL and not task.get("rejected"), f"Task already {task['status']}")
+    require(not tracking.paused(task), resume_first(task))
+
+
+def ask_seen(task, seen, lines, via="client-prompt"):
+    """Ask a person whether they checked what only a person can see. It says something of the work and allows nothing."""
+    _asks(task, "seen")
+    request(task, action="edit", level=task["risk"], files=task["files"], via=via, reason="what only a person can check",
+            risk={"seen": seen, "specification": lines})
+    task.update(status="waiting_approval", reason=task["approval"]["reason"])
+
+
 def ask_no_tdd(task, via="client-prompt", spec=None):
     """Ask whether this task does without tests that fail first and, if it is given, to agree its ``spec``."""
-    question = pending(task)
-    require(not question or question.get("no_tdd"), "Another decision of this task waits for a person: that one goes first")
-    require(task["status"] not in tracking.TERMINAL and not task.get("rejected"), f"Task already {task['status']}")
+    _asks(task, "no_tdd")
     said = "go on in this task without tests that fail first (each criterion still needs one that passes)"
     request(task, action="edit", level=task["risk"], files=task["files"], via=via,
             risk={**(spec or {}), "no_tdd": True}, reason=f"{spec['reason']}, and {said}" if spec else said)
@@ -449,9 +478,15 @@ def _person(task, approver, *, origin, interactive):
 def _record(db, task, request_, decision, identity, requester, note, *, method="cli", result=None):
     decision_id = uuid4().hex
     if decision == "approved":
-        task["_note"] = task.get("_note") if request_.get("command") or request_.get("no_tdd") else None  # what they asked to change is there
+        task["_note"] = task.get("_note") if any(map(request_.get, ("command", "no_tdd", "seen"))) else None  # what they asked to change is there
         task["specified"] = {**(task.get("specified") or {}), **(request_.get("spec") or {})}
         task["tdd"] = task.get("tdd", True) and not request_.get("no_tdd")
+        for ref, its in (request_.get("seen") or {}).items():
+            task.setdefault("_seen", {}).setdefault(ref, {}).update({ac: {"mark": mark, "stale": False} for ac, mark in its.items()})
+        if request_.get("seen"):
+            from .specs import looked
+
+            looked(task)  # every view says it from now on
     body = {
         "level": request_.get("level"),
         "reason": request_.get("reason"),
@@ -500,28 +535,35 @@ def go_on(db, task, phase):
 
 def _only_one(db):
     found = undecided(db)
+    if not found and (left := [t["id"][:12] for t in tracking.open_tasks(db, limit=500) if any(
+            c["name"] == "criterion" and c["status"] == "UNKNOWN" and c.get("required") for c in t.get("checks") or [])]):
+        raise AtipSpecError("No decision is pending. There is something that only you can check: " + "".join(
+            f"\n  atipspec approve --seen {key}" for key in left[:8]))
     require(found, "No decision is pending. List the tasks with: atipspec tasks")
-    listed = "".join(f"\n  atipspec approve {t['id'][:12]}   {clean_text(t['goal'], 60)}" for t in found[:8])
+    listed = "".join(f"\n  atipspec approve {t['id'][:12]}   {_proposal(pending(t))}" for t in found[:8])
     more = f"\n  +{len(found) - 8} more: atipspec tasks --status waiting_approval" if len(found) > 8 else ""
     require(len(found) == 1, f"{len(found)} decisions are pending. Read one with atipspec task show ID, then run "
                              f"its command:{listed}{more}")
     return found[0]["id"]
 
 
-def approve(db, ws, key=None, *, origin, interactive, approver=None, note=None, no_tdd=False):
+def approve(db, ws, key=None, *, origin, interactive, approver=None, note=None, no_tdd=False, seen=False):
     from .lifecycle import withdraw
-    from .specs import outdated
+    from .specs import manual, outdated
 
     if not interactive or agent_marker():
         # The client is asking the person right now: its hook records the answer, never this command.
         asking = [t for t in undecided(db, key=key) if t["approval"].get("chat")] if origin == "cli" else []
         if asking:
             return {"task": asking[0]["id"], "decision": None, "message": f"{IN_CHAT} (task {asking[0]['id'][:12]})."}
-    if no_tdd:
-        require(key, "Say which task: atipspec approve --no-tdd ID")
+    if no_tdd or seen:
+        require(key, f"Say which task: atipspec approve {'--seen' if seen else '--no-tdd'} ID")
         task = tracking.required_task(db, key)
         _person(task, approver, origin=origin, interactive=interactive)
-        ask_no_tdd(task, "cli")
+        if seen:
+            ask_seen(task, *manual(db, ws, task), "cli")
+        else:
+            ask_no_tdd(task, "cli")
         tracking.persist(db, task)
     key = key or _only_one(db)
     task = tracking.required_task(db, key)
@@ -529,11 +571,22 @@ def approve(db, ws, key=None, *, origin, interactive, approver=None, note=None, 
         _person(task, approver, origin=origin, interactive=interactive)
         withdraw(db, ws, task, revising=True)
         return {"task": task["id"], "decision": None, "message": OUTDATED}
+    if not pending(task):
+        with suppress(AtipSpecError):
+            _, lines = manual(db, ws, task)
+            return {"task": task["id"], "decision": None, "message": "\n".join([
+                "Nothing waits for your decision, and only you can check this:", *lines,
+                f"If you have, say it with: atipspec approve --seen {task['id'][:12]}"])}
     task, decision_id, identity, requester = _decide(
         db, key, "approved", origin=origin, interactive=interactive, approver=approver, note=note
     )
     go_on(db, task, "approved")
-    return {"approval": decision_id, "task": task["id"], "goal": task["goal"], "command": task["approval"].get("command"), "decision": "approved", "action": task["approval"]["action"],
+    if seen := task["approval"].get("seen"):
+        said = [f"  {ac}: {clean_text((task.get('_agreed') or {}).get(ref, {}).get('criteria', {}).get(ac, {}).get('text', ''), 300)}"
+                for ref, its in seen.items() for ac in its]
+        return {"approval": decision_id, "task": task["id"], "decision": "approved", "message": "\n".join(
+            [f"Checked by a person  task {task['id'][:12]}", *said, f"By          {identity}"])}
+    return {"approval": decision_id, "task": task["id"], "goal": task["goal"], "title": naming.of(task), "command": task["approval"].get("command"), "decision": "approved", "action": task["approval"]["action"],
             "files": task["approval"]["files"], "approver": identity, "requester": requester}
 
 
@@ -618,11 +671,33 @@ def reopen(db, ws, key, *, origin, interactive, note=None):
     with tracking.scope(task):
         emit(db, "task.reopened", note=clean_text(note or "", 120) or None)
         tracking.set_status(db, task, "ready", phase="reopened")
-    return {"accepted": accepted, "message": f"Reopened    task {task['id'][:12]}: {clean_text(task['goal'], 100)}\n"
+    return {"accepted": accepted, "message": f"Reopened    task {task['id'][:12]}: {naming.of(task)}\n"
             + _join("Accepted    ", accepted or ["nothing had changed"], 1500), **tracking.show(db, task["id"])}
 
 
 def listing(db, task_id=None, limit=50):
-    rows = db.execute("SELECT id,task_id,action,files,decision,approver,requester,created,status,note FROM approvals "
+    rows = db.execute("SELECT id,task_id,action,files,decision,approver,requester,created,status,note,body FROM approvals "
                       "WHERE task_id=coalesce(?,task_id) ORDER BY created DESC LIMIT ?", (tracking.resolve(db, task_id) or None, limit))
-    return [{**dict(row), "files": json.loads(row["files"] or "[]")} for row in rows]
+    return [{**{k: row[k] for k in row.keys() if k != "body"}, "files": json.loads(row["files"] or "[]"),  # noqa: SIM118 - a sqlite3.Row
+             "about": _about(json.loads(row["body"] or "{}") or {})} for row in rows]
+
+
+def _proposal(request_):
+    """What is decided, in one line. Never the name of the task: whoever works on it can choose it."""
+    if request_.get("command"):
+        line = clean_command(request_["command"])  # its end can be the dangerous part
+        return "run: " + (line if len(line) <= 180 else f"{line[:90]} [CUT: {len(line) - 170} characters. Read it whole] {line[-80:]}")
+    if request_.get("spec") or request_.get("seen"):
+        return clean_text(_about(request_), 160)
+    return clean_text(_proposed(request_["action"], request_["files"], None, ""), 200)
+
+
+def _about(body):
+    """What a decision was about, in a few words."""
+    if body.get("command"):
+        return "run: " + clean_command(body["command"])
+    for kind in ("spec", "seen"):
+        if body.get(kind):
+            return {"spec": "agree ", "seen": "checked "}[kind] + ", ".join(
+                ref.split(":", 2)[2] + (f" ({', '.join(its)})" if kind == "seen" else "") for ref, its in body[kind].items())
+    return clean_text(body.get("reason") or "", 200)

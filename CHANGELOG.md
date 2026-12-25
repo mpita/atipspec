@@ -1,5 +1,33 @@
 # Release history
 
+## 0.5.0rc2 — What the first real run showed
+
+Release candidate. The first whole run with the real Claude Code and Codex went from the request to the end, with a hand over between
+them. These are the corrections of what got in the way. They were tested with simulated clients.
+
+- **A task has a name.** The heading of the specification that it writes, or the first sentence of the request, the same in every view, in
+  the evidence and for the next assistant. `atipspec title` changes it. No model is called.
+- **A pasted request is kept.** The mark that Claude Code writes around it took its place as the objective, and hid it from the search for
+  risk and context.
+- **What only a person can check is recorded.** A task with `[manual]` criteria waits for you; your yes in the chat makes them `ACCEPTED`,
+  for that text and that code, and never `PASSED`. `finish --unchecked` ends without it and leaves them `SKIPPED`.
+- **Fewer questions.** Making the folder `.atipspec/specs` asks nothing. `task show` and `impact` say which tests prove each criterion: an
+  assistant had asked five times to read the database for it.
+- **You see what you agree.** The question of a specification begins with its criteria, and says how many there are.
+- **`impact` sees who loads a file** it does not analyse (`.mjs`, `.html`, `.css`): it said that nobody mentions it.
+- **A pause stays.** A command that AtipSpec does not know, in the line that paused the task or after it, reopened it or was refused.
+- **Less noise.** The assistant solves by itself what AtipSpec answers, and `approve` with nothing to decide says to go on. After a page is
+  written, the notice says that it waits for you, not to run `finish`. `approvals` says what each one was about.
+- **Choices when you ask to stop,** taken from the state of the work: go on, look at it, change what was agreed or leave it saved.
+- **A finish that waits for a person says `waiting`,** not `failed`, and the end of the turn does not ask to finish again.
+- **The board** shows every column at any width, and says first what was asked, who works on it, what is done, what is left and the risks. IDs and checks are apart.
+- **Work that ended has nothing pending.** What was left stays in its checkpoints.
+- **Several sessions at once.** Reading while another session closed the database could fail with "Unsafe database path".
+- The pages install from PyPI.
+
+**For scripts:** `finish` with `[manual]` criteria that nobody checked no longer passes by itself; `tasks` says `TITLE` where it said
+`OBJECTIVE`; `resume` has a second line with the name; the first word of `finish` is `waiting` when only a person's look is missing.
+
 ## 0.5.0rc1 — Daily work with your assistant
 
 Release candidate. Daily work was tested on Linux and macOS with simulated clients; sessions with the real Claude Code and

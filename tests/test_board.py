@@ -492,7 +492,7 @@ class Board(Clients):
         self.assertIn("1 older", text(painted["Done"]))
         self.assertEqual(len(having(painted["Done"], "card")), 5)
         card = text(having(painted["Implementation"], "card")[0])
-        for shown in (f"{SCRIPT} tidy the helper", "claude", "Implementing"):
+        for shown in (f"{SCRIPT} tidy the helper", "Claude Code", "Implementing"):
             self.assertIn(shown, card)
         for hidden in ("root", "atipspec"):
             self.assertNotIn(hidden, card)
@@ -573,7 +573,7 @@ class Board(Clients):
 
         drawer = text(self.paint(data, open=key, tasks={key: detail})["drawer"])
         criteria = drawer.split("Reviews")[0]  # said on its row, not only among the checks
-        for shown in ("PASSED  pins AC-001", "UNKNOWN  tags AC-001", "not seen failing"):
+        for shown in ("verified by a test  pins AC-001", "not verified  tags AC-001", "not seen failing"):
             self.assertIn(shown, criteria)
 
     def test_a_criterion_that_a_person_observes_says_so(self):
@@ -588,8 +588,8 @@ class Board(Clients):
         data, detail = self.served(), self.served(f"/task?id={key}")
         found = {c["id"]: c for c in detail["criteria"]}
         self.assertEqual((found["AC-001"]["result"], found["AC-002"]["result"]), ("PASSED", "UNKNOWN"))
-        self.assertIn("observed by a person", found["AC-002"]["note"])
-        self.assertIn("A person observes it", text(self.paint(data, open=key, tasks={key: detail})["drawer"]))
+        self.assertIn("for a person to check", found["AC-002"]["note"])
+        self.assertIn("For a person to check", text(self.paint(data, open=key, tasks={key: detail})["drawer"]))
 
     def test_with_several_repositories_the_card_names_their_folders(self):
         (self.root / "web-app").mkdir()

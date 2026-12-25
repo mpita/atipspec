@@ -47,7 +47,7 @@ TOOLS = {
         ["goal", "files"],
         {"goal": str, "files": list, "factors": list, "budget": int, "client": str, "session": str, "criteria": list},
     ),
-    "finish": ("Check an edit against its baseline and write local evidence", ["key"], {"key": str, "reports": list}),
+    "finish": ("Check an edit against its baseline and write local evidence", ["key"], {"key": str, "reports": list, "unchecked": bool}),
     "resume": (
         "Resume an open task by ID or a checkpoint SHA-256 in this client; approvals are not transferred",
         ["key"],

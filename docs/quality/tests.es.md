@@ -16,7 +16,25 @@ Para una tarea, [dilo en el chat](../decide/approve.md#no-tdd). Para todos, pon 
 
 ## Criterios que solo ve una persona
 
-Márcalos `[manual]` en la especificación. No tienen prueba y aparecen como no verificados.
+Márcalos `[manual]` en la especificación. No tienen prueba y la tarea te espera: el asistente te dice cómo verlo y, tras tu sí, tu cliente te pregunta.
+
+```text
+Did you check this yourself, and is it as it says?
+Risk: LOW
+  AC-003: the list is easy to read on a phone
+```
+
+Queda registrado como comprobado por una persona, nunca como prueba superada, y vale para lo que viste: si cambia el texto, o cualquier archivo que no sea una especificación o una prueba, lo cambie quien lo cambie, lo compruebas otra vez. Para terminar sin ello, dilo: queda como no comprobado a propósito (`atipspec finish --unchecked`).
+
+Cada comprobación tiene uno de estos estados:
+
+| Estado | Significado |
+|---|---|
+| `PASSED` | verificado automáticamente |
+| `ACCEPTED` | lo dijo una persona, para ese contenido |
+| `FAILED`, `BLOCKED` | falló, o no está demostrado e impide terminar |
+| `UNKNOWN` | sin verificar |
+| `SKIPPED` | omitido a propósito, o no comparable |
 
 ## Pruebas debilitadas
 

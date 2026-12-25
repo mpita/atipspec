@@ -18,7 +18,7 @@ from uuid import uuid4
 from ..errors import AtipSpecError
 from ..legacy import LegacyConfigUnreadable, LegacyTrustRequired
 from ..trust import canonical, date_time, digest, read_regular, timestamp
-from . import access, approvals, specs, tracking
+from . import access, approvals, naming, specs, tracking
 from .context import Budget, context, summary
 from .coordinator import (LOOSE, access_profiles, as_it_is, begin, claim_changes, coordinate, keep_loose, left_outside,
                           loose_changes, test_baseline, unrelated_changes, unsettled)
@@ -183,6 +183,8 @@ def restore(db, ws, key, *, client=None, session=None, reconcile=False):
         key = tracking.required_task(db, key)["checkpoint"]
     record = unseal(ws, "checkpoint", key)
     state = tracking.normalize(record["task"])
+    task = tracking.load_task(db, state["id"], optional=True)
+    require(task is None or task["status"] in tracking.OPEN, "Task already closed")
     start = started(ws, state, db)
     drift = _external(db, ws, record)
     if (drift["scope"] or drift["references"]) and not reconcile:
@@ -196,7 +198,6 @@ def restore(db, ws, key, *, client=None, session=None, reconcile=False):
             check_evidence(db, ws, state["evidence"])
         except AtipSpecError:
             evidence_stale = True
-    task = tracking.load_task(db, state["id"], optional=True)
     require(
         task is None or (task.get("checkpoint") == key and task["status"] == "interrupted"),
         "Superseded checkpoint or task already resumed",
@@ -272,6 +273,7 @@ def restore(db, ws, key, *, client=None, session=None, reconcile=False):
             "_calls": [],
             "_after_checkpoint": False,
             "_told": False,
+            "_on_pause": None,
             "_started": now,
             "_tests": tests,
             "_observed": {p: current.get(p) for p in state["files"]},
@@ -305,6 +307,10 @@ def restore(db, ws, key, *, client=None, session=None, reconcile=False):
                               reason="authorization-required", risk=packet["risk"])
             new.update(status="waiting_approval", reason="authorization-required")
         tracking.persist(db, new, "task.started")
+        # What started during the pause and never said how it ended: this work goes on from there, and answers for it.
+        owners = {(state["provider"], state["session"]), (provider, session)}
+        _hand_over(db, new, [c for c in get(db, LOOSE, []) if (c["provider"], c["session"]) in owners
+                             and not (c.get("background") or c.get("ended"))])
         emit(db, "task.resumed", checkpoint=key, provider=provider, session=session)
         return {
             **{field: new[field] for field in ("execution", "session", "provider", "goal", "status", "reason", "pending",
@@ -344,7 +350,7 @@ def _free_session(db, ws, provider, session, task_id):
         other = None
     require(
         not other or other["id"] == task_id or other["status"] in ("interrupted", "implemented"),
-        f"This session already has an open task {other and other['id']} ({clean_text(other['goal'], 80) if other else ''}). "
+        f"This session already has an open task {other and other['id']} ({naming.of(other) if other else ''}). "
         f"Checkpoint it first (checkpoint tool, or atipspec checkpoint {other and other['id']}), then resume the other one.",
     )
     return files
@@ -470,8 +476,9 @@ def withdraw(db, ws, task, *, revising=False):
     tracking.unwatch(task, question.get("call"))
     with tracking.scope(task):
         emit(db, "approval.unanswered", action=question["action"], level=question["level"], confidence="INFERRED")
-        task.update(status="in_progress", reason=None)
-        if task["automatic"]:
+        paused = task.pop("_on_pause", None) or (task["reason"] if tracking.paused(task) else None)
+        task.update(status="interrupted" if paused else "in_progress", reason=paused)
+        if task["automatic"] and not paused:
             current = tracking.footprint(db)
             before = started(ws, task, db)["before"]
             files = sorted(set(task["files"]) & set(tracking.difference(before, current)))
@@ -629,6 +636,13 @@ def _act(db, ws, provider, session, task, stage, files, action, factors, extra):
             moved_from = task["id"]
             task = None
     loose = extra.get("writes") and not files and extra.get("request")
+    if task and loose and mutation and stage == "pre_action" and tracking.paused(task) and not tracking.undecided(task):
+        # What names no file (to look at a port, to serve the page that a person will see) is no edit of the paused work. It is
+        # followed on its own, as when there is no task: if it changes something, somebody answers for it. The pause stays.
+        flow = coordinate(db, ws, task["goal"], action=action, files=files, factors=factors, asking=False)["workflow"]
+        if flow["status"] in PROCEED:
+            _watch_loose(db, ws, provider, session, loose, mutation, factors)
+            return _response(task)
     if stage == "pre_action" and (loose or not mutation if not task else not task.get("execution")):
         goal = tracking.current_goal(db, provider, session) if mutation else "Inspect workspace"
         flow = coordinate(db, ws, goal, action=action, files=files, factors=factors, asking=False)["workflow"]
@@ -849,12 +863,13 @@ def _act(db, ws, provider, session, task, stage, files, action, factors, extra):
             return _waiting(task) if status == "waiting_approval" else _response(task, reason=reason)
         if stage == "pre_action":
             _watch(db, ws, task, files, extra, current, earlier, mutation, factors)
-        if mutation and not waiting and not (stage == "post_action" and task["status"] == "implemented"):
-            # A late post-action (after Stop) records what it observed without reopening the work.
+        kept = stage == "post_action" and (task["status"] == "implemented" or tracking.paused(task))
+        if mutation and not waiting and not kept:
+            # A late post-action (after Stop), or that of the line that paused the work, records what it observed and reopens nothing.
             task["status"] = "in_progress"
             task["reason"] = None
             text = _feedback(task) + text
-        tracking.transition(db, task, "implement" if mutation else task["phase"])
+        tracking.transition(db, task, "implement" if mutation and not tracking.paused(task) else task["phase"])
         tracking.persist(db, task)
         return _response(task, text)
 
@@ -946,7 +961,7 @@ def _hint(db, ws, provider, session, goal):
 def _session_started(db, ws, provider, session, task):
     emit(db, "session.started", session=session, confidence="OBSERVED")
     pending = [
-        f"{t['id']} ({t['status']}: {clean_text(t['goal'], 60)})"
+        f"{t['id']} ({t['status']}: {naming.of(t)})"
         for t in tracking.open_tasks(db, limit=5)
         if t["status"] != "created"
     ]
@@ -1038,6 +1053,7 @@ def _handoff(db, task):
     known = [k for k in [*(task.get("decisions") or []), *(task.get("constraints") or [])] if k != ".atipspec/workspace.json"]
     return "\n".join([
         f"Resumed AtipSpec task {task['id']} (from {origin})",
+        f"Work: {naming.of(task)}",
         *([f"Stopped: {_part(task['rejected'], 2100, where)}"] if task.get("rejected") else []),
         *([f"Waits for a person's decision: {_part(' | '.join(asked), 900, where)}"] if question else []),
         *([f"A person asked for changes: {_part(task['_note'], 2100, where)}"] if task.get("_note") else []),
@@ -1054,6 +1070,7 @@ def _handoff(db, task):
         *([_join("Decisions and constraints in force (read one: atipspec context ID): ", known, 600, f"in {where}")] if known else []),
         "Open checks:" + " none recorded" * (not checks) + f" (whole in {where})" * any("…" in row for row in checks),
         *_rows(checks, 1000, lambda kept: f"  +{len(checks) - kept} more: {where}"),
+        *([f"If they asked only to look, offer: {'; '.join(found)}. Else go on, and ask nothing."] if (found := tracking.choices(task)) else []),
         ("" if origin == f"{task['provider']}:{task['session']}" else "Approvals did not carry over: "
          + "the specification stays agreed; " * bool(agreed and not specs.pending(task))
          + "risk approvals are asked again. ")
@@ -1098,15 +1115,19 @@ def _turn_completed(db, ws, provider, session, task):
         _claim_calls(db, ws, task)
         if task["status"] in tracking.WORKING and task.get("execution"):
             before = started(ws, task, db)["before"]
-            changed = set(tracking.difference(before, tracking.footprint(db)))
-            task["changed"] = sorted(changed.intersection(task["files"]))
+            current = tracking.footprint(db)
+            task["changed"] = sorted(set(tracking.difference(before, current)).intersection(task["files"]))
             # An attempted edit the client did not perform (for example a declined permission) is no change.
             if task["changed"]:
-                first = task["status"] != "implemented" and not task.get("_notified")
-                task["_notified"] = True
+                # Said once, and not when a finish has just said what these same files wait for.
+                news = (task["status"] != "implemented" and not task.get("_notified")
+                        and task.get("_finished") != tracking.content(current, task["changed"]))
+                task["_notified"] = bool(news or task.get("_notified"))
                 tracking.set_status(db, task, "implemented", phase="verify-pending")
-                if first:
-                    notice = "AtipSpec: unverified changes. Next: atipspec finish"
+                if news:
+                    notice = ("AtipSpec: the specification waits for you to agree it. Nothing else is needed now."
+                              if specs.pending(task) and specs.only(task["changed"]) else
+                              "AtipSpec: unverified changes. Next: atipspec finish")
             elif task["automatic"] and not (task["files"] or task.get("_specs")):
                 # It was opened to ask about an action, that ran or did not, and changed nothing here.
                 tracking.set_status(db, task, "cancelled", reason="nothing changed here", topic="task.cancelled")
@@ -1171,10 +1192,19 @@ def _approving(db, ws, provider, session, stage, extra):
                 return _response(task, f"The person approved task {task['id'][:12]} in the client's prompt. "
                                        + ("Resume it to go on." if tracking.paused(task) else "Go on."))
         return _response(None, "Nothing was approved: AtipSpec did not ask the person about this call.")
-    if extra.get("no_tdd"):
+    option = "--seen" if extra.get("seen") else "--no-tdd" if extra.get("no_tdd") else ""
+    if option:
         task = tracking.session_task(db, provider, session)
         if not task or not task["id"].startswith(key or ""):
-            return _response(None, reason="Name the task of this session: atipspec approve --no-tdd ID")
+            return _response(None, reason=f"Name the task of this session: atipspec approve {option} ID")
+    if option == "--seen":
+        withdraw(db, ws, task)
+        try:
+            approvals.ask_seen(task, *specs.manual(db, ws, task))
+        except AtipSpecError as exc:
+            return _response(task, reason=str(exc))
+        tracking.persist(db, task)
+    elif option:
         asked = specs.question(db, ws, task, specs.follow(db, ws, task, started(ws, task, db), tracking.footprint(db)))
         withdraw(db, ws, task, revising="beside" not in asked)
         try:
@@ -1184,12 +1214,20 @@ def _approving(db, ws, provider, session, stage, extra):
             return _response(task, reason=str(exc))
         tracking.persist(db, task)
     waiting = approvals.undecided(db, provider=provider, session=session, key=key)
+    if not waiting and not option and (task := tracking.session_task(db, provider, session)) and task["id"].startswith(key or ""):
+        # Nothing stops it, and a person is asked all the same: it is for what only they can check, if there is any.
+        with suppress(AtipSpecError):
+            left = specs.manual(db, ws, task)
+            if tracking.paused(task):
+                return _response(task, reason=approvals.resume_first(task))
+            approvals.ask_seen(task, *left)
+            tracking.persist(db, task)
+            waiting = [task]
     if len(waiting) != 1:
-        reason = "No decision of this session waits for that command." if key else "No decision is pending in this session."
-        if waiting:
-            reason = "Several decisions are pending. Name one: " + ", ".join(
-                f"atipspec approve {t['id'][:12]}" for t in waiting[:8])
-        return _response(None, reason=reason + " A person sees them all in their terminal with: atipspec approve")
+        if not waiting:
+            return _response(None, reason="No decision waits for a person: go on with the work. This is for you, not for them.")
+        return _response(None, reason="Several decisions are pending. Name one: " + ", ".join(
+            f"atipspec approve {t['id'][:12]}" for t in waiting[:8]) + " A person sees them all in their terminal with: atipspec approve")
     task = waiting[0]
     short = task["id"][:12]
     if specs.outdated(db, ws, task):
@@ -1233,7 +1271,8 @@ def _rule_asks(db, provider, session, extra, key, short):
     asked = get(db, ASKED, [])
     if [provider, session, extra.get("line")] in asked:
         # Each spelling of the ID is another command for the client.
-        forms = ("atipspec approve --no-tdd",) if extra.get("no_tdd") else ("atipspec approve", "atipspec task approve")
+        option = "--seen" if extra.get("seen") else "--no-tdd" if extra.get("no_tdd") else ""
+        forms = (f"atipspec approve {option}",) if option else ("atipspec approve", "atipspec task approve")
         fresh = next((line for size in range(len(short), len(key) + 1) for form in forms
                       if [provider, session, line := f"{form} {key[:size]}"] not in asked), None)
         return "This same command already asked once in this session, and the client may remember the answer." + (
@@ -1405,6 +1444,19 @@ def handle_event(
                 (ws.config.get("retention", 1000),),
             )
         return result
+
+
+def entitle(db, ws, key, *, text):
+    """Give a task the name that people read, when what was asked does not say it well."""
+    task = tracking.required_task(db, key)
+    require(task["status"] not in tracking.TERMINAL, f"Task already {task['status']}: its name is in its evidence")
+    if approvals.agent_marker():
+        require((task["provider"], task["session"]) in tracking.asking(), "Another session does this work: it, or a person in their terminal, names it")
+        require(not approvals.pending(task), "A person is deciding about this work: its name does not change now")
+    require(naming.short(text), "Say the name: a few words about the work")
+    task["named"] = naming.short(text)
+    tracking.persist(db, task)
+    return tracking.show(db, task["id"])
 
 
 def cancel(db, ws, key, *, reason="cancelled by user", origin="cli", interactive=False):

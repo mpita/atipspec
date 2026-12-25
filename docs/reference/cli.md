@@ -66,7 +66,7 @@ atipspec workspace graph ID [--direction in|out|both] [--depth D] [--limit N] [-
 atipspec workspace context GOAL [--ref ID] [--depth D] [--budget N] [--independent] [--restart] [--goal-changed] [--history]
 atipspec workspace task GOAL [--file FILE] [--factor FACTOR] [--action ACTION] [--budget N] [--depth D] [--role ROLE] [--client CLIENT]
 atipspec workspace begin GOAL --file FILE [--criterion TEST_ID] [--session ID] [--factor FACTOR] [--client CLIENT] [--budget N] [--depth D]
-atipspec workspace finish [EXECUTION] [--report JUNIT]
+atipspec workspace finish [EXECUTION] [--report JUNIT] [--unchecked]
 atipspec workspace verify [--report JUNIT]
 atipspec workspace evidence SHA256
 atipspec workspace handoff GOAL [--state JSON_FILE|-] [--file FILE] [--action ACTION] [--factor FACTOR] [--budget N] [--depth D]
@@ -134,7 +134,7 @@ specification, business_rule, acceptance_criterion, risk, decision, architecture
 policy, contract, dependency and evidence. To flag disagreement, give two current definitions the
 same `claim` key. The optional contract source is provider-relative: either a JSON map of
 operation to signature, or an OpenAPI 3.0 or 3.1 document in JSON or YAML (YAML needs the optional
-`pip install "atipspec[openapi]"`, read with the safe loader). From OpenAPI, each operation is
+`uv tool install "atipspec[openapi]==0.5.0rc2"`, read with the safe loader). From OpenAPI, each operation is
 keyed by `operationId` (or `METHOD /path`) and its signature covers method, path, parameters,
 request body and responses; local `$ref` are resolved. With `"exports": {}` the document is the
 declaration. A document is recognized by the `openapi` or `swagger` version at its top level,
@@ -499,7 +499,8 @@ them when no other has that file); an ambiguous path lists the candidates. `grap
 The answer, at most 1500 characters, lists what the file defines, the files that use it with the
 names they use, and its tests (`by name` when only the test file's name links them). Besides the
 graph's links, a file that writes a name the file defines is listed `by name`, last unless it imports
-the file. Methods are listed only where the graph links them: use `search Class.name`. `--depth`
+the file. Methods are listed only where the graph links them: use `search Class.name`. For a file with no names that the map
+reads (`.mjs`, `.html`, `.css`), what writes the name of the file is listed, also `by name`. `--depth`
 goes on from linked and importing files, and past the first step follows the graph's links only. `--json` gives the graph record plus `start`, `path`,
 `symbols`, `users`, `tests` and, for a symbol the file no longer has, `missing_symbol`. With
 `--direction out` it prints the graph record. The limits of `search` apply.
@@ -507,14 +508,15 @@ goes on from linked and importing files, and past the first step follows the gra
 ### `atipspec approve`
 
 ```text
-atipspec approve [TASK_ID] [--root DIR] [--as NAME] [--note TEXT] [--no-tdd] [--json]
+atipspec approve [TASK_ID] [--root DIR] [--as NAME] [--note TEXT] [--no-tdd | --seen] [--json]
 ```
 
 Approve the decision that waits. At your terminal the ID is needed only when several decisions
 wait: then it lists them with the command of each one. `atipspec task approve TASK_ID` is the same.
 
 In the chat, tell the agent that you agree. It runs exactly `atipspec approve TASK_ID`, alone on
-its line, and the client asks you. Claude Code shows the whole question in its permission prompt;
+its line, and the client asks you. Claude Code shows the question in its permission prompt, a long one cut
+after some ten lines: they say how many criteria are new, changed or removed and begin with them, and `atipspec task show` has it whole;
 Codex shows it as a message and asks about the command. Your answer counts only for that
 call, that question and that content: if any of them changed meanwhile, nothing is approved. The
 command never records anything by itself when an agent runs it, and it is denied when the client
@@ -523,6 +525,9 @@ one that was asked about, nothing is approved: the question is withdrawn and ask
 
 `--no-tdd` asks whether that task goes on without tests that fail first; each criterion still needs one that
 passes. If its specification is not agreed yet, the same question asks both things. The answer lets nothing else through.
+
+`--seen` asks a person whether they checked what the task marks `[manual]`. In the chat, `atipspec approve` alone asks it when nothing
+else waits. The answer is recorded as `ACCEPTED` for that text and that code, never as a passed test, and lets nothing else through.
 
 A yes to a command covers that exact line, shown in the question, and what there was in the workspace then: `git push --force`,
 another branch, `gh pr merge` or the same push after a new change ask again. The same line with nothing changed does not.
@@ -598,8 +603,11 @@ person's decision.
 ### `atipspec finish`
 
 ```text
-atipspec finish [EXECUTION|TASK_ID] [--root DIR] [--report JUNIT] [--json]
+atipspec finish [EXECUTION|TASK_ID] [--root DIR] [--report JUNIT] [--unchecked] [--json]
 ```
+
+`--unchecked` ends although nobody checked what is marked `[manual]`: each one stays as `SKIPPED`. Without it, the task waits for
+[`atipspec approve`](#atipspec-approve).
 
 **Breaking for scripts:** `finish` now prints a summary (at most 800 characters), through a pipe
 too: result, failures, what was and was not checked, and the next step. Add
@@ -661,6 +669,17 @@ atipspec approvals [--root DIR] [--task TASK_ID] [--json]
 ```
 
 List recorded approvals with approver, requesting session, expiry and status.
+
+### `atipspec title`
+
+```text
+atipspec title "NAME" [TASK_ID] [--root DIR] [--json]
+```
+
+Give a task the name that every view shows before its ID. Without it, the name is the heading of the specification that the task writes, or
+the first sentence of the request: no model is called. If the request was not recorded, the name comes from the specification or the
+files, and `task show` says so. An assistant names only the work of its own session, and not while a person is deciding about it. The
+list of decisions that wait says what each one allows, not the name.
 
 ### `atipspec checkpoint`
 

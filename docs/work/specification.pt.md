@@ -51,17 +51,17 @@ Escrever a página não pergunta nada. A primeira mudança em outro arquivo, sim
 
 ```text
 Do you agree the specification before the code is written?
-Proposed: edit on .atipspec/specs/search.md, tests/test_search.py
 Risk: LOW
-Situation: Let people search their notes
-Specification: .atipspec/specs/search.md (new)
+Specification: .atipspec/specs/search.md (new, 2 criteria)
+  + AC-001: when the text is 'Tea', a search shall return the note 'Tea' (REQ-001: Find notes)
+  + AC-002: when the text is empty, a search shall return 0 notes (REQ-001)
+  | ### REQ-001: Find notes
+  | Out of scope: Spelling mistakes.
 Goal: People find a note by its text.
 Where it fits: `notes.py`, used by the command line. It changes no contract.
 Risks: Slow with many notes.
-  + AC-001: when the text is 'Tea', a search shall return the note 'Tea' (REQ-001: Find notes)
-  + AC-002: when the text is empty, a search shall return 0 notes (REQ-001: Find notes)
-  | ### REQ-001: Find notes
-  | Out of scope: Spelling mistakes.
+Proposed: edit on .atipspec/specs/search.md, tests/test_search.py
+Situation: Let people search their notes
 AtipSpec task 892a017a9151
 ```
 
@@ -81,10 +81,10 @@ The client then asks them, and only that answer counts: you must not decide for 
 Só pergunta de novo quando muda o que a página pede, e você vê só isso. Mudanças no objetivo, nos riscos ou nos links para testes e código não são perguntadas.
 
 ```text
-Specification: .atipspec/specs/search.md (changed)
-Where it fits: `notes.py`, used by the command line. It changes no contract.
+Specification: .atipspec/specs/search.md (changed: criteria 1 changed)
   ~ AC-001: when the text is 'Tea', a search shall return the note 'Tea', whatever its case (REQ-001: Find notes)
     before: when the text is 'Tea', a search shall return the note 'Tea' (REQ-001: Find notes)
+Where it fits: `notes.py`, used by the command line. It changes no contract.
 ```
 
 ## Se quiser outra coisa

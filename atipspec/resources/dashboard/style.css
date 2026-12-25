@@ -149,7 +149,7 @@ td.num { text-align: right; }
 .attention li > div { min-width: 0; }
 .waiting { border-left: 4px solid var(--warn); }
 .running-count { margin: 0; font-weight: 600; }
-.board { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(180px, 1fr); gap: 10px; overflow-x: auto; align-items: start; padding-bottom: 4px; }
+.board { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 10px; align-items: start; padding-bottom: 4px; }
 .column { background: var(--sunken); border: 1px solid var(--line); border-radius: var(--radius); padding: 8px; min-width: 0; }
 .column h2 { margin-bottom: 8px; }
 .column h2 .count { color: var(--muted); font-weight: 400; }
@@ -160,6 +160,8 @@ td.num { text-align: right; }
 .card .request { font-weight: 600; }
 .card .meta, .card .next { color: var(--muted); font-size: 12px; }
 ul.detail { margin: 0; padding-left: 18px; }
+.technical > summary { color: var(--muted); cursor: pointer; }
+.technical[open] { display: flex; flex-direction: column; gap: 12px; }
 nav summary { padding: 6px 10px; color: var(--muted); cursor: pointer; }
 .attention .goal { display: block; max-width: 100%; white-space: normal; }
 .cmd { font-family: var(--mono); font-size: 11.5px; background: var(--sunken); border: 1px solid var(--line); border-radius: 4px; padding: 2px 6px; display: inline-block; max-width: 100%; overflow-wrap: anywhere; }
@@ -216,6 +218,8 @@ dialog::backdrop { background: rgb(10 14 20 / .45); }
 #drawer-body { padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; }
 
 @media (max-width: 1180px) {
+  /* No stage is ever out of sight: what does not fit goes below. */
+  .board { grid-auto-flow: row; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
   .kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .cols-2, .cols-3 { grid-template-columns: minmax(0, 1fr); }
   .section-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -224,7 +228,7 @@ dialog::backdrop { background: rgb(10 14 20 / .45); }
   body { grid-template-columns: minmax(0, 1fr); grid-template-rows: 48px auto minmax(0, 1fr); grid-template-areas: "top" "side" "main"; }
   .sidebar { border-right: 0; border-bottom: 1px solid var(--line); }
   nav, nav details[open] { flex-direction: row; flex-wrap: wrap; display: flex; }
-  .board { grid-auto-flow: row; grid-auto-columns: auto; }
+  .board { grid-template-columns: minmax(0, 1fr); }
   nav a span.label { white-space: nowrap; }
   .footnote { display: none; }
   .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }

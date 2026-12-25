@@ -2,7 +2,7 @@
 
 Talk to your coding assistant; AtipSpec records what you agreed, asks before risky actions and checks the tests.
 
-**Current version: 0.5.0rc1.** It is a release candidate. See the [release history](CHANGELOG.md).
+**Current version: 0.5.0rc2.** It is a release candidate. See the [release history](CHANGELOG.md).
 
 It runs beside Claude Code and Codex, on your machine. It calls no model and needs no API key.
 Python 3.11+ and Git, no third-party runtime dependencies, MIT licensed.
@@ -14,10 +14,10 @@ Python 3.11+ and Git, no third-party runtime dependencies, MIT licensed.
 Daily work needs Claude Code 2.1.295+ or Codex 0.173.0+ on Linux or macOS.
 
 ```sh
-git clone https://github.com/mpita/atipspec.git
-cd atipspec
-uv tool install .
+uv tool install atipspec==0.5.0rc2
 ```
+
+It is a release candidate on [PyPI](https://pypi.org/project/atipspec/): without the number you get 0.3.1, which has no daily work.
 
 Then, at the root of your project:
 

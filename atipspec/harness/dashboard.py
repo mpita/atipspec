@@ -22,7 +22,7 @@ from ..accept import contract_level
 from ..errors import AtipSpecError
 from ..legacy import CONFIG
 from ..project import resource_root
-from . import specs, tracking
+from . import approvals, naming, specs, tracking
 from .graph import search, walk
 from .monitor import read_view
 from .records import unseal
@@ -147,7 +147,7 @@ def _board(db, ws, view):
     }
 
 
-def _criteria(ws, task):
+def _criteria(ws, task, seen=()):
     """The criteria of the specifications of a task, the tests that prove each one and what the last check said."""
     found, checks = [], task.get("checks") or []
     # The CLI adds no row for a test not seen failing: "test first" says which.
@@ -164,19 +164,54 @@ def _criteria(ws, task):
             named = re.compile(re.escape(key) + r"(?![\w-])")
             check = {"detail": "The specification changed since this check"} if other and checks else next((c for c in checks if c["name"] == "criterion" and c.get("spec") == ref and named.match(c.get("detail") or "")),
                          {"status": "UNKNOWN", "detail": f"{key} passes, but was not seen failing first"} if [ref, key] in unseen else {})
+            if "status" not in check and not (seen or {}).get(ref, {}).get(key, {}).get("stale", True):
+                check = {"status": "ACCEPTED", "detail": f"{key} was checked by a person"}  # the next check records it
             found.append({"spec": name, "id": key, "text": clean_text(criterion["text"], 300), "method": criterion["method"],
                           "proof": [clean_text(t, 200) for t in criterion["tests"]], "result": check.get("status"),
-                          "note": "" if check.get("status") == "PASSED" else clean_text(check.get("detail") or "", 300)})
+                          "note": "" if check.get("status") in ("PASSED", "ACCEPTED") else clean_text(check.get("detail") or "", 300)})
     return found
 
 
 def _task(db, ws, key):
     task = tracking.show(db, key)
-    task.update(next=_next(task)[0], criteria=_criteria(ws, task),
+    task.update(next=_next(task)[0], criteria=_criteria(ws, task, tracking.required_task(db, task["id"]).get("_seen") or {}),
                 reviews_needed=specs.reviews(task))
+    task["summary"] = _summary(db, ws, task)
     task["turn_log"] = tracking.turn_log(db, task["id"])
     task["events"] = events(db, after=0, limit=10000, task_id=task["id"])[-400:]
     return task
+
+
+CLIENT = {"claude": "Claude Code", "codex": "Codex"}
+CHECKED = {"PASSED": "verified by a test", "ACCEPTED": "checked by a person", "SKIPPED": "left unchecked"}
+
+
+def _summary(db, ws, task):
+    """What somebody who opens a task wants to know first, in sentences: what was asked, who works on it, what is done,
+    what is left and what may go wrong. The rest of the page says where each thing comes from."""
+    criteria, ended = [c for c in task["criteria"] if c["id"]], task["status"] in tracking.TERMINAL
+    by = {state: [c["id"] for c in criteria if c["result"] == state] for state in CHECKED}
+    changed = [p.partition(":")[2].removeprefix("root:") for p in task.get("changed") or []]
+    reviewed = [kind for kind, r in (task.get("reviews") or {}).items() if r["result"] == "passed" and not r.get("stale")]
+    done = [f"{len(found)} of {len(criteria)} criteria {CHECKED[state]}: {', '.join(found[:12])}{' and more' if len(found) > 12 else ''}"
+            for state, found in by.items() if found and state != "SKIPPED"]
+    done += [f"{len(changed)} file{'s' * (len(changed) != 1)} changed: {', '.join(changed[:6])}{' and more' if len(changed) > 6 else ''}"] if changed else []
+    done += [f"The agent says that another agent reviewed {'its security' if kind == 'security' else 'it'}" for kind in reviewed]
+    left = [] if ended else [clean_text(p, 600) for p in task.get("pending") or []] if task.get("pending_declared") else []
+    open_ = [c["id"] for c in criteria if c["result"] not in CHECKED]
+    left += [f"{len(open_)} criteria not verified: {', '.join(open_[:12])}{' and more' if len(open_) > 12 else ''}"] if open_ else []
+    left += [f"Left unchecked: {', '.join(by['SKIPPED'])}"] if by["SKIPPED"] else []
+    left += [] if ended else [f"{'Security review' if kind == 'security' else 'Review'} by another agent"
+                              for kind in task["reviews_needed"] if kind not in reviewed]
+    level, signs = task.get("risk"), {*(task.get("factors") or []), *(task.get("sensitive") or [])}
+    said = [means for sign, means in approvals.SAYS.items() if sign in signs]
+    risks = [f"{str(level).capitalize()} risk" + (f": it {', and '.join(said)}" if said else "")]
+    for ref in task.get("specs") or {}:
+        if page := specs.shape(ws, ref).get("page", {}).get("risks"):
+            risks.append(clean_text(" ".join(page.split()), 600))
+    row = db.execute("SELECT status,updated FROM agents WHERE provider=? AND session=?", (task.get("provider"), task.get("session"))).fetchone()
+    return {"objective": naming.objective(task), "agent": CLIENT.get(task.get("provider"), task.get("provider") or "Nobody"),
+            "seen": row["updated"] if row else None, "done": done, "left": left, "risks": risks}
 
 
 def _workspace(db, ws):

@@ -31,6 +31,7 @@ atipspec resume 1420c334c16a
 
 ```text
 Resumed AtipSpec task 1420c334c16a416e804a61632e35d40a (from claude:claude-1)
+Work: Let people search their notes by text, ignoring case
 What the person asked for, in order:
   1. Let people search their notes by text, ignoring case
   2. Also accept a list of words
@@ -43,6 +44,7 @@ Open checks:
   criterion BLOCKED: AC-001: tests/test_search.py::test_empty does not pass in the reports given
   criterion BLOCKED: AC-002: tests/test_search.py::test_case does not pass in the reports given
   review BLOCKED: Nobody reviewed this change: atipspec review --task 1420c334c16a
+If they asked only to look, offer: go on with what is left: write search in notes.py; look at what is done; change what was agreed; leave it saved for later. Else go on, and ask nothing.
 Approvals did not carry over: the specification stays agreed; risk approvals are asked again. When done: atipspec finish 1420c334c16a --report .atipspec/tmp/junit.xml
 ```
 
@@ -65,7 +67,7 @@ A especificação, o que você concordou, os testes já vistos falhando, as revi
 
 ## Depois da pausa, a mesma sessão retoma antes de editar
 
-Na sessão que pausou, uma edição para o mesmo pedido é recusada até retomar a tarefa.
+Na sessão que pausou, uma edição para o mesmo pedido é recusada até retomar a tarefa; o assistente faz isso sozinho. Olhar, ou servir a página para você, não mexe na pausa.
 
 ```text
 Task 4b9fcbd637b749fa8dde6e4c34dd3027 is checkpointed. Before editing: atipspec resume 4b9fcbd637b7

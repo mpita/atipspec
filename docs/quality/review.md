@@ -18,7 +18,7 @@ A finding reopens the work; a later edit needs another review. See [fix a bug](.
 
 ## When AtipSpec requires it
 
-When the task wrote a specification, AtipSpec does not finish it without a review. In a fix or change without one, the skill asks the assistant to review, and nothing blocks if it does not.
+When the task wrote a specification, AtipSpec does not finish it without a review. In a fix or change without one, the skill asks the assistant to review, and nothing blocks if it does not. If your assistant cannot start another agent, it says so and leaves the work paused: open a new chat and ask it to review and finish.
 
 ## Security review
 

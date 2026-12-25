@@ -81,7 +81,7 @@ Risk: CRITICAL (execution, sensitive, uncertain)
 
 ## O que a pergunta mostra
 
-Primeiro, em uma frase, o que você decide. Depois, a ação exata, o que o sim cobre, o risco e o motivo, e o seu pedido. O impacto e as decisões em vigor aparecem quando existem. Um sim cobre aquela ação sobre aqueles arquivos naquela sessão. Arquivos novos, risco maior ou outra sessão perguntam de novo.
+Primeiro, em uma frase, o que você decide. Em uma especificação seguem os critérios, porque os clientes só mostram as primeiras linhas. No resto, a ação exata, o que o sim cobre, o risco e o motivo, e o seu pedido. O impacto e as decisões em vigor aparecem quando existem. Um sim cobre aquela ação sobre aqueles arquivos naquela sessão. Arquivos novos, risco maior ou outra sessão perguntam de novo.
 
 ## Sem resposta ou sem diálogo
 

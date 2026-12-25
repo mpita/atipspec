@@ -9,7 +9,7 @@ Your answer is recorded with what you approved. It is a record, not a signature.
 <p class="you"><b>You</b> Yes, approve it.</p>
 </div>
 
-Say you agree. The assistant runs exactly one command, alone, and your client asks you; only your answer to that prompt counts. Claude Code shows the whole question; Codex shows it as a message and then asks about the command.
+Say you agree. The assistant runs exactly one command, alone, and your client asks you; only your answer to that prompt counts. Claude Code shows its first ten lines or so, which say how many criteria are new, changed or removed and begin with them, and `atipspec task show` has it whole; Codex shows it as a message and then asks about the command.
 
 ```bash
 atipspec approve 8c4c7ffbff78

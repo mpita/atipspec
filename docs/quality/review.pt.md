@@ -18,7 +18,7 @@ Um achado reabre o trabalho; uma edição posterior exige outra revisão. Veja [
 
 ## Quando o AtipSpec exige
 
-Quando a tarefa escreveu uma especificação, o AtipSpec não a encerra sem revisão. Numa correção ou mudança sem ela, a skill pede ao assistente que revise, e nada bloqueia se ele não fizer.
+Quando a tarefa escreveu uma especificação, o AtipSpec não a encerra sem revisão. Numa correção ou mudança sem ela, a skill pede ao assistente que revise, e nada bloqueia se ele não fizer. Se o seu assistente não puder abrir outro agente, ele avisa e deixa o trabalho em pausa: abra um chat novo e peça que o revise e termine.
 
 ## Revisão de segurança
 

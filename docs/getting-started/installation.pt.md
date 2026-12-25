@@ -11,18 +11,22 @@ Você instala o programa uma vez por máquina e prepara cada projeto uma vez. De
 
 ## Instalar o programa
 
-A partir de um clone:
+A partir do [PyPI](https://pypi.org/project/atipspec/0.5.0rc2/):
 
 ```bash
-git clone https://github.com/mpita/atipspec.git
-cd atipspec
-uv tool install .
+uv tool install atipspec==0.5.0rc2
 atipspec --version
 ```
 
-Esta versão não está publicada em um índice de pacotes.
+É uma versão candidata, então peça-a pelo número. Sem o número você recebe a 0.3.1, a última estável, que não inclui o trabalho diário.
 
-`uv tool install` coloca `atipspec` no seu `PATH`. Os hooks do assistente executam o comando por esse nome, então o cliente precisa enxergá-lo. Se o seu terminal não o encontrar, execute `uv tool update-shell` e abra um novo. Se preferir um ambiente virtual, instale com `python -m pip install .` e ative-o antes de abrir o cliente.
+Se os seus contratos são arquivos OpenAPI em YAML, adicione o extra que os lê. Para JSON não é preciso nada:
+
+```bash
+uv tool install "atipspec[openapi]==0.5.0rc2"
+```
+
+`uv tool install` coloca `atipspec` no seu `PATH`. Os hooks do assistente executam o comando por esse nome, então o cliente precisa enxergá-lo. Se o seu terminal não o encontrar, execute `uv tool update-shell` e abra um novo. Se preferir um ambiente virtual, instale com `python -m pip install atipspec==0.5.0rc2` e ative-o antes de abrir o cliente.
 
 ## Preparar um projeto
 
@@ -56,7 +60,7 @@ Na primeira vez, o assistente pede que você confie na pasta e nos hooks. Diga s
 
 ## Atualizar
 
-Atualize o seu clone, instale de novo e execute `atipspec init` em cada projeto. Isso renova o bloco e a skill que você não editou.
+Instale a versão nova da mesma forma, com o número, e execute `atipspec init` em cada projeto. Isso renova o bloco e a skill que você não editou.
 
 ## Remover
 
@@ -71,7 +75,7 @@ atipspec init --guided
 ```
 
 ```text
-  spec-driven delivery with a deterministic gate · v0.5.0rc1
+  spec-driven delivery with a deterministic gate · v0.5.0rc2
 ```
 
 Ele pergunta o nome do projeto, o idioma dos documentos e os seus clientes.

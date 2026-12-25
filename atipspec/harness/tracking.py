@@ -20,6 +20,7 @@ from ..gitrepo import history
 from ..trust import canonical, digest, timestamp
 from .store import (LEGACY_STATUS, agents, clean_text, elapsed, emit, event_scope, get, headline, legacy_rejection,
                     public_task, put, records)
+from . import naming
 from .clients import CLIENTS
 from .workspace import MANIFEST, identifier, require
 
@@ -255,9 +256,12 @@ def turn_log(db, key):
 
 
 def show(db, key):
+    from .specs import traced
+
     row = _row(db, key)
     require(row, UNKNOWN_TASK)
-    return public_task(row)
+    criteria = traced(json.loads(row["body"]))
+    return {**public_task(row), **({"criteria_tests": criteria} if criteria else {})}
 
 
 # States of the work a session is on. Implemented or paused work waits; it is not what comes next.
@@ -293,6 +297,7 @@ def persist(db, task, topic="task.updated"):
     if task.get("rejected") and task["status"] not in ("blocked", "interrupted", "cancelled"):
         task.update(status="blocked", reason=task["rejected"])
     task["updated"] = timestamp()
+    task["title"], task["title_from"] = naming.name(task)
     task["version"] = previous + 1
     task["usage"]["seconds"] = round(task.get("_prior_seconds", 0) + elapsed(task["_started"]), 3)
     values = (
@@ -362,7 +367,7 @@ def asking():
 
 
 def meant(db, verb, options, root=None):
-    """``options`` of ``verb`` (show, checkpoint, resume, finish or examine) with the task meant when no ID is given: the
+    """``options`` of ``verb`` (show, checkpoint, resume, finish, title or examine) with the task meant when no ID is given: the
     one of the session that runs it (its current one when it holds several), else the only one that fits: of
     another session, only to resume one that stopped. For resume, also the client and session that go on with it.
     ``root`` is the one given, for the commands it suggests."""
@@ -438,7 +443,7 @@ def meant(db, verb, options, root=None):
         else:
             line = f"atipspec {command} {task['id'][:12]}{kept}"
         # The goal is the person's text: on a comment line, so that copying a line executes none of it.
-        lines += [f"  # {task['status']}: {' '.join(clean_text(task['goal'], 60).split())}", f"  {rooted(line, root)}"]
+        lines += [f"  # {task['status']}: {' '.join(naming.of(task).split())}", f"  {rooted(line, root)}"]
     if len(own) > 5:
         lines.append(f"  +{len(own) - 5} more: " + rooted("atipspec tasks", root))
     raise AtipSpecError("\n".join(lines))
@@ -821,11 +826,29 @@ class Step(str):
         return step
 
 
+def choices(task):
+    """What a person can choose when they asked to stop and look: only what fits this work now. It is no question of
+    AtipSpec: whoever was told to go on does not ask."""
+    if task.get("status") in TERMINAL or undecided(task) or not (task.get("specs") or task.get("pending_declared")):
+        return []  # it ended, a decision waits already, or it is too small to choose
+    left = [p for p in task.get("pending") or [] if p not in ("implement", "verify")] if task.get("pending_declared") else []
+    return [f"go on with what is left{': ' + ' '.join(clean_text(left[0], 90).split()) if left else ''}",
+            *(["look at what is done"] if task.get("changed") else []),
+            *(["change what was agreed"] if task.get("specs") else []),
+            "leave it saved for later"]
+
+
+def content(now, paths):
+    """One value for what these files hold: the same one says that nothing changed in them."""
+    return digest(canonical({p: now.get(p) for p in sorted(paths)}))
+
+
 def next_step(task, *, longest=300):
     """What moves this task on: the only place that decides it, from the recorded state and checks,
     never from the wording of a message. The first line is the step, the rest are other ways; a command
     always ends its line."""
     from .render import _join
+    from .specs import TO_CHECK
 
     status, key = task.get("status"), str(task.get("id"))[:12]
     if status in TERMINAL:
@@ -881,6 +904,15 @@ def next_step(task, *, longest=300):
     left = {c["name"] for c in unmet(task)}
     if open_ and not left:
         return [finish(say="Needs verification")]
+    if open_ and not left - {"review", "security review", "criterion"} and "criterion" in left and all(
+            TO_CHECK in str(c.get("detail")) for c in unmet(task) if c["name"] == "criterion"):
+        left -= {"criterion"}  # last of all: what a person checks has to be what they get
+        if not left:
+            return [Step(f"show them how to see it. When they have checked it, {chat} approve {key}", "Waits for you to check it",
+                         f"atipspec approve --seen {key}", True),
+                    Step(f"or: if they want it unchecked: atipspec finish {key} --unchecked"
+                         + "".join(f" --report {shlex.quote(r)}" for r in dict.fromkeys(c["report"] for c in checks if c.get("report"))),
+                         "Or finish it unchecked")]
     if left and left <= {"review", "security review"}:
         line = f"a new agent reviews it: atipspec review --task {key}{'' if 'review' in left else ' --security'}"
         return [Step(line, "Needs a review")]

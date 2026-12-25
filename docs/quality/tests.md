@@ -16,7 +16,25 @@ For one task, [say it in the chat](../decide/approve.md#no-tdd). For everyone, s
 
 ## Criteria only a person can check
 
-Mark them `[manual]` in the specification. They have no test and are shown as not verified.
+Mark them `[manual]` in the specification. They have no test, and the task waits for you: the assistant shows you how to look and, after your yes, your client asks you.
+
+```text
+Did you check this yourself, and is it as it says?
+Risk: LOW
+  AC-003: the list is easy to read on a phone
+```
+
+It is recorded as checked by a person, never as a passed test, and it holds for what you saw: if the text changes, or any file but the specifications and the tests, whoever changes it, you check it again. To end without it, say so: it stays as left unchecked (`atipspec finish --unchecked`).
+
+Each check has one of these states:
+
+| State | Meaning |
+|---|---|
+| `PASSED` | verified automatically |
+| `ACCEPTED` | a person said it, for that content |
+| `FAILED`, `BLOCKED` | it failed, or it is not proven and stops the end |
+| `UNKNOWN` | not verified |
+| `SKIPPED` | left unchecked on purpose, or not comparable |
 
 ## Weakened tests
 

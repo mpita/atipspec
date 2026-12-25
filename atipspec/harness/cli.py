@@ -107,6 +107,7 @@ def register(commands):
     finish = sub.add_parser("finish", help="verify the observed edit against its baseline and scope")
     finish.add_argument("key", nargs="?", help=f"task or execution ID; {MEANT}")
     finish.add_argument("--report", action="append", dest="reports", default=[])
+    finish.add_argument("--unchecked", action="store_true", help="end although nobody checked what is marked [manual]")
     finish.add_argument("--json", action="store_true", dest="as_json", help="the whole receipt instead of a summary")
     resume = sub.add_parser("resume", help="validate and resume an open task, a checkpoint or a handoff")
     resume.add_argument("key", nargs="?", help=f"task ID, checkpoint SHA-256 or handoff SHA-256; {MEANT}")
@@ -151,7 +152,9 @@ def register_shortcuts(commands, sub):
                         view="approved")
     approve.add_argument("key", nargs="?", help="task ID; needed when several decisions wait")
     approve.add_argument("--note", help="a note for the record")
-    approve.add_argument("--no-tdd", action="store_true", help="let that task go on without tests that fail first")
+    own = approve.add_mutually_exclusive_group()
+    own.add_argument("--no-tdd", action="store_true", help="let that task go on without tests that fail first")
+    own.add_argument("--seen", action="store_true", help="say that you checked what that task marks [manual]")
     approve.add_argument("--as", dest="approver", help="your name (default: local user name)")
     task = operation("task", "inspect, assess, approve or cancel a task")
     verbs = task.add_subparsers(dest="verb", required=True)
@@ -189,6 +192,9 @@ def register_shortcuts(commands, sub):
     checkpoint = operation("checkpoint", "pause a task and capture its state", view="checkpoint")
     checkpoint.add_argument("key", nargs="?", help=f"task ID; {MEANT}")
     checkpoint.add_argument("--pending", action="append", default=[])
+    titled = operation("title", "give a task the name that people read in every view", view="show")
+    titled.add_argument("text", help="a few words about the work")
+    titled.add_argument("key", nargs="?", help=f"task ID; {MEANT}")
     doctor = operation("doctor", "check local setup, index and provider availability", view="doctor")
     connect = operation("connect", "configure one project integration", view="connection")
     connect.add_argument("name", choices=CLIENTS)
@@ -317,7 +323,7 @@ def run(args) -> int:
 
             serve_dashboard(root, options["port"])
             return 0
-        if op in ("show", "checkpoint", "resume", "finish", "examine"):
+        if op in ("show", "checkpoint", "resume", "finish", "examine", "title"):
             from .records import locate
             from .tracking import meant
 

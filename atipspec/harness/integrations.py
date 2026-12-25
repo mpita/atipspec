@@ -21,11 +21,12 @@ from .store import INDEX, clean_text, printable
 from .workspace import HALF, Workspace, atomic, decode, local, outer_workspace, require, setup_lock
 
 INSTRUCTIONS = """<!-- atipspec:workspace -->
-AtipSpec follows the work in this project through its hooks: there is nothing to register.
-- For a feature or a bug fix, read the `atipspec-work` skill first.
+AtipSpec follows the work in this project through its hooks: there is nothing to register, and nobody has to ask for it.
+- To build, fix or change behaviour, or to go on with unfinished work, read the `atipspec-work` skill first.
 - Before writing code, look for what exists with `atipspec search NAME`; before changing a file, run `atipspec impact PATH`.
-- When a person must decide, show what AtipSpec shows and wait. To ask in the chat, run exactly `atipspec approve ID`,
-  alone on its line. Never answer for them.
+- Solve what AtipSpec answers by yourself. Tell the person what they decide, what was done and what was checked.
+- When it says that a person decides, show it and wait. If they agree, run exactly the command it gives, such as
+  `atipspec approve ID`, alone on its line. Never answer for them.
 <!-- /atipspec:workspace -->
 """
 # What Claude Code is told not to read with its own tools. A name alone is that file in any folder of the project.
@@ -33,6 +34,14 @@ SECRET_READS = tuple(f"Read({path})" for path in (
     ".env", ".env.local", ".env.development", ".env.production", ".env.test", ".envrc", ".netrc", ".npmrc", ".pypirc",
     "~/.aws/**", "~/.gnupg/**", "~/.git-credentials", "~/.kube/config", "~/.docker/config.json"))
 # Blocks written by earlier versions, recognised only to upgrade or remove them exactly.
+RC1_INSTRUCTIONS = """<!-- atipspec:workspace -->
+AtipSpec follows the work in this project through its hooks: there is nothing to register.
+- For a feature or a bug fix, read the `atipspec-work` skill first.
+- Before writing code, look for what exists with `atipspec search NAME`; before changing a file, run `atipspec impact PATH`.
+- When a person must decide, show what AtipSpec shows and wait. To ask in the chat, run exactly `atipspec approve ID`,
+  alone on its line. Never answer for them.
+<!-- /atipspec:workspace -->
+"""
 _TERMS = """<!-- atipspec:workspace -->
 AtipSpec tracks this project. Work normally; use its MCP tools when you need context,
 impact, a resume or verification (finish with the execution ID and real test reports).
@@ -107,7 +116,7 @@ def _earlier(ws, name, client, denied):
         client.hooks_file: [{**_hooks(ws, name), **({"permissions": {"deny": denied}} if denied else {})}]
         + [_hooks(ws, name, legacy=True, blocking=("claude",))]
         + [_hooks(ws, name, program=p, rooted=True, blocking=("claude",)) for p in programs],
-        client.instruction_file: [INSTRUCTIONS, MCP_INSTRUCTIONS, TERMINAL_INSTRUCTIONS, LEGACY_INSTRUCTIONS],
+        client.instruction_file: [INSTRUCTIONS, RC1_INSTRUCTIONS, MCP_INSTRUCTIONS, TERMINAL_INSTRUCTIONS, LEGACY_INSTRUCTIONS],
         client.mcp_file: [client.configuration(ws, command=p, args=launch_before(ws)) for p in programs],
     }
 
@@ -748,7 +757,7 @@ def retire_daily(root: Path):
                     text = (raw or b"").decode("utf-8")
                 except (ValueError, AtipSpecError, OSError):  # a link
                     continue
-                form = _found(text, ours)
+                form = _found(text, ours) or (_found(text, RC1_INSTRUCTIONS) if instead else None)
                 if not instead and raw and form == text:
                     changes[file], done = (raw, None), "removed: guided delivery has its own skills"
                 elif instead and form:

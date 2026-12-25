@@ -99,7 +99,7 @@ def _usage_line(view):
     )
 
 
-SEARCHED = ("id", "goal", "status", "provider", "risk", "phase", "files", "repositories", "session", "execution")
+SEARCHED = ("id", "title", "goal", "status", "provider", "risk", "phase", "files", "repositories", "session", "execution")
 
 
 def filter_tasks(view, query):
@@ -217,7 +217,7 @@ class Screen:
             if not compact:
                 table[-1] += (f"{task.get('turns', 0):>5}  {task['phase'][:12]:12}  {_took(task)}  "
                               f"{str(task.get('updated'))[11:19]:10}  ")
-            table[-1] += task["goal"]
+            table[-1] += task.get("title") or task["goal"]
         details = []
         if index is not None:
             task = rows[index]

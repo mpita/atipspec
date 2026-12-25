@@ -63,17 +63,17 @@ Antes de cambiar otro archivo, tu cliente muestra esto y pregunta:
 
 ```text
 Do you agree the specification before the code is written?
-Proposed: edit on .atipspec/specs/search.md, tests/test_search.py
 Risk: LOW
-Situation: Let people search their notes
-Specification: .atipspec/specs/search.md (new)
+Specification: .atipspec/specs/search.md (new, 2 criteria)
+  + AC-001: when the text is 'Tea', a search shall return the note 'Tea' (REQ-001: Find notes)
+  + AC-002: when the text is empty, a search shall return 0 notes (REQ-001)
+  | ### REQ-001: Find notes
+  | Out of scope: Spelling mistakes.
 Goal: People find a note by its text.
 Where it fits: `notes.py`, used by the command line. It changes no contract.
 Risks: Slow with many notes.
-  + AC-001: when the text is 'Tea', a search shall return the note 'Tea' (REQ-001: Find notes)
-  + AC-002: when the text is empty, a search shall return 0 notes (REQ-001: Find notes)
-  | ### REQ-001: Find notes
-  | Out of scope: Spelling mistakes.
+Proposed: edit on .atipspec/specs/search.md, tests/test_search.py
+Situation: Let people search their notes
 AtipSpec task 892a017a9151
 ```
 

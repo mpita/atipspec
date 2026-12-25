@@ -10,7 +10,7 @@ from uuid import uuid4
 from ..errors import AtipSpecError
 from ..roles import ROLES
 from ..trust import canonical, digest, read_regular, timestamp
-from . import access, approvals, quality, records, specs, tracking
+from . import access, approvals, naming, quality, records, specs, tracking
 from .clients import CLIENTS, describe
 from .context import context, summary
 from .policy import DECLARED, PROCEED, assessment, workflow
@@ -196,7 +196,7 @@ def unsettled(db, ws, paths=None):
         tests = {**start.get("tests", {}), **other.get("_tests", {})}
         found["tests"].update({p: tests[p] for p in left if tests.get(p)})
         uncompared.update({p: start for p in left if not tests.get(p)})
-        found["of"].update(dict.fromkeys(left, f"{other['id'][:12]}, not verified: {clean_text(other['goal'], 60)}"))
+        found["of"].update(dict.fromkeys(left, f"{other['id'][:12]}, not verified: {naming.of(other)}"))
         found["outside"].update({p: start["before"].get(p) for p in left & outside})
         # None: it cannot be compared.
         found["access"].update({p: start["access"].get(p, {}) if access.comparable(start) else None for p in left})
@@ -367,7 +367,8 @@ def unrelated_changes(db, task, after, ws):
     return independent
 
 
-def finish(db, ws, key, reports=()):
+def finish(db, ws, key, reports=(), unchecked=False):
+    """``unchecked``: it ends although nobody checked what only a person can see, and it says so."""
     task = tracking.load_task(db, key, optional=True)
     if task is None:
         moved = tracking.load_task(db, records.unseal(ws, "execution", key).get("task_id"), optional=True)
@@ -379,6 +380,7 @@ def finish(db, ws, key, reports=()):
     require(not tracking.paused(task), "Resume this checkpoint before verifying")
     from .lifecycle import withdraw
 
+    task["_unchecked"] = bool(unchecked)
     withdraw(db, ws, task)  # the person did not let a call run, and the work goes on to its end without it
     with tracking.scope(task):
         return _finish(db, ws, start, task, reports)
@@ -472,6 +474,7 @@ def _finish(db, ws, start, task, reports):
         "scope_violations": unexpected,
         "criteria": task["criteria"],
         **({"consumers": risk["consumers"]} if risk["consumers"] else {}),
+        "title": naming.name(task)[0],
         **{field: task.get(field) for field in ("goal", "provider", "session", "checkpoint")},
         "requests": asked,
         "requests_waiting": [r for r in tracking.requests(db, task) if r not in asked and r != task["goal"]],
@@ -502,6 +505,7 @@ def _finish(db, ws, start, task, reports):
         ),
     )
     task["_verdict"] = task["reason"]
+    task["_finished"] = tracking.content(after, set(changed) & set(task["files"]))
     if question and not task.get("rejected"):
         status = task["status"] = "waiting_approval"
     if not question and not task.get("rejected") and (risk.get("spec") or _only_review(receipt)):

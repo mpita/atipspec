@@ -16,7 +16,25 @@ Para uma tarefa, [diga no chat](../decide/approve.md#no-tdd). Para todos, use `"
 
 ## Critérios que só uma pessoa vê
 
-Marque-os `[manual]` na especificação. Não têm teste e aparecem como não verificados.
+Marque-os `[manual]` na especificação. Não têm teste e a tarefa espera por você: o assistente mostra como ver e, depois do seu sim, o seu cliente pergunta a você.
+
+```text
+Did you check this yourself, and is it as it says?
+Risk: LOW
+  AC-003: the list is easy to read on a phone
+```
+
+Fica registrado como conferido por uma pessoa, nunca como teste que passou, e vale para o que você viu: se mudar o texto, ou qualquer arquivo que não seja uma especificação ou um teste, mude quem mudar, você confere de novo. Para terminar sem isso, diga: fica como não conferido de propósito (`atipspec finish --unchecked`).
+
+Cada verificação tem um destes estados:
+
+| Estado | Significado |
+|---|---|
+| `PASSED` | verificado automaticamente |
+| `ACCEPTED` | uma pessoa disse, para esse conteúdo |
+| `FAILED`, `BLOCKED` | falhou, ou não está comprovado e impede terminar |
+| `UNKNOWN` | sem verificar |
+| `SKIPPED` | omitido de propósito, ou não comparável |
 
 ## Testes enfraquecidos
 

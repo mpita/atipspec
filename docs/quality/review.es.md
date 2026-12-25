@@ -18,7 +18,7 @@ Un hallazgo reabre el trabajo; una edición posterior pide otra revisión. Ver [
 
 ## Cuándo la exige AtipSpec
 
-Cuando la tarea escribió una especificación, AtipSpec no la termina sin revisión. En una corrección o cambio sin ella, la skill pide al asistente que revise, y nada bloquea si no lo hace.
+Cuando la tarea escribió una especificación, AtipSpec no la termina sin revisión. En una corrección o cambio sin ella, la skill pide al asistente que revise, y nada bloquea si no lo hace. Si tu asistente no puede abrir otro agente, te lo dice y deja el trabajo en pausa: abre un chat nuevo y pídele que lo revise y lo termine.
 
 ## Revisión de seguridad
 

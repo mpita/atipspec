@@ -54,6 +54,9 @@ const LABEL = {
   in_progress: "in progress", waiting_input: "waiting for input", waiting_approval: "needs approval",
   verification_pending: "verification pending", implemented: "implemented, unverified",
 };
+// What the last check says of a criterion, for somebody who does not know AtipSpec.
+const PROVEN = { PASSED: "verified by a test", ACCEPTED: "checked by a person", FAILED: "failed", BLOCKED: "not proven", UNKNOWN: "not verified", SKIPPED: "left unchecked" };
+const CLIENT = { claude: "Claude Code", codex: "Codex" };
 const OPEN = ["created", "ready", "in_progress", "waiting_input", "waiting_approval", "blocked", "implemented",
   "verification_pending", "verified", "failed", "interrupted"];
 const WORKING = ["created", "ready", "in_progress"];
@@ -136,7 +139,7 @@ function tasks() {
   const items = state.data?.tasks || [];
   const q = state.filter.trim().toLowerCase();
   if (!q) return items;
-  return items.filter(t => [t.id, t.goal, t.status, t.provider, t.session, t.risk, t.phase, ...(t.files || [])]
+  return items.filter(t => [t.id, t.title, t.goal, t.status, t.provider, t.session, t.risk, t.phase, ...(t.files || [])]
     .join(" ").toLowerCase().includes(q));
 }
 function selectedTask(candidates) {
@@ -175,8 +178,8 @@ const UNREAD = "Not indexed yet: run `atipspec index`. Until then this page cann
 const STOPPED = { failed: "Failed", blocked: "Blocked", interrupted: "Paused" };
 function card(t, next, where, running, waiting) {
   return el("li", {}, el("button", { type: "button", class: "card", "data-key": "card-" + t.id, on: { click: e => showTask(t.id, e.currentTarget.dataset.key) } },
-    el("span", { class: "request", text: t.goal }),
-    el("span", { class: "meta", text: [where, t.provider].filter(Boolean).join(" · ") }),
+    el("span", { class: "request", text: t.title, title: t.goal }),
+    el("span", { class: "meta", text: [where, CLIENT[t.provider] || t.provider].filter(Boolean).join(" · ") }),
     waiting ? el("span", { class: "badge warn", text: "! Waiting for you" }) : null,
     STOPPED[t.status] ? el("span", { class: "badge bad", text: STOPPED[t.status] }) : null,
     running ? el("span", { class: "badge info running", text: "● Running" }) : null,
@@ -191,7 +194,7 @@ function board() {
     el("div", { class: "panel-head" }, el("h2", { text: `Waiting for you (${total})` })),
     total ? el("ul", { class: "attention" }, waiting.map(id => byId.get(id)).map(t => el("li", {},
       badge(t.status),
-      el("div", {}, el("button", { class: "link goal", type: "button", "data-key": "wait-" + t.id, text: t.goal, on: { click: e => showTask(t.id, e.currentTarget.dataset.key) } }),
+      el("div", {}, el("button", { class: "link goal", type: "button", "data-key": "wait-" + t.id, text: t.title, on: { click: e => showTask(t.id, e.currentTarget.dataset.key) } }),
         el("div", { class: "why wrap", text: t.approval?.status === "pending" ? t.approval.reason : t.reason }),
         step(next[t.id][0])))),
       notes.map(n => el("li", {}, badge(n.status), el("div", {}, el("b", { text: n.kind }), el("div", { class: "why wrap", text: n.text })))))
@@ -213,7 +216,7 @@ function board() {
 async function showTask(id, opener) {
   state.opened = opener || "card-" + id;
   const body = $("#drawer-body");
-  $("#drawer-title").textContent = "Task " + short(id);
+  $("#drawer-title").textContent = (state.data?.tasks || []).find(t => t.id === id)?.title || "Task";
   body.replaceChildren(empty("Loading the task…", ""));
   $("#drawer").showModal();
   const t = await loadDetail(id);
@@ -224,23 +227,32 @@ async function showTask(id, opener) {
   const accepted = checks.filter(c => c.status === "ACCEPTED");
   const check = c => [badge(c.status), ` ${c.name}: ${c.detail || ""}`];
   const kinds = [...new Set([...t.reviews_needed, ...Object.keys(t.reviews || {})])];
+  const s = t.summary, ended = ["completed", "cancelled"].includes(t.status);
+  $("#drawer-title").textContent = t.title;
   body.replaceChildren(...[
-    facts([["Request", t.goal], ["Stage", STAGES[t.stage] || "Cancelled"], ["Status", badge(t.status)], ["Risk", t.risk]]),
-    section("Next step", t.next.map(step), "Nothing left to do."),
+    facts([["Objective", s.objective], ["Agent", s.agent + (!ended && s.seen ? ", last seen " + ago(s.seen) : "")],
+      ["Stage", STAGES[t.stage] || "Cancelled"], ["Status", badge(t.status)]]),
+    section(t.next.some(n => n.command) ? "Needs you" : "Next step", t.next.map(step), "Nothing left to do."),
     t.approval?.status === "pending" && t.approval.brief ? el("pre", { class: "brief", text: t.approval.question || t.approval.brief }) : null,
-    section("Criteria", t.criteria.map(c => [badge(c.result || "not checked"), ` ${c.spec} ${c.id} ${c.text}`,
+    section("Done", s.done, "Nothing yet."),
+    section("Left", s.left, ended ? "Nothing." : "Nobody has said what is left."),
+    section("Risks", s.risks, "None known."),
+    section("Criteria", t.criteria.map(c => [el("span", { class: "badge " + (c.result === "ACCEPTED" ? "ok" : TONE[c.result] || ""), text: PROVEN[c.result] || "not checked yet" }), ` ${c.spec} ${c.id} ${c.text}`,
       c.note ? el("div", { class: "muted", text: c.note }) : null,
-      c.id && el("div", { class: "muted", text: c.proof.length ? "Test: " + c.proof.join(", ") : c.method === "manual" ? "A person observes it" : "Names no test" })]),
+      c.id && !(c.method === "manual" && c.result === "ACCEPTED") && el("div", { class: "muted", text: c.proof.length ? "Test: " + c.proof.join(", ") : c.method === "manual" ? "For a person to check" : "Names no test" })]),
       "This task changed no specification."),
     section("Reviews", kinds.map(kind => {
       const r = (t.reviews || {})[kind];
       return `${kind}: ${r ? r.result + (r.stale ? " (the work changed since)" : "") : "not reviewed"}` + (r?.findings?.length ? " · " + r.findings.join("; ") : "");
     }), "None needed or recorded."),
-    section("Checks passed", checks.filter(c => c.status === "PASSED").map(check), "None."),
-    accepted.length ? section("Accepted by a person", accepted.map(check), "") : null,
-    section("Not verified", checks.filter(c => !["PASSED", "ACCEPTED"].includes(c.status)).map(check),
-      accepted.length ? "Nothing else." : checks.length ? "Every check passed." : "No check has run yet."),
-    el("button", { type: "button", class: "link", text: "Open the execution flow", on: { click: () => { $("#drawer").close(); openTask(t.id); } } }),
+    el("details", { class: "technical" }, el("summary", { text: "Technical details" }),
+      facts([["Task", el("code", { text: t.id })], ["Request as recorded", t.goal], ["Session", el("code", { text: `${t.provider}:${t.session}` })],
+        ["Evidence", t.evidence ? el("code", { text: t.evidence }) : "None"], ["Everything", el("code", { text: `atipspec task show ${short(t.id, 12)} --json` })]]),
+      section("Checks passed", checks.filter(c => c.status === "PASSED").map(check), "None."),
+      accepted.length ? section("Accepted by a person", accepted.map(check), "") : null,
+      section("Not verified", checks.filter(c => !["PASSED", "ACCEPTED"].includes(c.status)).map(check),
+        accepted.length ? "Nothing else." : checks.length ? "Every check passed." : "No check has run yet."),
+      el("button", { type: "button", class: "link", text: "Open the execution flow", on: { click: () => { $("#drawer").close(); openTask(t.id); } } })),
   ].filter(Boolean));
 }
 
@@ -315,7 +327,7 @@ function activity() {
 function taskPicker(items, onChange) {
   const current = selectedTask(items);
   return el("select", { "aria-label": "Task", on: { change: e => { state.task = e.target.value; onChange(); } } },
-    items.map(t => el("option", { value: t.id, text: `${short(t.id, 8)} · ${LABEL[t.status] || t.status} · ${t.goal.slice(0, 70)}`, selected: current && t.id === current.id })));
+    items.map(t => el("option", { value: t.id, text: `${short(t.id, 8)} · ${LABEL[t.status] || t.status} · ${t.title}`, selected: current && t.id === current.id })));
 }
 
 async function loadDetail(id) {
@@ -383,7 +395,7 @@ function flowDetail(t, detail) {
     panel("Timeline", timeline(detail), { hint: "Turns, actions, approvals and verification on one time axis." }),
     el("div", { class: "grid cols-2" },
       panel("Facts", facts([
-        ["Objective", detail.goal], ["Execution", el("code", { text: detail.execution || "—" })],
+        ["Name", detail.title], ["Objective", detail.goal], ["Execution", el("code", { text: detail.execution || "—" })],
         ["Files", (detail.files || []).join(", ") || "—"], ["Changed", (detail.changed || []).join(", ") || "—"],
         ["Contracts", (detail.contracts || []).join(", ") || "—"], ["Dependencies", (detail.dependencies || []).join(", ") || "—"],
         ["Pending dependencies", (detail.pending_dependencies || []).join(", ") || "none"],
@@ -435,9 +447,9 @@ function gantt(items) {
     items.map((t, i) => {
       const x1 = x(t.created), x2 = x(t.updated);
       return svg("g", { class: "gnode", on: { click: () => openTask(t.id) } },
-        svg("text", { x: 4, y: i * 22 + 18, text: `${short(t.id, 7)} ${t.goal.slice(0, 26)}` }),
+        svg("text", { x: 4, y: i * 22 + 18, text: `${short(t.id, 7)} ${t.title.slice(0, 26)}` }),
         svg("rect", { x: x1, y: i * 22 + 6, width: Math.max(4, x2 - x1), height: 14, rx: 3, fill: tone[t.status] || "var(--accent)", opacity: t.id === state.task ? 1 : .7 },
-          svg("title", { text: `${t.status} · ${t.goal}` })));
+          svg("title", { text: `${t.status} · ${t.title}` })));
     })));
 }
 
@@ -608,7 +620,7 @@ function reviews() {
   return [
     panel("Pending approvals", pending.length ? el("ul", { class: "attention" }, pending.map(t => el("li", {},
       badge(t.approval.level),
-      el("div", {}, el("button", { class: "link goal", type: "button", text: t.goal, on: { click: () => openTask(t.id) } }),
+      el("div", {}, el("button", { class: "link goal", type: "button", text: t.title, on: { click: () => openTask(t.id) } }),
         el("div", { class: "why wrap", text: `${t.approval.action} · ${(t.approval.files || []).join(", ") || "no files"} · requested ${ago(t.approval.requested)} by ${t.provider}:${short(t.session, 14)}` }),
         // What the person decides, as their client asks it.
         t.approval.brief ? el("pre", { class: "brief", text: t.approval.question || t.approval.brief }) : null,

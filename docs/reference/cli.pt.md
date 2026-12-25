@@ -66,7 +66,7 @@ atipspec workspace graph ID [--direction in|out|both] [--depth D] [--limit N] [-
 atipspec workspace context GOAL [--ref ID] [--depth D] [--budget N] [--independent] [--restart] [--goal-changed] [--history]
 atipspec workspace task GOAL [--file FILE] [--factor FACTOR] [--action ACTION] [--budget N] [--depth D] [--role ROLE] [--client CLIENT]
 atipspec workspace begin GOAL --file FILE [--criterion TEST_ID] [--session ID] [--factor FACTOR] [--client CLIENT] [--budget N] [--depth D]
-atipspec workspace finish [EXECUTION] [--report JUNIT]
+atipspec workspace finish [EXECUTION] [--report JUNIT] [--unchecked]
 atipspec workspace verify [--report JUNIT]
 atipspec workspace evidence SHA256
 atipspec workspace handoff GOAL [--state JSON_FILE|-] [--file FILE] [--action ACTION] [--factor FACTOR] [--budget N] [--depth D]
@@ -134,7 +134,7 @@ specification, business_rule, acceptance_criterion, risk, decision, architecture
 policy, contract, dependency e evidence. Para sinalizar um desacordo, dê a duas definições
 vigentes a mesma chave `claim`. A fonte opcional de um contrato é relativa ao provedor: um mapa
 JSON de operação para assinatura ou um documento OpenAPI 3.0 ou 3.1 em JSON ou YAML (YAML precisa
-do opcional `pip install "atipspec[openapi]"`, lido com o carregador seguro). Do OpenAPI, cada
+do opcional `uv tool install "atipspec[openapi]==0.5.0rc2"`, lido com o carregador seguro). Do OpenAPI, cada
 operação é identificada por `operationId` (ou `MÉTODO /caminho`) e a sua assinatura cobre método,
 caminho, parâmetros, corpo do pedido e respostas; os `$ref` locais são resolvidos. Com
 `"exports": {}` o documento é a declaração. Um documento é reconhecido pela versão `openapi`
@@ -520,7 +520,8 @@ o mesmo. A resposta, de no máximo 1500 caracteres, lista o que o arquivo define
 usam com os nomes que usam, e os seus testes (`by name` quando só o nome do arquivo de teste os
 liga). Além das ligações do grafo, um arquivo que escreva um nome que o arquivo define é listado
 `by name`, por último a não ser que o importe. Métodos só são listados onde o grafo os liga: use
-`search Class.name`. `--depth` só continua a partir de arquivos ligados ou que importam, e depois do primeiro passo
+`search Class.name`. De um arquivo sem nomes que o mapa leia (`.mjs`, `.html`, `.css`), é listado quem escreve o nome do arquivo,
+também `by name`. `--depth` só continua a partir de arquivos ligados ou que importam, e depois do primeiro passo
 segue apenas as ligações do grafo. `--json` dá
 o registro do grafo mais `start`, `path`, `symbols`, `users`, `tests` e, para um símbolo que o
 arquivo já não tem, `missing_symbol`. Com `--direction out` imprime o registro do grafo. Valem os
@@ -529,15 +530,15 @@ limites de `search`.
 ### `atipspec approve`
 
 ```text
-atipspec approve [TASK_ID] [--root DIR] [--as NAME] [--note TEXT] [--no-tdd] [--json]
+atipspec approve [TASK_ID] [--root DIR] [--as NAME] [--note TEXT] [--no-tdd | --seen] [--json]
 ```
 
 Aprova a decisão que espera. No seu terminal, o ID só é necessário quando várias decisões esperam:
 nesse caso, lista-as com o comando de cada uma. `atipspec task approve TASK_ID` é o mesmo.
 
 No chat, diga ao agente que você concorda. Ele executa exatamente `atipspec approve TASK_ID`,
-sozinho na linha, e o cliente pergunta a você. O Claude Code mostra o relatório completo no seu
-aviso de permissões; o Codex mostra o relatório como uma mensagem e pergunta pelo comando. A sua
+sozinho na linha, e o cliente pergunta a você. O Claude Code mostra a pergunta no seu
+aviso de permissões, cortada após umas dez linhas se for longa: elas dizem quantos critérios são novos, mudam ou saem e começam por eles, e `atipspec task show` a dá inteira; o Codex mostra o relatório como uma mensagem e pergunta pelo comando. A sua
 resposta vale só para essa chamada, essa pergunta e esse conteúdo: se algo mudou entretanto, nada é
 aprovado. O comando nunca registra nada por si só quando um agente o executa, e é negado quando o
 cliente não mostra os seus avisos a uma pessoa. Qualquer outra resposta precisa do seu terminal. Também ali, se uma
@@ -545,6 +546,9 @@ especificação não é a que foi perguntada, nada é aprovado: a pergunta é re
 
 `--no-tdd` pergunta se essa tarefa segue sem testes que falhem primeiro; cada critério ainda precisa de um que
 passe. Se a especificação ainda não foi acordada, a mesma pergunta diz as duas coisas. A resposta não permite mais nada.
+
+`--seen` pergunta a uma pessoa se conferiu o que a tarefa marca `[manual]`. No chat, `atipspec approve` pergunta isso quando nada mais
+espera. A resposta é registrada como `ACCEPTED` para esse texto e esse código, nunca como teste que passou, e não permite mais nada.
 
 O que você escrever depois retira a pergunta de uma ação que não foi executada (um push, uma exclusão): um sim ainda vale e,
 com qualquer outra coisa, o trabalho segue e a ação é perguntada de novo se for tentada. A pergunta de uma especificação, e a
@@ -623,8 +627,11 @@ CRITICAL é criado e espera a decisão de uma pessoa.
 ### `atipspec finish`
 
 ```text
-atipspec finish [EXECUTION|TASK_ID] [--root DIR] [--report JUNIT] [--json]
+atipspec finish [EXECUTION|TASK_ID] [--root DIR] [--report JUNIT] [--unchecked] [--json]
 ```
+
+`--unchecked` termina embora ninguém tenha conferido o que está marcado `[manual]`: cada um fica como `SKIPPED`. Sem isso, a tarefa
+espera por [`atipspec approve`](#atipspec-approve).
 
 **Quebra scripts:** `finish` agora imprime um resumo (no máximo 800 caracteres), também por um
 pipe: resultado, falhas, o que foi e o que não foi verificado, e o próximo passo.
@@ -686,6 +693,17 @@ atipspec approvals [--root DIR] [--task TASK_ID] [--json]
 ```
 
 Lista as aprovações registradas com aprovador, sessão solicitante, expiração e estado.
+
+### `atipspec title`
+
+```text
+atipspec title "NAME" [TASK_ID] [--root DIR] [--json]
+```
+
+Dá a uma tarefa o nome que todas as visões mostram antes do ID. Sem ele, o nome é o título da especificação que a tarefa escreve ou a
+primeira frase do pedido: nenhum modelo é chamado. Se o pedido não foi registrado, o nome vem da especificação ou dos arquivos, e
+`task show` diz isso. Um assistente só dá nome ao trabalho da sua própria sessão, e não enquanto uma pessoa decide sobre ele. A lista de
+decisões pendentes diz o que cada uma permite, não o nome.
 
 ### `atipspec checkpoint`
 

@@ -193,6 +193,9 @@ class DocumentationTests(unittest.TestCase):
         self.assertIn(f"**Current version: {__version__}.**", (ROOT / "README.md").read_text(encoding="utf-8"))
         self.assertIn(f"## {__version__} — ", (ROOT / "CHANGELOG.md").read_text(encoding="utf-8"))
         self.assertIn(f"· v{__version__}\n", INSTALLATION.read_text(encoding="utf-8"))
+        for path in [ROOT / "README.md", *sorted(DOCS.rglob("*.md"))]:  # who copies the command gets this version
+            for asked in re.findall(r"install [\"']?atipspec(?:\[\w+\])?([^\s\"'`]*)", path.read_text(encoding="utf-8")):
+                self.assertEqual(asked, f"=={__version__}", path)
 
     def test_configuration_reference_lists_every_key(self):
         text = (DOCS / "reference" / "configuration.md").read_text(encoding="utf-8")

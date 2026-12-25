@@ -257,6 +257,20 @@ class _Map:
                         self.words[name].setdefault(ref, []).append(entry)
         return {name: self.words[name] for name in names}
 
+    def naming(self, ref, but):
+        """The lines that write the name of a file with its extension: a page that loads it, a module that imports it."""
+        name = PurePosixPath(_file(ref)[1]).name
+        if name.lower().endswith(PROSE):
+            return
+        said = re.compile(rf"(?<![\w$.-]){re.escape(name)}(?![\w$-]|\.\w)")
+        for other in self.files.keys() - {ref} - but:
+            if name in self.text(other):
+                comment = COMMENTS.get(PurePosixPath(other).suffix)
+                for number, line in enumerate(self.split(other), 1):
+                    if said.search(comment.sub(r"\1", line) if comment else line):
+                        yield {"path": self.files[other], "line": number, "symbol": "", "uses": name, "how": "mentions", "by": "name"}
+                        break
+
     def hands(self, ref):
         """The names a file can hand on (None: all it takes) and, per name, the others it gives it."""
         text = self.text(ref)
@@ -340,6 +354,8 @@ def _uses(m, key, *, types=(), by_name=True):
             names = {row[0] for row in db.execute(
                 f"SELECT title FROM nodes WHERE owner=? AND {SYMBOL} AND kind!='test'", (key,))}
         names = {name for name in names if re.fullmatch(r"[\w$]+", name)}
+        if not (symbol or names or types):  # nothing in it has a name that this map reads: what says the file's own
+            found += m.naming(home, linked)
         every, reach = m.reach(home, names)
         node = db.execute("SELECT payload FROM nodes WHERE id=?", (key,)).fetchone() if symbol else None
         span = (json.loads(node[0]) or {}) if node else {}

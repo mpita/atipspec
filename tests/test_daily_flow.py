@@ -725,7 +725,8 @@ class Daily(Clients):
         second = self.edit("notes.py", CODE)  # what was allowed agrees nothing
         self.assertIn("+ AC-001", second)
         self.assertNotIn("CUT", second)
-        self.assertLess(second.index("Proposed: edit"), second.index("AC-001"))
+        self.assertLess(second.index("Risk: LOW"), second.index("AC-001"))  # and nothing dangerous below them
+        self.assertNotRegex(second, "rm -rf|integrate|delete")
         self.assertEqual(self.decided(), ["approved"])
 
     def test_allowing_a_critical_file_and_agreeing_are_two_answers_for_every_client(self):
@@ -763,7 +764,12 @@ class Daily(Clients):
         self.assertLess(asked.index("Risk: HIGH"), asked.index("AC-001"))
         self.review()
         self.review(security=True)
-        self.agent("finish")
+        self.assertIn("AC-001 is for a person to check", self.agent("finish")[1])
+        said, asked = self.agent("approve")
+        self.assertEqual((said, asked.split("\n")[0]), ("ask", "Did you check this yourself, and is it as it says?"))
+        self.assertEqual(self.agent("approve", yes=True)[0], 0)
+        # To have looked at it is not to accept the change of access either.
+        self.assertNotEqual(self.agent("finish")[0], 0)
         self.assertEqual(self.current()["approval"]["action"], "integrate")
         self.assertIn("HIGH change", self.current()["approval"]["reason"])
 
@@ -813,7 +819,8 @@ class Daily(Clients):
         moved = two.split("- AC-002")[0] + "### REQ-002: Guests\n\n- AC-002" + NOTES.split("- AC-002")[1] + "- AC-003: they only read\n\na note\n\nanother note\n"
         self.begun(two)
         asked = self.edit("notes.py", CODE, yes=True)
-        self.assertIn("+ AC-002: an empty text returns nothing (REQ-001: Administrators)", asked)
+        self.assertIn("+ AC-001: search returns the notes that contain the text (REQ-001: Administrators)", asked)
+        self.assertIn("+ AC-002: an empty text returns nothing (REQ-001)", asked)
         self.assertIn("| Out of scope: Fuzzy search.", asked)
         limits = "".join(f"- {word} search is for another day, whatever people say about it now\n" for word in ("Fuzzy", "Slow", "Remote", "Paid", "Voice", "Image", "Old"))
         for text, shown, hidden in (
@@ -1026,7 +1033,7 @@ class Daily(Clients):
 
     def test_what_a_person_agreed_is_not_dropped_in_silence(self):
         retired = NOTES.replace("capability: notes", "capability: notes\nstatus: retired")
-        for gone, said in (("", "(deleted)"), (retired, "(retired)"), (NOTES.split("- AC-002")[0], "(changed since it was agreed)")):
+        for gone, said in (("", "(deleted)"), (retired, "(retired)"), (NOTES.split("- AC-002")[0], "(changed since it was agreed: criteria 1 removed)")):
             with self.subTest(said):
                 self.begun()
                 self.edit("notes.py", CODE, yes=True)
@@ -1399,7 +1406,7 @@ class Daily(Clients):
                 self.start_case()
                 self.end(f"{self.AGREED} {how} change")  # agreed in another task: only the difference is asked
                 asked = self.edit("notes.py", CODE, *self.at)
-                self.assertIn("(changed since it was agreed)", asked)
+                self.assertIn("(changed since it was agreed: criteria 1 changed)", asked)
                 self.assertNotIn("AC-002", asked)
 
     def test_a_page_without_criteria_is_not_finished_either(self):
@@ -1415,7 +1422,7 @@ class Daily(Clients):
         self.assertIn("interrupted", [task["status"] for task in self.tasks()])
         self.end("session change")
         asked = self.edit("notes.py", CODE, *self.at)
-        self.assertIn("(changed)", asked)
+        self.assertIn("(changed: criteria 1 changed)", asked)
         self.assertNotIn("tests/test_notes.py", str(self.current(self.at[0])["files"]))
 
     def test_the_packet_has_what_every_unfinished_task_left(self):
@@ -1572,7 +1579,9 @@ class Daily(Clients):
         self.end(self.DONE + " commit change")
         text = (self.root / SPEC).read_text(encoding="utf-8") + "- AC-003 [manual]: it is nice\n"
         self.assertIsNone(self.edit(SPEC, text, *self.at))
-        self.assertRegex(self.end("finish agree less fail code pass review finish"), "^passed")
+        self.assertRegex(self.end("finish agree less fail code pass review finish"), "AC-003 is for a person to check")
+        self.assertEqual(self.agent("approve", session=self.at[0], name=self.at[1], yes=True)[0], 0)
+        self.assertRegex(self.end("finish"), "^passed")
         self.git("commit", "-qm", "another file", "--allow-empty")
         self.arrive("claude")
         self.assertIsNone(self.edit(SPEC, text.replace("start with the text", "contain the text"), *self.at))
@@ -1988,8 +1997,8 @@ class Daily(Clients):
     def test_a_criterion_without_test_or_code_is_said_before_it_is_agreed(self):
         self.begun(NOTES + "- AC-003: it is fast\n- AC-004: it is safe\n  - Test: tests/test_notes.py::Notes::test_empty\n- AC-005 [manual]: it is nice\n")
         asked = self.edit("notes.py", CODE)
-        self.assertIn("+ AC-003: it is fast (REQ-001: Search) [names no test or code]", asked)
-        self.assertIn("+ AC-004: it is safe (REQ-001: Search) [names no code]", asked)
+        self.assertIn("+ AC-003: it is fast (REQ-001) [names no test or code]", asked)
+        self.assertIn("+ AC-004: it is safe (REQ-001) [names no code]", asked)
         self.assertEqual(asked.count("[names no"), 2)
         self.edit("notes.py", CODE, yes=True)  # it is said, and it holds nothing
 

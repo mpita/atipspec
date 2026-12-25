@@ -17,7 +17,7 @@ from .context import Budget, context
 from .coordinator import begin, coordinate, finish
 from .graph import find, impact, resolve, walk
 from .index import refresh
-from .lifecycle import cancel, checkpoint, external_changes, restore
+from .lifecycle import cancel, checkpoint, entitle, external_changes, restore
 from .records import check_evidence, handoff, locate, project_evidence, resume, verify
 from .store import (
     CorruptIndex,
@@ -66,6 +66,7 @@ OPERATIONS = {
     "handoff": ("state", ("cli", "mcp"), True, True),
     "resume": ("state", ("cli", "mcp"), True, True),
     "cancel": ("state", ("cli",), True, True),
+    "title": ("state", ("cli",), False, True),
     **dict.fromkeys(("approve", "reject", "changes", "redirect"), ("approval", ("cli",), False, True)),
     **dict.fromkeys(("scope", "reopen"), ("approval", ("cli",), True, True)),
 }
@@ -191,7 +192,7 @@ def dispatch(ws: Workspace, command: str, **args):
 
 
 # Operations that are one function of the engine.
-PLAIN = {"examine": specs.review, "checkpoint": checkpoint, "cancel": cancel, "begin": begin, "search": find,
+PLAIN = {"examine": specs.review, "checkpoint": checkpoint, "cancel": cancel, "title": entitle, "begin": begin, "search": find,
          "context": context, "task": coordinate}
 READS = {"tasks": tasks, "agents": agents, "approvals": approvals.listing, "events": events}
 
@@ -232,6 +233,8 @@ def _operation(db, ws, command, args):
         found = walk(db, start, **args)
         if args.get("direction", "out") != "out":
             found.update(impact(db, ws, start, **{k: args[k] for k in ("depth", "relation", "history") if k in args}))
+            if start.startswith("file:"):
+                found["criteria"] = specs.naming_file(db, ws, start.partition("#")[0])
         return found
     if command == "handoff":
         state = args.pop("state")

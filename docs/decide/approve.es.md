@@ -9,7 +9,7 @@ Tu respuesta queda registrada con lo que aprobaste. Es un registro, no una firma
 <p class="you"><b>Tú</b> Sí, apruébalo.</p>
 </div>
 
-Di que estás de acuerdo. El asistente ejecuta exactamente una orden, sola, y tu cliente te pregunta; solo cuenta tu respuesta a ese diálogo. Claude Code muestra la pregunta entera; Codex la muestra como mensaje y luego pregunta por la orden.
+Di que estás de acuerdo. El asistente ejecuta exactamente una orden, sola, y tu cliente te pregunta; solo cuenta tu respuesta a ese diálogo. Claude Code muestra sus primeras diez líneas, más o menos, que dicen cuántos criterios son nuevos, cambian o se quitan y empiezan por ellos, y `atipspec task show` la da entera; Codex la muestra como mensaje y luego pregunta por la orden.
 
 ```bash
 atipspec approve 8c4c7ffbff78

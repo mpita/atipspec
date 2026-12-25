@@ -19,6 +19,7 @@ from .specs import SPEC, only
 from .store import Told, bounded, bounded_command, connect, get, put, view_line
 from .tracking import call_digest, downloaded, session_id, unpacking
 from .index import raise_error
+from .naming import unpasted
 from .workspace import Workspace, local, require
 
 STAGES = {
@@ -359,7 +360,7 @@ def _forward(ws, name, event, payload):
         require(isinstance(prompt, str), "Missing objective")
         # Only the bounded, redacted first line. Never open transcript_path or store conversation fields.
         # How many lines were left out is kept, so that a handoff can say the request is incomplete.
-        first, *rest = prompt.strip().split("\n")
+        first, *rest = unpasted(prompt).split("\n")
         options["goal"] = bounded(first)
         options["omitted"] = sum(bool(line.strip()) for line in rest)
         if isinstance(correlation, str) and correlation:
@@ -392,7 +393,7 @@ def _forward(ws, name, event, payload):
         key = approving(args.get("command") or args.get("cmd")) if tool in SHELLS and tool != "Monitor" and not (
             args.get("run_in_background")) else None
         if key is not None:
-            options.update(approving=key, no_tdd="--no-tdd" in line, line=" ".join(line.split()), **_channel(ws, name, payload))
+            options.update(approving=key, no_tdd="--no-tdd" in line, seen="--seen" in line, line=" ".join(line.split()), **_channel(ws, name, payload))
             if isinstance(correlation, str) and correlation:
                 options["call"] = digest(canonical({"session": session, "call": correlation}))[:32]
             if name == "codex" and event == "PostToolUse":
@@ -453,6 +454,7 @@ NEXT = {
 }
 
 
+ANSWER = re.compile(r"\batipspec\s[^\n]*\bapprove\b")
 # Clients take up to 10,000 characters from a hook.
 LONGEST_TEXT = 9000
 
@@ -477,6 +479,9 @@ def handle_hook(ws: Workspace, name: str, payload: dict):
         result = _forward(ws, name, event, payload)
         denied = result["blocked"]
         reason = explain(_lines(result.get("reason") or "Workspace policy blocked the action."), result.get("resolve"))
+        if reason.startswith("forbidden") and ANSWER.search(str((payload.get("tool_input") or {}).get("command"))):
+            reason = ("forbidden: only `atipspec approve` or `atipspec approve ID` runs from here, alone on its line and after their "
+                      "yes in the chat. Any other way to answer is theirs, in their terminal.")
         if reason.startswith("unindexed-scope") and SETTINGS.search(str(payload.get("tool_input"))):
             reason = "AtipSpec settings: a person edits this file."
         text = result.get("text", "")
