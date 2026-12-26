@@ -9,15 +9,16 @@ Acrescente estas chaves a `.atipspec/workspace.json`; não substitua o que o `in
 ```json
 {
   "approvals": "risk",
-  "tdd": true
+  "tdd": true,
+  "allow_untested": true
 }
 ```
 
-`approvals`: `"risk"` (padrão) ou `"all"`. `tdd`: `true` (padrão) ou `false`. O assistente não pode editar esse arquivo sozinho. Todas as chaves: [referência de configuração](reference/configuration.md#atipspecworkspacejson).
+`approvals`: `"risk"` (padrão) ou `"all"`. `tdd`: `true` (padrão) ou `false`. `allow_untested`: `true` (padrão), uma pessoa pode aceitar que um trabalho [termine sem testes](quality/tests.md#without), ou `false`, ninguém pode. O assistente não pode editar esse arquivo sozinho. Todas as chaves: [referência de configuração](reference/configuration.md#atipspecworkspacejson).
 
 ## Só na sua máquina
 
-`.atipspec/local.json` nunca vai para o Git. Diz onde ficam os seus repositórios e guarda as suas preferências de orçamento, que só podem endurecer os limites da equipe. Não pode mudar `approvals`, `tdd` nem as regras.
+`.atipspec/local.json` nunca vai para o Git. Diz onde ficam os seus repositórios e guarda as suas preferências de orçamento, que só podem endurecer os limites da equipe. Não pode mudar `approvals`, `tdd`, `allow_untested` nem as regras.
 
 ## Idioma
 

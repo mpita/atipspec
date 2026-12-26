@@ -15,6 +15,7 @@ import re
 from contextlib import suppress
 from uuid import uuid4
 
+from .. import __version__
 from ..errors import AtipSpecError
 from ..legacy import LegacyConfigUnreadable, LegacyTrustRequired
 from ..trust import canonical, date_time, digest, read_regular, timestamp
@@ -23,10 +24,11 @@ from .context import Budget, context, summary
 from .coordinator import (LOOSE, NOTHING_LEFT, access_profiles, as_it_is, begin, claim_changes, coordinate, keep_loose, left_outside,
                           loose_changes, test_baseline, unrelated_changes, unsettled)
 from .graph import project_map
-from .index import refresh
+from .pieces import update
+from .index import catch_up, complete, refresh
 from .policy import DECLARED, PREPARE, PROCEED, Told, assessment
 from .records import check_evidence, seal, started, unseal
-from .store import bounded, clean_text, connect, emit, event_scope, get, put, transaction, with_omitted
+from .store import bounded, clean_text, connect, emit, event_scope, get, put, transaction
 from .workspace import Workspace, identifier, local, require
 
 
@@ -980,6 +982,21 @@ def _hint(db, ws, provider, session, goal):
     return "AtipSpec context for this request:" + "".join(parts) if parts else ""
 
 
+def _outdated(ws, provider):
+    """What the assistant tells the person, once in a session, when the files of the project and the program are not of a kind."""
+    from .integrations import behind
+
+    with suppress(OSError, ValueError, AtipSpecError):
+        earlier, later = behind(ws, provider)
+        if later:
+            return (f"\nTell the person, in one sentence: a teammate set up this project with AtipSpec {later}, and theirs is {__version__}. "
+                    f"To update it: {update(later)}")
+        if earlier:
+            return (f"\nTell the person, in one sentence: this project has instructions of an earlier AtipSpec ({', '.join(earlier)}). "
+                    "If they agree, run exactly: atipspec init. It changes nothing that they wrote.")
+    return ""
+
+
 def _session_started(db, ws, provider, session, task):
     emit(db, "session.started", session=session, confidence="OBSERVED")
     pending = [
@@ -989,6 +1006,7 @@ def _session_started(db, ws, provider, session, task):
     ]
     packet = context(db, ws, "Workspace constraints", budget=ws.config["tokens"], minimal=True)
     text = f"AtipSpec workspace {ws.config['id']}." + _coverage_note(packet)
+    text += _outdated(ws, provider)
     if pending:
         text += " Open tasks: " + "; ".join(pending) + ". To go on with one: atipspec resume ID."
     if packet["mandatory_complete"]:
@@ -1010,11 +1028,13 @@ def _feedback(task):
 
 
 def _turn_started(db, ws, provider, session, task, goal, extra):
-    tracking.open_turn(db, provider, session, task, with_omitted(goal, extra.get("omitted")), extra.get("turn"))
+    tracking.open_turn(db, provider, session, task, extra.get("asked") or goal, extra.get("turn"))
     if not task:
         return _response(None, _hint(db, ws, provider, session, goal))
     task["turns"] = task.get("turns", 0) + 1
     text = _feedback(task)
+    if task.pop("_left_asking", None):
+        text += "\nWhat you changed before is not checked yet. Once the work is done: atipspec finish"
     with tracking.scope(task):
         _continue(db, task)
         if task.get("phase") == "resumed" and task["status"] == "in_progress":
@@ -1054,7 +1074,7 @@ def _part(text, limit, where):
 
 def _asked(requests, where, limit=1500):
     """The requests, numbered: always the first and the latest whole, and before that one those that fit."""
-    first, *rest = [f"  {n}. {text}" for n, text in enumerate(requests, 1)]
+    first, *rest = [f"  {n}. " + _part(text, 4000, where).replace("\n", "\n     ") for n, text in enumerate(requests, 1)]
     kept = rest[-1:]
     while len(kept) < len(rest) and len(first) + sum(map(len, rest[-len(kept) - 1:])) <= limit:
         kept = rest[-len(kept) - 1:]
@@ -1069,7 +1089,7 @@ def _handoff(db, task):
     where, origin = f"atipspec task show {task['id'][:12]} --json", task.get("resumed_from") or "a previous session"
     question, step = approvals.pending(task), tracking.next_step(task)[0]
     asked = [line for n, line in enumerate(approvals.question(question).splitlines()) if not n or line.startswith((
-        "Open", "Proposed", "Risk", "Why"))] if question else []
+        "Tests", "Open", "Proposed", "Risk", "Why"))] if question else []
     pending, unknown = task.get("pending") or ["verify"], task.get("unattributed_changes")
     agreed = {ref.split(":", 2)[2]: its.get("criteria", {}) for ref, its in (task.get("_agreed") or {}).items()}
     checks = ["  " + _said(f"{c['name']} {c['status']}: {c.get('detail')}", 300) for c in tracking.unmet(task)]
@@ -1124,7 +1144,12 @@ def _claim_calls(db, ws, task):
     tracking.unwatch(task)
 
 
-def _turn_completed(db, ws, provider, session, task):
+LEFT_UNCHECKED = "AtipSpec: this work is not checked yet. Ask your assistant to finish it."
+
+
+def _turn_completed(db, ws, provider, session, task, *, again=False, asking=False):
+    """``again``: the client says that this response already went on because of this hook. ``asking``: it ends with a question
+    for the person, that is all they need to see."""
     tracking.close_turn(db, provider, session, "completed", task)
     for request, _, places in tracking.unpacking(db, provider, session):
         tracking.unpacking(db, provider, session, request)  # it never said that it ended: a download that failed, if nothing is there
@@ -1132,7 +1157,7 @@ def _turn_completed(db, ws, provider, session, task):
         tracking.downloaded(db, provider, session, failed={os.path.basename(p) for p in places} - {"", *there})
     if not task:
         return _response(None)
-    notice = ""
+    notice, go_on = "", False
     withdraw(db, ws, task)  # the call that a person was asked about did not run
     with tracking.scope(task):
         _claim_calls(db, ws, task)
@@ -1143,14 +1168,19 @@ def _turn_completed(db, ws, provider, session, task):
             # An attempted edit the client did not perform (for example a declined permission) is no change.
             if task["changed"]:
                 # Said once, and not when a finish has just said what these same files wait for.
-                news = (task["status"] != "implemented" and not task.get("_notified")
-                        and task.get("_finished") != tracking.content(current, task["changed"]))
-                task["_notified"] = bool(news or task.get("_notified"))
+                what = tracking.content(current, task["changed"])
+                unchecked = task.get("_finished") != what
+                news = task["status"] != "implemented" and task.get("_notified") != what and unchecked and not asking
+                task["_notified"] = what if news else task.get("_notified")
+                task["_left_asking"] = unchecked and asking  # it may be a courtesy: the assistant is told with the next message
+                page = specs.pending(task) and specs.only(task["changed"])
+                if news and page:
+                    notice = "AtipSpec: the specification waits for you to agree it. Nothing else is needed now."
+                elif news and not again:
+                    task["_told_to_check"] = go_on = True
+                elif news or again and unchecked and not page and not asking and task.pop("_told_to_check", None):
+                    notice = LEFT_UNCHECKED
                 tracking.set_status(db, task, "implemented", phase="verify-pending")
-                if news:
-                    notice = ("AtipSpec: the specification waits for you to agree it. Nothing else is needed now."
-                              if specs.pending(task) and specs.only(task["changed"]) else
-                              "AtipSpec: this work is not checked yet. Ask your assistant to finish it.")
             elif task["automatic"] and not (task["files"] or task.get("_specs")):
                 # It was opened to ask about an action, that ran or did not, and changed nothing here.
                 tracking.set_status(db, task, "cancelled", reason="nothing changed here", topic="task.cancelled")
@@ -1161,8 +1191,10 @@ def _turn_completed(db, ws, provider, session, task):
             else:
                 tracking.set_status(db, task, "waiting_input")
         else:
+            if again and not asking and task["status"] == "implemented" and task.pop("_told_to_check", None):
+                notice = LEFT_UNCHECKED
             tracking.persist(db, task)
-    return _response(task, notice=notice)
+    return {**_response(task, notice=notice), "go_on": go_on}
 
 
 def _interrupted(db, ws, provider, session, task, *, end=False, end_reason=None):
@@ -1219,12 +1251,18 @@ def _approving(db, ws, provider, session, stage, extra):
                 return _response(task, f"The person approved task {task['id'][:12]} in the client's prompt. "
                                        + ("Resume it to go on." if tracking.paused(task) else "Go on."))
         return _response(None, "Nothing was approved: AtipSpec did not ask the person about this call.")
-    option = "--seen" if extra.get("seen") else "--no-tdd" if extra.get("no_tdd") else ""
-    if option:
+    if option := extra.get("option"):
         task = tracking.session_task(db, provider, session)
         if not task or not task["id"].startswith(key or ""):
-            return _response(None, reason=f"Name the task of this session: atipspec approve {option} ID")
-    if option == "--seen":
+            why = ' "WHY"' * (option == "--no-tests")
+            return _response(None, reason=f"Name the task of this session: atipspec approve {option}{why} ID")
+    if option == "--no-tests":
+        refresh(db, ws)
+        try:
+            approvals.ask_untested(db, ws, task, extra["why"])
+        except AtipSpecError as exc:
+            return _response(task, reason=str(exc))
+    elif option == "--seen":
         withdraw(db, ws, task)
         try:
             approvals.ask_seen(task, *specs.manual(db, ws, task))
@@ -1296,15 +1334,19 @@ def _rule_asks(db, provider, session, extra, key, short):
     if not since or extra.get("rules_changed", since) >= since:
         return "The rule that makes this client ask was installed after this session started. Start a new session."
     asked = get(db, ASKED, [])
-    if [provider, session, extra.get("line")] in asked:
+
+    def said(line):  # never the line: a reason can hold a secret
+        return [provider, session, digest(line.encode())]
+
+    if said(extra["line"]) in asked:
         # Each spelling of the ID is another command for the client.
-        option = "--seen" if extra.get("seen") else "--no-tdd" if extra.get("no_tdd") else ""
-        forms = (f"atipspec approve {option}",) if option else ("atipspec approve", "atipspec task approve")
+        same = re.sub(r" [0-9a-f]{6,64}$", "", extra["line"])
+        forms = (same,) if extra.get("option") else ("atipspec approve", "atipspec task approve")
         fresh = next((line for size in range(len(short), len(key) + 1) for form in forms
-                      if [provider, session, line := f"{form} {key[:size]}"] not in asked), None)
+                      if said(line := f"{form} {key[:size]}") not in asked), None)
         return "This same command already asked once in this session, and the client may remember the answer." + (
             f" Run exactly: {fresh}\nOr:" if fresh else "")
-    put(db, ASKED, [*asked[-199:], [provider, session, extra.get("line")]])
+    put(db, ASKED, [*asked[-199:], said(extra["line"])])
     return None
 
 
@@ -1358,7 +1400,7 @@ def _dispatch(db, ws, provider, session, stage, goal, files, action, factors, ex
                 tracking.announce(db, provider, session, extra["request"])
         task = tracking.session_task(db, provider, session) or task
     elif stage == "turn.completed":
-        result = _turn_completed(db, ws, provider, session, task)
+        result = _turn_completed(db, ws, provider, session, task, again=extra.get("again"), asking=extra.get("asking"))
     elif stage in ("turn.interrupted", "session.disconnected"):
         result = _interrupted(
             db, ws, provider, session, task, end=stage == "session.disconnected", end_reason=extra.get("end_reason")
@@ -1423,6 +1465,21 @@ def _needs_refresh(stage, action, extra, task, loose):
     return True
 
 
+# Of the 30 seconds that a hook has, those for a project that this version did not read yet. The rest is for the next one.
+READING = 15
+NOT_READ = "AtipSpec is reading this project ({} files to go), and goes on each time you call it. Repeat the same action."
+
+
+def _ready(db, ws, stage, needed):
+    """Whether what is about to be decided can rest on the index. Reading a large project goes on here, for a while."""
+    if not needed or complete(db):
+        return True
+    left = catch_up(db, ws, READING)[1] if stage in ("session.started", "turn.started", "pre_action", "post_action") else 1
+    if left and stage in ("session.started", "pre_action"):
+        raise Told(NOT_READ.format(left))
+    return not left
+
+
 def handle_event(
     ws: Workspace, name, stage, session, goal="", files=(), action="edit", factors=(), event_id=None, **extra
 ):
@@ -1431,12 +1488,22 @@ def handle_event(
     require(isinstance(session, str) and session, "Session ID required")
     session = tracking.session_id(session)
     key = event_id and digest(canonical({"provider": name, "session": session, "stage": stage, "event_id": event_id}))
-    with event_scope(source="hook", provider=name, session=session), connect(ws) as db, transaction(db, write=True):
+    def needed(task):
+        return _needs_refresh(stage, action, extra, task, get(db, LOOSE))
+
+    with event_scope(source="hook", provider=name, session=session), connect(ws) as db:
+        ready = _ready(db, ws, stage, needed(tracking.session_task(db, name, session)))
+        if not ready and stage != "turn.started":  # the request is kept, also before there is an index
+            return _response(None)
+        return _handle(db, ws, name, session, stage, goal, files, action, factors, key, ready, needed, extra)
+
+
+def _handle(db, ws, name, session, stage, goal, files, action, factors, key, ready, needed, extra):
+    with transaction(db, write=True):
         current = tracking.session_task(db, name, session)
-        if _needs_refresh(stage, action, extra, current, get(db, LOOSE)) and (
-                stage != "turn.started" or get(db, "snapshot")):  # the request is kept, also before there is an index
+        if ready and needed(current):
             with tracking.scope(current) if current else event_scope():
-                refresh(db, ws, waited=True)
+                refresh(db, ws)
         signature = active = None
         if key and stage == "pre_action":
             active = tracking.session_task(db, name, session)
@@ -1467,7 +1534,7 @@ def handle_event(
             # Never persist injected context or raw requests in the idempotency ledger.
             db.execute(
                 "INSERT INTO receipts VALUES(?,?,?)",
-                (key, json.dumps({**result, "text": "", "notice": "", "_signature": signature}), timestamp()),
+                (key, json.dumps({**result, "text": "", "notice": "", "go_on": False, "_signature": signature}), timestamp()),
             )
             db.execute(
                 "DELETE FROM receipts WHERE rowid<=(SELECT max(rowid) FROM receipts)-?",

@@ -232,7 +232,6 @@ def _workspace(db, ws):
             for name, spec in ws.repos.items()
             for dep in spec.get("depends", [])
         ],
-        "migrated": get(db, "migrated_operational_state"),
     }
 
 

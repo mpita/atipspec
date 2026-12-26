@@ -24,6 +24,7 @@ Specifications and settings go to Git; tasks and the code map stay on your machi
 | `.atipspec/workspace.json` | repositories, rules, `approvals`, `tdd` | yes |
 | `.atipspec/local.json` | where repositories are for you | no |
 | `.atipspec/state.db`, `.atipspec/state/` | tasks, requests, approvals, checkpoints, evidence | no |
+| `.atipspec/state/copies/` | copies of your tasks, made before an update changes their form | no |
 | `.atipspec/index.db` | the code map, rebuildable | no |
 | `.atipspec/tmp/` | test reports and review packets | no |
 | `CLAUDE.md`, `AGENTS.md` | a short block | yes |
@@ -31,4 +32,4 @@ Specifications and settings go to Git; tasks and the code map stay on your machi
 
 ## Rebuild or delete
 
-`index.db` can be rebuilt with `atipspec index --rebuild`. Deleting `state.db` or `state/` loses your tasks and approvals.
+`index.db` holds only what can be read again: AtipSpec updates it by itself, and you can delete it at any time. Deleting `state.db` or `state/` loses your tasks and approvals. An update that changes `state.db` [makes a copy first](compatibility.md#copies).

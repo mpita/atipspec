@@ -1,5 +1,62 @@
 # Release history
 
+## 1.0.0rc1 — Ready to evolve
+
+Candidate of the first stable version. It fixes what stood between daily work and a promise of
+[compatibility](docs/reference/compatibility.md): updates, tests that depend on the change, and checks that a company can use. It was
+tested with simulated clients; it has to be used with the real Claude Code and Codex before 1.0.0.
+
+**To update:** install it, and run `atipspec init` in each project (in a guided one, `atipspec install --update`). Projects of 0.3.1 and of the
+0.5.0 candidates go on with their tasks, decisions and memory.
+
+### What is tested, and who decides
+
+- **More risk no longer asks for less.** A change of high risk ended with a yes and without a test, while one of moderate risk needed
+  them, and touching one riskier file took the need away from the whole task. Now what is checked depends on what changes, and who decides on
+  the risk. Code and dependencies need tests; infrastructure, SQL and pipelines do not, and the question says that no test covers them.
+- **What you are asked says what was tested**, in its second line, also when nothing was.
+- **Only you can end work without tests, and you say why:** `atipspec approve --no-tests "WHY"`. It is one question with that of the risk. It
+  is recorded as accepted, never as passed; it is asked again if the code changes, and a test that fails is never accepted. Before, moderate work without tests
+  could only be cancelled.
+- **A project or a company can forbid it** with `allow_untested: false`, for everything or in a rule for some paths.
+
+### Updating
+
+- **The index looks after itself.** It is read again when a version reads files in another way, and only then: nobody has to remember it, and a
+  version that changes texts reads nothing. 0.5.0rc3 did not see the `.mjs`, `.cjs`, `.mts` and `.cts` of a project with an older index, nor a
+  contract in YAML after installing its reader.
+- **A large project is not stopped.** With more than 3,000 files, after an update every change was refused with "no index here yet". Now it is read in short
+  turns, by itself, and other sessions work meanwhile.
+- **The index can really be deleted.** It held what a command found before it ran, among other things: without it, a weakened test was not noticed.
+- **Your tasks are copied before their file is updated.** The copy is checked, an update that stops half way changes nothing, and
+  `atipspec workspace restore` puts a copy back.
+- **`init` gives the same result in every clone.** A teammate's clone kept the old skill and said that it was not from AtipSpec. What you edited stays, and what a
+  later version wrote is not taken back. `disconnect` works in a clone too, and names what stays.
+- **You are told when a project is behind**, once in a session, by your assistant. A setting of a later version says so, instead of asking you to correct it.
+- **Each record says which version made it.**
+
+### Companies
+
+- **`atipspec verify --report` checks the agreed criteria in any pipeline**, with your own test results: a missing, skipped, old, incomplete or ambiguous one is not
+  proven, nor does another test with the same name. It answers by exit code and in JSON. It said `passed` although a criterion named a test that did not exist.
+  **Breaking for scripts:** without a delivery it prints a summary; add `--json` for the record.
+- New pages: [AtipSpec in a company](docs/company.md) and [compatibility](docs/reference/compatibility.md).
+
+### You only talk
+
+- **All you asked for goes with the work.** Of a request of several lines only the first one was kept, and whoever went on had to ask you again. It is kept
+  whole, up to 12,000 characters, on your machine and without its secrets.
+- **Nobody has to ask for the check.** When a response ends with changes that nobody checked, AtipSpec tells the assistant, once. You are told only if it
+  did not, and not when it ends with a question for you.
+- **What was left is said at the end.** What a checkpoint left pending disappeared when the work ended.
+- **After a no, the work goes on.** If you ask for a test instead of ending without one, the assistant can write it at once.
+- **You are not told of what passes by itself**, such as another command that has the database.
+
+### Removed
+
+- What was only for development builds that were never published: their index, their instructions and the hooks with `--root`. If one left an
+  index, it is kept in `.atipspec/tmp/`.
+
 ## 0.5.0rc3 — You can change your mind
 
 Release candidate. What a simulation of daily use found in 0.5.0rc2: a person who says no or changes their mind, and an assistant that

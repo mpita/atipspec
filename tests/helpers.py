@@ -15,6 +15,7 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+from uuid import uuid4
 
 from atipspec.accept import AGENT_MARKERS, approval_code, contract_code
 from atipspec.cli import main
@@ -50,6 +51,14 @@ def python_command(code: str) -> str:
     path = SUPPORT / f"script-{hashlib.sha256(code.encode('utf-8')).hexdigest()[:16]}.py"
     path.write_text(code, encoding="utf-8")
     return f'python3 "{path}"'
+
+
+def passing(root: Path) -> str:
+    """A report of tests that passed now, for work whose tests are not what is looked at. Returns its path in the project."""
+    report = root / ".atipspec/tmp/passing.xml"
+    report.parent.mkdir(parents=True, exist_ok=True)
+    report.write_text(f"<testsuite><testcase name='test_it'/></testsuite><!-- {uuid4()} -->", encoding="utf-8")
+    return ".atipspec/tmp/passing.xml"
 
 
 def junit_command(xml: str, age: int = 0) -> str:

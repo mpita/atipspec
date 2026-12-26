@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from tests.test_everyday_projects import APP, PUSH, Projects
+from tests.helpers import passing
 
 # What a yes to PUSH says nothing about.
 OTHERS = ("git push --force origin main", "git push origin main --force-with-lease", "git push origin --delete main", "git push --mirror",
@@ -77,7 +78,7 @@ class Exact(Projects):
         self.start("plain", "claude")
         key = self.command("begin", goal="Publish", files=["file:root:app.py"], factors=["security"], client="claude", session="claude-1")["task_id"]
         self.assertIsNone(self.change("app.py", APP + "# more\n"))
-        self.command("finish", key=key)
+        self.command("finish", key=key, reports=[passing(self.root)])
         with patch("atipspec.harness.approvals.agent_marker", return_value=None):
             self.command("approve", key=key, interactive=True, approver="alice")
         self.asked = []

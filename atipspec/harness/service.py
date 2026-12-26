@@ -16,7 +16,7 @@ from .clients import describe
 from .context import Budget, context
 from .coordinator import begin, coordinate, finish
 from .graph import find, impact, resolve, walk
-from .index import refresh
+from .index import complete, refresh
 from .lifecycle import cancel, checkpoint, entitle, external_changes, restore, take_back
 from .records import check_evidence, handoff, locate, project_evidence, resume, verify
 from .store import (
@@ -189,6 +189,8 @@ def dispatch(ws: Workspace, command: str, **args):
             project_evidence(db, args["key"], record, ws=ws)
             return record
         with transaction(db, write=write):
+            if fresh and not complete(db):  # another session began to read it all again since then: nobody answers from a part
+                refresh(db, ws)
             return _operation(db, ws, command, args)
 
 

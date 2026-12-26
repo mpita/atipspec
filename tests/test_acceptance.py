@@ -11,7 +11,6 @@ import json
 import os
 import sqlite3
 import tempfile
-from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
@@ -21,9 +20,10 @@ from atipspec.harness.effects import classify_shell, classify_tool
 from atipspec.harness.hooks import handle_hook
 from atipspec.harness.lifecycle import handle_event
 from atipspec.harness.service import OPERATIONS, execute
-from atipspec.harness.store import LEGACY_INDEX, CorruptState, connect
+from atipspec.harness.store import CorruptState
 from atipspec.harness.workspace import Workspace
 from tests.test_workspace import Fixture
+from tests.helpers import passing
 
 
 def open_connections_to(path):
@@ -157,22 +157,6 @@ class StateTests(Hooks):
             raise AtipSpecError(blocked["workflow"]["reason"])
         self.assertEqual(self.command("show", key=packet["task_id"])["status"], "in_progress")
 
-    def test_at60_legacy_index_with_operational_tables_migrates(self):
-        legacy = self.root / ".atipspec/index.db"
-        with closing(sqlite3.connect(legacy)) as db:
-            db.executescript("".join(LEGACY_INDEX) + "PRAGMA user_version=3;")
-            body = (
-                '{"id":"a1","status":"active","execution":null,"session":"s","provider":"cli","goal":"Old",'
-                '"risk":"LOW","created":"2026-12-01T00:00:00Z","usage":{"seconds":0},"_started":"2026-12-01T00:00:00Z"}'
-            )
-            db.execute("INSERT INTO tasks VALUES('a1',NULL,'s','cli','active','2026-12-01T00:00:00Z',1,?)", (body,))
-            db.commit()
-        (task,) = self.command("tasks")
-        self.assertEqual((task["id"], task["status"]), ("a1", "in_progress"))
-        with connect(self.ws) as db:
-            tables = {r[0] for r in db.execute("SELECT name FROM main.sqlite_master WHERE type='table'")}
-        self.assertNotIn("tasks", tables)
-
 
 class LifecycleTests(Hooks):
     def test_at36_four_prompts_of_one_task_are_turns_not_tasks(self):
@@ -210,7 +194,7 @@ class LifecycleTests(Hooks):
         task = self.command("show", key=started["task_id"])
         self.assertEqual(task["status"], "implemented")
         self.assertIsNone(task["evidence"])
-        self.assertIn("finish", stop["systemMessage"])
+        self.assertIn("finish", stop["reason"])
         self.assertEqual(self.hook("Stop"), {})  # informed once, never forced to continue
         self.send("turn.started", goal="Explain it")
         self.send("turn.completed")
@@ -564,12 +548,12 @@ class ReviewFlowTests(Hooks):
         task = self.command("show", key=started["task_id"])
         self.assertEqual((task["risk"], task["mode"]), ("HIGH", "CRITICAL"))
         self.assertIn("decision-before-integration", task["workflow"])
-        receipt = self.command("finish", key=task["execution"])
+        receipt = self.command("finish", key=task["execution"], reports=[passing(self.root)])
         self.assertNotEqual(receipt["result"], "passed")
         waiting = self.command("show", key=task["id"])
         self.assertEqual((waiting["status"], waiting["approval"]["action"]), ("waiting_approval", "integrate"))
         self.person("approve", key=task["id"], approver="reviewer")
-        receipt = self.command("finish", key=task["execution"])
+        receipt = self.command("finish", key=task["execution"], reports=[passing(self.root)])
         self.assertEqual(receipt["result"], "passed", receipt["failures"])
         risk = next(c for c in receipt["quality"] if c["name"] == "risk")
         self.assertIn("approved for integration by reviewer", risk["detail"])

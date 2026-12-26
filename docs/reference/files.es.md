@@ -24,6 +24,7 @@ Las especificaciones y los ajustes van a Git; las tareas y el mapa del código s
 | `.atipspec/workspace.json` | repositorios, reglas, `approvals`, `tdd` | sí |
 | `.atipspec/local.json` | dónde están tus repositorios | no |
 | `.atipspec/state.db`, `.atipspec/state/` | tareas, peticiones, aprobaciones, puntos de control, evidencias | no |
+| `.atipspec/state/copies/` | copias de tus tareas, hechas antes de que una actualización cambie su forma | no |
 | `.atipspec/index.db` | el mapa del código, reconstruible | no |
 | `.atipspec/tmp/` | informes de pruebas y paquetes de revisión | no |
 | `CLAUDE.md`, `AGENTS.md` | un bloque corto | sí |
@@ -31,4 +32,4 @@ Las especificaciones y los ajustes van a Git; las tareas y el mapa del código s
 
 ## Reconstruir o borrar
 
-`index.db` se reconstruye con `atipspec index --rebuild`. Borrar `state.db` o `state/` pierde tus tareas y aprobaciones.
+`index.db` solo contiene lo que se puede volver a leer: AtipSpec lo actualiza solo, y puedes borrarlo en cualquier momento. Borrar `state.db` o `state/` pierde tus tareas y aprobaciones. Una actualización que cambia `state.db` [hace antes una copia](compatibility.md#copies).

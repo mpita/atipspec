@@ -19,9 +19,10 @@ from atipspec.harness.workspace import Workspace
 from tests import test_daily_flow as daily
 from tests import test_setup
 from tests.test_stabilization import Clients
+from tests.helpers import passing
 
 LONG = "Rename every label of the interface and keep the behaviour " * 40
-SIZES = {"tasks": 1500, "status": 1500, "show": 1200, "receipt": 800}
+SIZES = {"tasks": 1500, "status": 1500, "show": 1200, "receipt": 900}
 
 
 class Piped(Clients):
@@ -339,7 +340,7 @@ class NextStepByState(Steps):
         for n, (verb, after) in enumerate((("approve", "ready"), ("changes", "ready"), ("reject", "blocked"))):
             task = self.started(f"Rotate the login permissions {n}", f"auth/permissions{n}.py")
             self.write(f"auth/permissions{n}.py", "ROLES = ['admin']\n")
-            text = self.cli("finish", task["execution"], code=(1, 2))
+            text = self.cli("finish", task["execution"], "--report", passing(self.root), code=(1, 2))
             self.assertEqual(self.status(task), "waiting_approval", text)
             for output in (text, self.shown(task)):
                 offered = {argv[argv[0] == "task"]: argv for argv in self.steps(output)}
@@ -473,7 +474,7 @@ class StepsThatKeepWork(Steps):
         """A HIGH task whose change waits for a person."""
         task = self.started("Rotate the login permissions", "auth/permissions.py")
         self.write("auth/permissions.py", "ROLES = ['admin']\n")
-        self.finished(task)
+        self.finished(task, "--report", passing(self.root))
         self.assertEqual(self.full(task)["status"], "waiting_approval")
         return task
 
@@ -560,7 +561,7 @@ class StepsThatKeepWork(Steps):
         self.hook("PreToolUse", "claude-1", **call)
         self.write("auth/permissions.py", "ROLES = ['admin']\n")
         (task,) = self.tasks()
-        self.finished(task)
+        self.finished(task, "--report", passing(self.root))
         self.cli("task", "reject", task["id"], person=True)
         self.hook("PostToolUse", "claude-1", **call)
         self.assertEqual(self.full(task)["status"], "blocked")
@@ -616,7 +617,7 @@ class StepsThatKeepWork(Steps):
         self.assertEqual(set(self.same(done, other)), {"approve", "changes", "reject"}, done)
         self.cli("task", "reject", other["id"], person=True)
         self.configure(retention=901)
-        done = self.finished(other)
+        done = self.finished(other, "--report", passing(self.root))
         self.assertEqual(set(self.same(done, other)), {"reopen", "cancel"}, done)
 
 
@@ -700,7 +701,7 @@ class WhatTheAssistantRuns(Steps):
     def test_what_waits_for_a_person_goes_first_when_somebody_goes_on(self):
         task = self.started("Rotate the login permissions", "auth/permissions.py")
         self.write("auth/permissions.py", "ROLES = ['admin']\n")
-        self.cli("finish", task["execution"], code=(1, 2))
+        self.cli("finish", task["execution"], "--report", passing(self.root), code=(1, 2))
         self.command("checkpoint", key=task["id"])
         text = self.brief("resume", most=2000, lines=20)
         self.assertRegex(text.splitlines()[-1], f"^Before anything else: a person, .*: atipspec approve {task['id'][:12]}$")
@@ -716,7 +717,8 @@ class WhatTheAssistantRuns(Steps):
         key = self.tasks()[0]["id"][:12]
         text = self.brief("resume", most=6500, lines=20)
         requests = self.whole("task", "show", key)["requests"]
-        self.assertIn(f"\n  1. {requests[0]}\n  [8 more requests are not shown here: atipspec task show {key} --json]\n  10. {requests[9]}\n", text)
+        where = f"atipspec task show {key} --json"
+        self.assertIn(f"\n  1. {requests[0]}\n  [8 more requests are not shown here: {where}]\n  10. {requests[9]}\n", text)
         self.assertRegex(text, rf"Changed so far: .* \+\d+ more in atipspec task show {key} --json\n")
 
     def test_a_pause_names_the_changes_of_an_unknown_author(self):
@@ -809,13 +811,13 @@ class WhatTheAssistantRuns(Steps):
     def test_json_keeps_every_field_of_the_record(self):
         task = self.half_done()
         for argv, fields in (
-            (("checkpoint",), {"id", "path", "schema", "kind", "workspace", "task", "snapshot", "revisions", "scope", "at", "factors", "original"}),
+            (("checkpoint",), {"id", "path", "schema", "atipspec", "kind", "workspace", "task", "snapshot", "revisions", "scope", "at", "factors", "original"}),
             (("resume",), {"id", "task_id", "execution", "session", "provider", "goal", "requests", "status", "reason", "context", "completed",
                            "changes", "pending", "pending_declared", "decisions", "constraints", "verifications_pending", "external_changes",
                            "evidence_stale", "approvals_revoked", "authorization_verified", "next"}),
             (("index",), {"snapshot", "coverage", "limits", "issues", "added", "modified", "removed", "renames", "invalidated", "files", "fts5"}),
             (("connect", "claude", "--check"), {"client", "scope", "available", "version", "states", "limitations", "configured", "ok", "changes",
-                                                "conflicts", "reasons", "kept", "links", "applied", "skill", "hooks_configured", "upgraded",
+                                                "conflicts", "reasons", "kept", "links", "applied", "skill", "hooks_configured", "upgraded", "later",
                                                 "foreign", "events", "mode"}),
             (("begin", "Tidy", "--file", "file:root:note.md"), {"schema", "task", "risk", "workflow", "context", "control",
                                                                "authorization_verified", "task_id", "execution"}),
@@ -957,10 +959,11 @@ class WhatEachTextSays(daily.Daily):
         self.assertRegex(self.said("Edit", {"file_path": "auth/login.py", "new_string": "x"}),
                          r"^AtipSpec task \w{12} \(risk HIGH: a person decides at the end\)\. When done: atipspec finish")
         self.write("auth/login.py", "def can(u):\n    return True\n")
-        self.agent("finish")
+        self.agent("finish", "--report", passing(self.root))
         asked = self.asked("atipspec approve")
         self.assertEqual(asked[0], "This change has HIGH risk. Do you accept it as it is now?")
-        self.assertRegex(asked[1], r"^Open: no security review of this change \(authentication\) was recorded\. To have one first: ")
+        self.assertEqual(asked[1], "Tests: 1 passed")
+        self.assertRegex(asked[2], r"^Open: no security review of this change \(authentication\) was recorded\. To have one first: ")
         for line in ("Proposed: integrate on auth/login.py", "Why: auth/login.py: other code uses it",
                      "Covers: ending this task as it is now. A push, a merge or any other action is asked on its own"):
             self.assertIn(line, asked)
@@ -985,7 +988,8 @@ class WhatEachTextSays(daily.Daily):
         key = self.tasks()[0]["id"][:12]
         self.assertEqual(text, f"AtipSpec task {key}. When done: atipspec finish")
         self.write("README.md", "# Mine\n")
-        self.assertEqual(self.hook("Stop", "claude-1")["systemMessage"], "AtipSpec: this work is not checked yet. Ask your assistant to finish it.")
+        self.assertEqual(self.hook("Stop", "claude-1")["decision"], "block")
+        self.assertEqual(self.hook("Stop", "claude-1", stop_hook_active=True)["systemMessage"], "AtipSpec: this work is not checked yet. Ask your assistant to finish it.")
         code, text = self.agent("finish")
         self.assertEqual((code, text), (0, f"passed  task {key}  risk LOW  stage done\nNot verified  behavioral tests SKIPPED\n"
                                            f"Next        nothing left to verify\nDetail      atipspec task show {key} --json\n"))

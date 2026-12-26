@@ -2,6 +2,38 @@
 
 O assistente comprova cada critério com um teste.
 
+## Quando um teste é necessário { #needed }
+
+O que se verifica depende do que muda. Quem decide depende do risco. Mais risco nunca retira uma verificação.
+
+| O que muda | O que precisa ser comprovado | Quem decide |
+|---|---|---|
+| Texto e estilo | nada | ninguém |
+| Código que nada mais usa, sem outro risco | nada; o final diz que nenhum teste foi executado | ninguém |
+| Outro código, e dependências | um relatório de testes que passaram | uma pessoa, se o risco é alto |
+| Acesso e permissões | testes que passaram, e uma revisão de segurança ou a sua palavra sem ela | uma pessoa |
+| Infraestrutura, pipelines, SQL e os ajustes do assistente | nenhum teste os cobre, e a pergunta diz isso | uma pessoa |
+
+## Terminar sem testes { #without }
+
+Um projeto pode não ter testes para alguma coisa. Então só você pode aceitar que o trabalho termine, e diz por quê. O assistente pede o motivo a você, e o seu cliente o mostra com a pergunta:
+
+```text
+This change has HIGH risk and no test was run. Do you accept that it ends as it is, without tests?
+Tests: none were run
+Why without tests: There is no test bench for this printer; I tried it by hand
+```
+
+```bash
+atipspec approve --no-tests "There is no test bench for this printer; I tried it by hand" 8c4c7ffbff78
+```
+
+- É uma só pergunta, junto com o risco.
+- Fica registrado como **aceito**, com o seu motivo, nunca como um teste que passou.
+- Vale para o que você viu: se o código mudar, você é perguntado de novo.
+- Um teste que falha nunca é aceito assim, nem quando ninguém entrega o seu relatório. Um critério de uma especificação sem o seu teste também não.
+- O assistente não pode dar esta permissão a si mesmo. Um projeto ou uma empresa pode [proibi-la para todos](../reference/configuration.md#atipspecworkspacejson).
+
 ## Teste primeiro
 
 Para cada critério novo ou alterado, o AtipSpec precisa ter visto o teste falhar e depois passar, nos relatórios JUnit escritos durante a tarefa. Se um critério muda no meio, o teste precisa falhar de novo. Sem isso a tarefa não termina:
@@ -31,7 +63,7 @@ Cada verificação tem um destes estados:
 | Estado | Significado |
 |---|---|
 | `PASSED` | verificado automaticamente |
-| `ACCEPTED` | uma pessoa disse, para esse conteúdo |
+| `ACCEPTED` | uma pessoa disse, para esse conteúdo. Não é uma prova |
 | `FAILED`, `BLOCKED` | falhou, ou não está comprovado e impede terminar |
 | `UNKNOWN` | sem verificar |
 | `SKIPPED` | omitido de propósito, ou não comparável |
@@ -60,4 +92,4 @@ python3 -m pytest --junitxml .atipspec/tmp/junit.xml
 atipspec finish --report .atipspec/tmp/junit.xml
 ```
 
-Um relatório anterior à última mudança não vale. O AtipSpec não sabe quem rodou os testes. Proteja a integração com o seu CI.
+Um relatório anterior à última mudança não vale. O AtipSpec não sabe quem rodou os testes, nem se os do relatório tratam do que mudou. O seu pipeline pode [conferir os critérios com os próprios resultados](../company.md#ci).

@@ -5,16 +5,19 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import sqlite3
 import sys
 from contextlib import nullcontext
 from pathlib import Path
 
+from ..errors import AtipSpecError
 from ..roles import ROLES
 from ..trust import read_regular
 from ..ui import visible
 from .approvals import agent_marker
 from .clients import CLIENTS
 from .policy import ACTIONS, FACTORS
+from .store import clean_text
 from .workspace import (LOCAL, MANIFEST, Unusable, Workspace, decode, discover, local, outer_workspace, require,
                         setup_lock)
 
@@ -48,6 +51,9 @@ def register(commands):
     locate.add_argument("name")
     locate.add_argument("path")
     sub.add_parser("share", help="publish the team configuration in the knowledge repository")
+    back = sub.add_parser("restore", help="list the copies of the tasks and decisions of this machine, or put one back (a person at a terminal)")
+    back.add_argument("copy", nargs="?", help="one of the listed copies; what is there now is copied first")
+    short(back, "message")
     sub.add_parser("discover", help="suggest local projects and technologies")
     repo = sub.add_parser("register", help="register one repository, present or absent")
     repo.add_argument("name")
@@ -154,6 +160,7 @@ def register_shortcuts(commands, sub):
     approve.add_argument("--note", help="a note for the record")
     own = approve.add_mutually_exclusive_group()
     own.add_argument("--no-tdd", action="store_true", help="let that task go on without tests that fail first")
+    own.add_argument("--no-tests", metavar="WHY", help="accept that the task ends without tests, and say why; it never counts as passed")
     own.add_argument("--seen", action="store_true", help="say that you checked what that task marks [manual]")
     approve.add_argument("--as", dest="approver", help="your name (default: local user name)")
     task = operation("task", "inspect, assess, approve or cancel a task")
@@ -306,7 +313,10 @@ def run(args) -> int:
             if shared:
                 ws = Workspace.join(root, shared)
             else:
-                ws = Workspace.initialize(root) if op == "init" else Workspace.load(root)
+                ws = Workspace.initialize(root) if op == "init" else Workspace.plain(root) if op == "verify" else Workspace.load(root)
+        if op == "restore":
+            print(_restore(ws, options["copy"], as_json))
+            return 0
         if op in ("locate", "register"):
             ws = getattr(ws, op)(**options)
             options = {}
@@ -393,6 +403,24 @@ def run(args) -> int:
     return 0
 
 
+def _restore(ws, name, as_json):
+    """The copies of the state, or what putting one back did. It changes what people decided: only one of them does it."""
+    from .store import COPIES, copies, restore_state
+
+    if not name:
+        found = copies(ws)
+        if as_json:
+            return visible(json.dumps(found, indent=2, ensure_ascii=False))
+        return "\n".join([*(f"{c['copy']}  {c.get('unreadable') or str(c['tasks']) + ' tasks'}" for c in found), "To put one back: atipspec workspace restore COPY"]
+                         if found else [f"There are no copies. AtipSpec makes one in {COPIES}/ before it updates that file."])
+    require(sys.stdin.isatty() and not agent_marker(), "Only a person, in their own terminal, puts a copy back")
+    done = restore_state(ws, name)
+    if as_json:
+        return visible(json.dumps(done, indent=2, ensure_ascii=False))
+    return (f"Restored    {name}: {done['tasks']} tasks\n" + (f"Before      {done['before']}\n" if done["before"] else "")
+            + "To go back to an earlier AtipSpec, install it now, before you open your assistant.")
+
+
 def _not_taking(db, ws, options, root):
     """A session AtipSpec knows, read from the environment, does not take a task from a live one unasked."""
     from .service import _not_live_elsewhere
@@ -453,7 +481,7 @@ def compatible(args):
         if command == "verify":
             if args.task or args.timeout != 1800:
                 raise ValueError("Specify a delivery slug for guided verification")
-            opts = {"reports": args.report}
+            opts = {"reports": args.report, "as_json": args.as_json, "summary": "verified"}
         if command == "review":
             result = {k: getattr(args, k) for k in ("passed", "findings", "minor", "note", "security")}
             if args.out:
@@ -463,4 +491,22 @@ def compatible(args):
             elif any(result.values()):
                 raise ValueError("Say which task was reviewed: atipspec review --task ID")
     # An agent works in any folder of the project; the other names here belong to the one where they run.
-    return run(argparse.Namespace(command=command, operation=command, root=None if command == "examine" else root, **opts))
+    asked = argparse.Namespace(command=command, operation=command, root=None if command == "examine" else root, **opts)
+    if command != "verify":
+        return run(asked)
+    try:
+        asked.reports = [_inside(root, name) for name in args.report]
+        return run(asked)
+    except (AtipSpecError, OSError, ValueError, sqlite3.Error) as exc:  # nothing was looked at: it is no failed test
+        said = clean_text(str(exc).replace(str(root.resolve()), "."), 400)
+        if args.as_json:
+            print(json.dumps({"result": "error", "error": said}, ensure_ascii=False))
+        print(f"AtipSpec: error: {said}", file=sys.stderr)
+        return 2
+
+
+def _inside(root, name):
+    """A report as the workspace names it, however who runs this wrote it: `./junit.xml`, or its whole path."""
+    path = Path(os.path.normpath(name))
+    folder = next((folder for folder in (root, root.resolve()) if path.is_relative_to(folder)), None)
+    return (path.relative_to(folder) if folder else path).as_posix() if name else ""

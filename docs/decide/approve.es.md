@@ -73,6 +73,14 @@ atipspec approve --no-tdd 88bc8b530700
 Do you agree to go on in this task without tests that fail first (each criterion still needs one that passes)?
 ```
 
+## Aceptar un trabajo sin pruebas { #no-tests }
+
+Cuando nada puede probar un cambio, di por qué puede terminar igualmente. El asistente lo pide con tu motivo y tu cliente te pregunta. Ver [terminar sin pruebas](../quality/tests.md#without).
+
+```bash
+atipspec approve --no-tests "WHY" 88bc8b530700
+```
+
 ## Un rechazo se mantiene
 
 Una tarea rechazada queda parada hasta que la reabras o la canceles. Terminar, retomar o una llamada posterior no lo levantan. Todas las opciones: [referencia de la CLI](../reference/cli.md#atipspec-task).

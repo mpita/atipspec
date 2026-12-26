@@ -35,7 +35,7 @@ What you or a program change while a task is open is named and not asked, unless
 
 ## Who did it is not proven
 
-The assistant says another agent reviewed; AtipSpec checks which content, not who. An approval is a record, not a signature: a client hook or callback can answer the prompt, and AtipSpec cannot tell. The terminal check is a barrier, not a guarantee: a process cut loose from its client, such as one in its own `tmux`, looks like yours. A command that hides `approve` on purpose (`app?ove`, `${X#x}`, an encoded text, a script written in one call and run in another) is not recognised. A test report does not prove who ran it.
+The assistant says another agent reviewed; AtipSpec checks which content, not who. An approval is a record, not a signature: a client hook or callback can answer the prompt, and AtipSpec cannot tell. The terminal check is a barrier, not a guarantee: a process cut loose from its client, such as one in its own `tmux`, looks like yours. A command that hides `approve` on purpose (`app?ove`, `${X#x}`, an encoded text, a script written in one call and run in another) is not recognised. A test report does not prove who ran it, nor that its tests are about what changed: any report whose tests passed is enough outside a specification. It does not say on which branch they ran either.
 
 ## Tests in other languages
 
@@ -43,7 +43,11 @@ Only Python, JavaScript and TypeScript are read test by test. In Go, Java, Kotli
 
 ## Not proven in daily use
 
-This version was tested with simulated client sessions. It has not been validated with real ones in everyday work. Approving in the chat from Codex relies on its rules, an experimental feature, and on a setting that Codex writes in the file of the session, in a format that can change: if AtipSpec cannot read it, you decide in your terminal.
+This version was tested with simulated client sessions. An earlier candidate was used once with the real Claude Code and Codex; this one has not been validated with real ones in everyday work. Approving in the chat from Codex relies on its rules, an experimental feature, and on a setting that Codex writes in the file of the session, in a format that can change: if AtipSpec cannot read it, you decide in your terminal.
+
+## When a response ends without a check
+
+AtipSpec asks the assistant once to check what it changed, and tells you only if it did not. It relies on how each client continues a response, and we have not tried it with the real ones in this version. If the assistant ends with a question for you, nothing is said.
 
 ## Signs, not analysis
 

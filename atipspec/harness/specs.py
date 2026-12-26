@@ -517,8 +517,11 @@ def question(db, ws, task, found, files=()):
 
 
 def outdated(db, ws, task):
-    """Whether what a person was asked about specifications is not what there is now."""
+    """Whether what a person was asked about specifications is not what there is now, or an earlier version asked them to end
+    a work without saying what was tested."""
     waits = task.get("approval") or {}
+    if waits.get("status") == "pending" and "accepts" in waits and "\nTests: " not in str(waits.get("brief")):
+        return True
     asked = waits.get("status") == "pending" and waits.get("spec")
     return bool(asked) and question(db, ws, task, follow(db, ws, task, started(ws, task, db), tracking.footprint(db))).get("spec") != asked
 
@@ -544,7 +547,10 @@ def checks(db, ws, task, start, found, risk, changed, reports, new_tests):
             f"A person has to say: {risk['reason']}" if risk.get("beside") else "A person has to agree what it asks for") + f": atipspec approve {key}", True, None
         if only(changed):
             return  # there is no code yet: the rest is asked of it
-    cases = [case for report in reports if local(ws.root, report).is_file() for case in read_report(local(ws.root, report))]
+    from .criteria import Files, of_a_work
+
+    files = Files(ws, db)
+    given = [(report, read_report(local(ws.root, report))) for report in reports if local(ws.root, report).is_file()]
     failed = list((task.get("failed_first") or {}).values())
 
     def before(test, since):
@@ -564,7 +570,7 @@ def checks(db, ws, task, start, found, risk, changed, reports, new_tests):
                 yield "criterion", state, line, state == "UNKNOWN", None, ref
                 continue
             tests = [OTHER.sub("", test, count=1).replace("#", "::", 1) for test in criterion["tests"]]
-            results = [[c["status"] for c in cases if covers(test, c)] for test in tests]
+            results = [of_a_work(files, ref.split(":")[1], test, given) for test in criterion["tests"]]
             if not tests:
                 yield "criterion", "BLOCKED", f"{ac} names no test: write under it `  - Test: PATH::NAME`", True, None, ref
             elif not all(result and set(result) == {"passed"} for result in results):

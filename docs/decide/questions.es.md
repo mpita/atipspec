@@ -14,10 +14,12 @@ La tabla dice lo mismo, con ejemplos.
 
 | Nivel | Ejemplos | Cuándo se te pregunta |
 |---|---|---|
-| Bajo, moderado | leer, ediciones normales, dependencias | nunca (moderado añade comprobaciones) |
+| Bajo, moderado | leer, ediciones normales, dependencias | nunca |
 | Alto | cambiar un control de acceso o una migración, editar infraestructura, `git push` | antes de cerrar el cambio, o antes del push |
 | Crítico | borrar, descartar trabajo sin commit, desplegar o publicar con una orden que reconoce ([límites](../limits.md)), ejecutar código descargado, un script que nombra un archivo con credenciales | antes de la acción |
 | Prohibido | leer archivos con credenciales, o un script que nombra uno y usa la red (un código que solo lo carga con una biblioteca, como `load_dotenv`, pregunta) | nunca se permite |
+
+El riesgo dice quién decide. Lo que hay que probar [depende de lo que cambia](../quality/tests.md#needed).
 
 ## Una especificación
 
@@ -54,6 +56,7 @@ El código que controla el acceso se juzga por su contenido, no por el nombre de
 
 ```text
 This change has HIGH risk. Do you accept it as it is now?
+Tests: 42 passed
 Open: no security review of this change (authorization) was recorded. To have one first: atipspec review --task 8c4c7ffbff78 --security
 Proposed: integrate on notes.py
 Covers: ending this task as it is now. A push, a merge or any other action is asked on its own
@@ -87,7 +90,7 @@ Un sí a un borrado vale también al terminar, si el trabajo no hizo nada más.
 
 ## Qué enseña una pregunta
 
-Primero, en una frase, qué decides. En una especificación siguen sus criterios, porque los clientes solo enseñan las primeras líneas. En lo demás, la acción exacta, qué cubre el sí, el riesgo y su motivo, y tu petición. El impacto y las decisiones vigentes aparecen cuando los hay. Un sí cubre esa acción sobre esos archivos en esa sesión. Archivos nuevos, más riesgo u otra sesión preguntan otra vez.
+Primero, en una frase, qué decides. Al terminar un cambio, la segunda línea dice qué dicen las pruebas, también cuando no se ejecutó ninguna. En una especificación siguen sus criterios, porque los clientes solo enseñan las primeras líneas. En lo demás, la acción exacta, qué cubre el sí, el riesgo y su motivo, y tu petición. El impacto y las decisiones vigentes aparecen cuando los hay. Un sí cubre esa acción sobre esos archivos en esa sesión. Archivos nuevos, más riesgo u otra sesión preguntan otra vez.
 
 ## Sin respuesta o sin diálogo
 

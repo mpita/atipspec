@@ -23,9 +23,8 @@ clientes que esté en tu `PATH`, `init` escribe:
   pida, y abre una sesión nueva si había una abierta. Abre el cliente en la
   carpeta donde ejecutaste `init`.
 - Tus archivos se amplían, nunca se sustituyen. Repetir `init` no cambia nada;
-  tras actualizar AtipSpec renueva el bloque y la skill que no hayas editado.
-  En un clon sin el registro local de AtipSpec, una skill anterior se deja como
-  está: bórrala y repite `init`.
+  tras actualizar AtipSpec renueva, en cualquier clon, el bloque y la skill que
+  no hayas editado. Lo que escribió una versión posterior se deja como está.
 - `atipspec disconnect claude` o `codex` retira lo que escribió AtipSpec y
   conserva lo que hayas añadido o editado. La carpeta propia del cliente
   (`.claude/`, `.codex/`, `.agents/`) se queda, aunque esté vacía.

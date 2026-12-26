@@ -64,6 +64,35 @@ GOAL_HINTS = {
 }
 
 
+# No test proves these: a plan, a trial run or the pipeline itself does. Who decides is told that nothing checked them.
+UNPROVEN = re.compile(rf"{PATH_RISKS['infrastructure']}|\.(?:sql|svg)$|{PATH_RISKS['security']}|(^|/)(?:docker-)?compose[\w.-]*\.ya?ml$|"
+                      r"(^|/)\.circleci/|(^|/)(?!requirements)[^/]*\.txt$", re.IGNORECASE)
+
+
+def unproven(name):
+    """Whether no test covers this kind of file. Code is code in whatever folder: `infra/` is also a layer of a program."""
+    from .quality import CI_PATH, PROGRAM
+
+    return not PROGRAM.search(name) and bool(access.inert(name) or UNPROVEN.search(name) or CI_PATH.search(name))
+
+
+def needs_tests(risk, changed, after):
+    """The files of a change that a passing test has to answer for. What is checked depends on what changes, and who decides
+    on the risk: a file with more risk never takes this away from the others. A file that is gone counts if something used it."""
+    if RANKS.index(risk["level"]) < RANKS.index("MODERATE"):
+        return []
+    used = "dependencies" in risk["factors"]
+    return [ref for ref in changed if (ref in after or used)
+            and not unproven(ref.split(":", 2)[2])]
+
+
+def forbids_untested(ws, risk):
+    """Where it says that no work ends without tests, whoever accepts it: the project, or a rule that applies to this change."""
+    if not ws.config.get("allow_untested", True):
+        return ws.manifest
+    return next((layer["source"] for layer in risk["layers"] if layer["rule"].get("allow_untested") is False), None)
+
+
 def applicable_rules(db, ws, paths, action, factors):
     """Keep provenance even when several independent rules impose the same floor."""
     layers = [("workspace", ".atipspec/workspace.json", ws.config["rules"])]

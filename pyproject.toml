@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "atipspec"
-version = "0.5.0rc3"
+version = "1.0.0rc1"
 description = "Local-first engineering harness for coding agents: memory, context, policy, verification and continuity, with optional spec-driven delivery."
 readme = "README.md"
 license = "MIT"

@@ -1,0 +1,41 @@
+# Compatibilidade
+
+A partir da 1.0.0, o AtipSpec segue o [versionamento semântico](https://semver.org). Até lá, uma versão candidata ainda pode mudar.
+
+## O que continua igual dentro da 1.x
+
+- **O que você escreve:** especificações, `.atipspec/memory/`, `workspace.json`, `local.json` e entregas guiadas. Uma versão posterior lê todos.
+- **Os comandos e as opções** da [referência da CLI](cli.md), e os seus códigos de saída. O texto que imprimem pode mudar: os scripts usam `--json`.
+- **Os campos destas saídas JSON:** `verify`, `finish`, `task show`, `tasks`, `approvals`, `doctor` e `status --format json`. Campos novos podem aparecer.
+- **O que aconteceu na sua máquina:** tarefas, decisões, pontos de controle e evidências continuam depois de uma atualização.
+
+## O que pode mudar
+
+O índice, os arquivos internos de `.atipspec/state/` e `.atipspec/tmp/`, os textos e os nomes das verificações internas, os sinais que encontram um risco, e os hooks, blocos e skills que o `init` escreve e atualiza.
+
+## Colegas com versões diferentes
+
+Um projeto funciona com várias versões 1.x ao mesmo tempo. O que uma posterior escreveu nunca é desfeito por uma anterior. Se um arquivo usa algo que a sua versão não conhece, o AtipSpec para e diz isso, porque continuar poderia ser continuar sem uma regra:
+
+```text
+AtipSpec: error: .atipspec/workspace.json: The setting future is not known here: it may be of a later AtipSpec than this one (1.0.0rc1). If a teammate uses it, update yours: uv tool install --upgrade atipspec. If not, correct it. Nothing runs until then
+```
+
+Numa mesma máquina, use uma só versão: duas que leem os arquivos de formas diferentes leem o projeto inteiro de novo cada vez que a outra trabalha.
+
+## As suas tarefas quando o programa muda { #copies }
+
+Se uma versão guarda as suas tarefas de outra forma, ela faz antes uma cópia, em `.atipspec/state/copies/`, confere-a e atualiza as tarefas num só passo. Se for interrompida no meio, ou não houver espaço para a cópia, nada muda.
+
+Para ver as cópias, ou pôr uma de volta:
+
+```bash
+atipspec workspace restore
+atipspec workspace restore 20270110T091500-before-update-3f2a1b.db
+```
+
+Só uma pessoa põe uma de volta, no terminal dela. O que havia também é copiado. Para voltar a uma versão anterior, ponha a cópia de volta e instale essa versão antes de abrir o seu assistente.
+
+## Versões anteriores
+
+Os projetos da 0.3.1 funcionam: execute `atipspec install --update` num guiado. Os projetos das versões candidatas da 0.5.0 funcionam: execute `atipspec init`. As versões de desenvolvimento que nunca foram publicadas não são lidas; se uma deixou um índice, ele é guardado em `.atipspec/tmp/`.

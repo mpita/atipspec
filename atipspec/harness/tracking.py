@@ -18,7 +18,7 @@ from itertools import islice
 from ..errors import AtipSpecError
 from ..gitrepo import history
 from ..trust import canonical, digest, timestamp
-from .store import (LEGACY_STATUS, agents, clean_text, elapsed, emit, event_scope, get, headline, legacy_rejection,
+from .store import (agents, clean_text, elapsed, emit, event_scope, get, headline, legacy_rejection,
                     public_task, put, records)
 from . import naming
 from .clients import CLIENTS
@@ -47,8 +47,6 @@ WORKING = ("created", "ready", "in_progress")
 
 
 def normalize(task):
-    if task is not None and task.get("status") in LEGACY_STATUS:  # rows written by earlier iterations
-        task["status"] = LEGACY_STATUS[task["status"]]
     if task is not None:
         task.setdefault("turns", 0)
         legacy_rejection(task)
@@ -800,10 +798,14 @@ SETTLED = ("PASSED", "ACCEPTED")  # nothing is left to do: it passed, or a perso
 def finish_command(task):
     """The command that verifies the task, ready to paste. It names the reports already in use, and the
     default one when a report is required and none is."""
+    from .policy import needs_tests
+
     checks = task.get("checks") or []
     reports = list(dict.fromkeys(c["report"] for c in checks if c.get("report")))
     missing = any(c.get("required") and c["status"] not in SETTLED and c["name"] in REPORT_CHECKS for c in checks)
-    if not reports and (missing or task.get("risk") == "MODERATE" or task.get("criteria")):
+    files, factors = task.get("changed") or task.get("files") or [], {*(task.get("factors") or []), "dependencies"}
+    needs = task.get("risk") in ("MODERATE", "HIGH", "CRITICAL") and needs_tests({"level": task["risk"], "factors": factors}, files, files)
+    if not reports and (missing or needs or task.get("criteria")):
         reports = [REPORT]
     return f"atipspec finish {task['execution']}" + "".join(f" --report {shlex.quote(p)}" for p in reports)
 
@@ -858,6 +860,7 @@ def next_step(task, *, longest=300):
     """What moves this task on: the only place that decides it, from the recorded state and checks,
     never from the wording of a message. The first line is the step, the rest are other ways; a command
     always ends its line."""
+    from .coordinator import REVIEWABLE
     from .render import _join
     from .specs import TO_CHECK
 
@@ -939,7 +942,10 @@ def next_step(task, *, longest=300):
                 Step(f"or: atipspec task cancel {key}", "Or cancel it", f"atipspec task cancel {key}")]
     if status == "waiting_input":
         return [finish("nothing changed yet; make the change, then: ", "Nothing changed yet")]
-    return [finish("fix, then: " if status in ("blocked", "failed") else "")]
+    without = [Step(f'or: no test can be run? Ask them why: atipspec approve --no-tests "WHY" {key}',
+                    "Or accept it without tests", f'atipspec approve --no-tests "WHY" {key}')] if open_.get("behavioral tests", {}).get("untested") and (
+        left - {"behavioral tests"} <= REVIEWABLE) else []
+    return [finish("fix, then: " if status in ("blocked", "failed") else ""), *without]
 
 
 def agent(db, provider, session, phase, task=None, *, end=False, state=None):

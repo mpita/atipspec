@@ -73,6 +73,14 @@ atipspec approve --no-tdd 88bc8b530700
 Do you agree to go on in this task without tests that fail first (each criterion still needs one that passes)?
 ```
 
+## Accept work without tests { #no-tests }
+
+When nothing can test a change, say why it can end anyway. The assistant asks for it with your reason and your client asks you. See [end without tests](../quality/tests.md#without).
+
+```bash
+atipspec approve --no-tests "WHY" 88bc8b530700
+```
+
 ## A rejection stands
 
 A rejected task stays stopped until you reopen or cancel it. Finishing, resuming or a later call does not lift it. Full list of options: [CLI reference](../reference/cli.md#atipspec-task).

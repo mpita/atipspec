@@ -6,6 +6,8 @@ Lo que comparte el equipo viaja por Git. Lo que corre en tu máquina se queda en
 
 `.atipspec/` (lo ignorado ya está excluido), las carpetas de los clientes, `CLAUDE.md` y `AGENTS.md`. Ver [archivos](reference/files.md). Un compañero ejecuta `atipspec init` en su clon. Sus aprobaciones son suyas.
 
+Tras una actualización, una persona ejecuta `atipspec init` y hace commit de los cambios: cualquier clon da el mismo resultado. Lo que escribió una versión posterior, una anterior lo deja como está.
+
 Si una orden cambia `workspace.json`, el siguiente `finish` te pregunta. Lo que trae en él un commit de un compañero u otra rama no pregunta.
 
 ## Varios repositorios
@@ -28,4 +30,4 @@ Cuando una especificación cambia un contrato, la pregunta nombra los demás rep
 
 ## Proteger la integración
 
-Las comprobaciones locales no son una barrera de merge. Usa ramas protegidas, revisiones obligatorias y CI. La entrega guiada tiene además `merge-check`: ver [equipos y escala](teams.md).
+Las comprobaciones locales no son una barrera de merge. Usa ramas protegidas, revisiones obligatorias y CI. Tu pipeline puede [comprobar los criterios acordados](company.md#ci) con sus propios resultados de pruebas. La entrega guiada tiene además `merge-check`: ver [equipos y escala](teams.md).

@@ -304,18 +304,32 @@ def weakening(path, before, after, new=None, gone=None):
     return reasons + [f"review: {r}" for r in review]
 
 
-def stale_reports(ws, reports, changed, db=None):
-    """(stale, undecidable). A report is stale when its file or its own run time is older than the
-    newest change to the verified files (a touched old report keeps its old run time). A report byte
-    for byte identical to one already used before that change is undecidable: a rerun cannot be
-    told from a reused file without a run time, so it never counts as fresh."""
+def _newest(ws, changed):
+    """When the latest of these files changed, in nanoseconds."""
     newest = 0
     for key in changed:
         _, repo, name = key.split(":", 2)
         path = local(ws.repository(repo), name)
         if path.is_file():
             newest = max(newest, path.stat().st_mtime_ns)
-    used = {}
+    return newest
+
+
+def not_given(ws, task, changed):
+    """The reports of tests that ran after the last change and that nobody gave to the check, and the tests that were seen
+    failing since then, also when their report is gone."""
+    newest = _newest(ws, changed)
+    there = sorted(path.relative_to(ws.root).as_posix() for path in ws.root.glob(".atipspec/tmp/*.xml"))
+    failed = [case["id"] for case in (task.get("failed_first") or {}).values() if case["at"] >= newest]
+    return [path for path in there if path not in stale_reports(ws, [path], changed)[0]] if newest else [], sorted(failed)
+
+
+def stale_reports(ws, reports, changed, db=None):
+    """(stale, undecidable). A report is stale when its file or its own run time is older than the
+    newest change to the verified files (a touched old report keeps its old run time). A report byte
+    for byte identical to one already used before that change is undecidable: a rerun cannot be
+    told from a reused file without a run time, so it never counts as fresh."""
+    newest, used = _newest(ws, changed), {}
     if db is not None and newest:
         from .records import unseal
 
@@ -402,11 +416,11 @@ def checks(db, ws, start, task, after, risk, changed, unexpected, reports, *, un
     failures = []
     unexpected, unattributed = delicate(unexpected, risk), delicate(unattributed, risk)
 
-    def add(name, status, detail, required=False, items=None, report=None, spec=None, unseen=None):
+    def add(name, status, detail, required=False, items=None, report=None, spec=None, unseen=None, untested=None):
         if required and status not in SETTLED:
             detail += "".join(f". {path.split(':', 2)[2]} comes from task {left}" for path, left in (task.get("_came") or {}).items()
                               if any(path.split(":", 2)[2] in item for item in items or ()))
-        outcomes.append(entry(name, status, detail, required, items=items, report=report, spec=spec, unseen=unseen))
+        outcomes.append(entry(name, status, detail, required, items=items, report=report, spec=spec, unseen=unseen, untested=untested))
         if required and status not in SETTLED:
             failures.append(detail)
 
@@ -578,16 +592,23 @@ def checks(db, ws, start, task, after, risk, changed, unexpected, reports, *, un
             "a person must review and approve it", True)
     else:
         add("risk", "PASSED", risk["level"])
-    required = (risk["level"] == "MODERATE" or bool(task["criteria"]) or bool(weakened) or bool(removals))
-    if not reports:
-        add(
-            "behavioral tests",
-            "BLOCKED" if required else "SKIPPED",
-            f"Additional checks required. Supply a JUnit report. Run the tests so that they write {REPORT} "
+    from .policy import forbids_untested, needs_tests
+
+    required = bool(needs_tests(risk, changed, after) or task["criteria"] or weakened or removals)
+    forbidden = forbids_untested(ws, risk) or bool(task["criteria"]) and "the criteria of this task"
+    given, failing = not_given(ws, task, changed) if required and not reports else ((), ())
+    if not reports and required and (agreed := risk.get("untested")) and not (forbidden or given or failing):
+        add("behavioral tests", "ACCEPTED", f"No test was run, and nothing proves that it works: {agreed['by']} accepted it. "
+            f"Why: {agreed['reason']}", True)
+    elif not reports and required:
+        add("behavioral tests", "BLOCKED", f"Additional checks required. Supply a JUnit report. Run the tests so that they write {REPORT} "
             f"(python3 -m pytest --junitxml {REPORT}) and add --report {REPORT}"
-            if required else "No JUnit results supplied",
-            required,
-        )
+            + (f". It does not end without them, whoever accepts it: {forbidden}" if forbidden else "")
+            + (f". Seen failing after the last change: {', '.join(failing[:5])}" if failing else "")
+            + (f". They already ran after the last change: give {', '.join(given[:3])}" if given else ""),
+            True, untested=not (forbidden or given or failing))
+    elif not reports:
+        add("behavioral tests", "SKIPPED", "No JUnit results supplied")
     for failed in task.get("failed_reports") or []:
         if not _replaced(failed, ws, reports):
             add(

@@ -58,6 +58,7 @@ atipspec workspace [--root DIR] discover
 atipspec workspace init [--shared DIR]
 atipspec workspace locate ID PATH
 atipspec workspace share
+atipspec workspace restore [COPY] [--json]
 atipspec workspace register ID PATH [--team TEAM] [--depends ID] [--partial] [--knowledge] [--json]
 atipspec workspace remember [JSON_FILE|-]
 atipspec workspace index [--rebuild]
@@ -86,8 +87,8 @@ JSON.
 **Rompe guiones:** `status`, `doctor`, `approvals`, `agents`, `index`, `sync`, `begin`, `checkpoint`, `resume`,
 `connect`, `disconnect`, `workspace register` y todas las órdenes `task` responden ahora en pocas líneas, en una
 terminal y por una tubería: qué pasó, qué falta y el siguiente paso. Añade `--json` para el mismo registro de antes
-(`status` usa `--format json`). El resto del grupo `workspace` sigue dando JSON, igual que `graph`, `context`, `verify`
-y `review` sin `--task`.
+(`status` usa `--format json`). `verify` sin una entrega hace ahora lo mismo. El resto del grupo `workspace` sigue dando
+JSON, igual que `graph`, `context` y `review` sin `--task`.
 
 Ejecútalo desde la raíz del workspace o pon `--root` antes de la operación. Solo el
 descubrimiento y la inicialización funcionan sin manifiesto. El descubrimiento sugiere límites.
@@ -138,7 +139,7 @@ specification, business_rule, acceptance_criterion, risk, decision, architecture
 policy, contract, dependency y evidence. Para señalar un desacuerdo, da a dos definiciones
 vigentes la misma clave `claim`. La fuente opcional de un contrato es relativa al proveedor: un
 mapa JSON de operación a firma o un documento OpenAPI 3.0 o 3.1 en JSON o YAML (YAML necesita el
-opcional `uv tool install "atipspec[openapi]==0.5.0rc3"`, leído con el cargador seguro). De OpenAPI, cada
+opcional `uv tool install "atipspec[openapi]==1.0.0rc1"`, leído con el cargador seguro). De OpenAPI, cada
 operación se identifica por `operationId` (o `MÉTODO /ruta`) y su firma cubre método, ruta,
 parámetros, cuerpo de la petición y respuestas; los `$ref` locales se resuelven. Con
 `"exports": {}` el documento es la declaración. Un documento se reconoce por la versión `openapi`
@@ -153,13 +154,17 @@ independencia de su aprobación. La búsqueda incluye el historial solo si se pi
 
 **Almacenamiento.** Dos bases SQLite locales, ambas ignoradas por Git. `.atipspec/index.db` es
 derivada: archivos, grafo, búsqueda y caché. Puedes borrarla o reconstruirla en cualquier
-momento. `.atipspec/state.db` es operativa: tareas, sesiones, turnos, eventos, reservas,
-aprobaciones y el registro de los registros sellados. Una reconstrucción nunca la toca. Los
-checkpoints, ejecuciones y evidencias sellados están en `.atipspec/state/records/`. Los índices
-de versiones anteriores se migran en el primer uso y sus tareas pasan a `state.db`. Con un
-índice dañado, cierra los clientes y ejecuta `atipspec index --rebuild`; una página abierta de `monitor --web` también lo dice. Solo los archivos del
-índice se apartan en `.atipspec/tmp/`. Una `state.db` dañada nunca se mueve automáticamente:
-cópiala aparte y restaura una copia de seguridad.
+momento. Se vuelve a leer sola, una vez, cuando una versión lee los archivos de otra forma, cambia la versión de Python o se
+instala el lector de YAML; una versión que no cambia nada de eso no vuelve a leer nada. Un proyecto de más de 1.000 archivos se
+lee en tandas cortas, y otras sesiones trabajan entre una y otra.
+`.atipspec/state.db` es operativa: tareas, sesiones, turnos, eventos, reservas, aprobaciones, lo que una orden encontró antes de
+ejecutarse y el registro de los registros sellados. Una reconstrucción nunca la toca. Los checkpoints, ejecuciones y evidencias
+sellados están en `.atipspec/state/records/`, y cada uno dice qué versión lo hizo. Con un índice dañado, cierra los clientes y
+ejecuta `atipspec index --rebuild`; una página abierta de `monitor --web` también lo dice. Solo los archivos del índice se apartan
+en `.atipspec/tmp/`. Una `state.db` dañada nunca se mueve automáticamente.
+
+`restore` lista las copias de `state.db` que se hicieron antes de que una versión cambiara su forma, o repone una. Cualquiera
+puede listarlas; solo una persona en una terminal repone una, y antes se copia lo que hay ahora. Consulta [compatibilidad](compatibility.md#copies).
 
 Python usa extracción AST. Los patrones y llamadas de JS/TS son aproximados. Los demás lenguajes
 tienen cobertura de archivo. Los archivos de más de 1 MB se resumen con hash sin analizarse.
@@ -175,7 +180,7 @@ no caben, no se entrega nada. El presupuesto estima el texto a tres bytes UTF-8 
 Define `tokens` en el manifiesto o redúcelo por petición. Las recomendaciones son CONTINUE,
 ISOLATE_RESEARCH, DELEGATE, CHECKPOINT o FRESH_CONTEXT; son sugerencias. A través de los hooks,
 una sesión nunca recibe dos veces la misma entrada. Los roles son opcionales. Una tarea combina
-factores explícitos, rutas del alcance y las reglas aplicables más estrictas. LOW se ejecuta de forma autónoma, MODERATE con comprobaciones adicionales,
+factores explícitos, rutas del alcance y las reglas aplicables más estrictas. LOW se ejecuta de forma autónoma, MODERATE con sus pruebas,
 HIGH prepara el cambio y espera a una persona antes de integrarlo o de la operación sensible,
 CRITICAL espera a una persona antes de la acción sensible y FORBIDDEN bloquea.
 
@@ -294,15 +299,18 @@ respuesta. Un prompt nunca crea una tarea: la crea la primera edición de una se
 abierta, con el objetivo de ese turno. Los prompts siguientes son turnos de la misma tarea. El
 que se envía mientras el cliente aún trabaja espera como un turno propio. El final de una
 respuesta deja la tarea `implemented` (cambios sin verificar) o `waiting_input`; nunca la
-completa. Los estados son `created`, `ready`, `in_progress`, `waiting_input`,
+completa. La primera vez que deja cambios sin comprobar, el hook pide al asistente que siga y los compruebe; solo se avisa a la
+persona si no lo hizo. No se dice nada cuando la respuesta termina con una pregunta para ella. Los estados son `created`, `ready`, `in_progress`, `waiting_input`,
 `waiting_approval`, `blocked`, `implemented`, `verification_pending`, `verified`, `completed`,
 `failed`, `interrupted` y `cancelled`. Solo `finish` completa una tarea, y solo si cada
 comprobación obligatoria pasa o la aceptó una persona. ACCEPTED, SKIPPED y UNKNOWN nunca cuentan como superadas.
 
 Begin registra una línea base de edición acotada. Finish comprueba el delta indexado, el
 alcance, las dependencias, los contratos, la solidez de cada test, la vigencia de los informes y
-la política actual. MODERATE o los criterios nombrados exigen un informe JUnit posterior al
-último cambio. Una orden de efecto incierto cuenta cuando termina: si cambió archivos que
+la política actual. Desde MODERATE, el código o las dependencias que cambian exigen un informe JUnit
+posterior al último cambio, y también los criterios nombrados: consulta [cuándo hace falta una
+prueba](../quality/tests.md#needed). Con riesgo, primero va el informe y después decide la persona, una vez. Sin informe, solo una
+persona puede aceptar que termine, con [`approve --no-tests`](#atipspec-approve). Una orden de efecto incierto cuenta cuando termina: si cambió archivos que
 ejecuta un programa, el cambio es MODERATE mientras sigan cambiados; si no cambió nada, o solo
 texto, no añade nada. Un informe con pruebas fallidas mantiene abierta la tarea hasta que lo
 sustituya otro más reciente en la misma ruta o uno en el que esos casos pasen: no basta con
@@ -337,7 +345,7 @@ atipspec doctor [--root DIR] [--probe] [--json]
 
 Una línea por cada área que necesita atención (WARN, ERROR, NOT_CONFIGURED, UNAVAILABLE, UNSUPPORTED o UNKNOWN), primero
 los errores, y una línea con las que están OK: entorno, dependencias, workspace, configuración, permisos, proveedores,
-SQLite, índice, FTS, conocimiento, repositorios, memoria y agentes. `--json` añade el detalle de cada una y las
+SQLite, índice, FTS, conocimiento, repositorios, memoria, agentes y si los archivos que escribió `init` son de esta versión. `--json` añade el detalle de cada una y las
 limitaciones conocidas.
 Un workspace sano puede no tener clientes. La línea cli indica si el `atipspec` del PATH es la
 instalación en uso; otra distinta en el PATH (una versión anterior) es un aviso. Sale con 1 solo si
@@ -393,7 +401,9 @@ workspace mcp`, y ambos encuentran el workspace desde el directorio en que los l
 Nombran `atipspec` cuando el del PATH es esta instalación; si no, nombran la ruta absoluta de esta
 instalación, connect lo avisa y esos archivos no deben versionarse. PreToolUse falla de forma
 segura en ambos clientes si el hook no puede ejecutarse (`onFailure: block`; Codex desde 0.173.0).
-Los archivos escritos por versiones anteriores se actualizan en el siguiente connect, byte a byte.
+El bloque, la skill y la regla llevan la versión que los escribió y una marca de su contenido: cualquier clon sabe si alguien
+editó uno. El siguiente `init` o `connect` actualiza los que nadie editó, conserva los demás y no toca lo que escribió una versión
+posterior.
 
 ### `atipspec disconnect`
 
@@ -401,9 +411,9 @@ Los archivos escritos por versiones anteriores se actualizan en el siguiente con
 atipspec disconnect claude|codex [--root DIR] [--dry-run] [--json]
 ```
 
-Retira exactamente lo que añadieron connect o init, usando el recibo local. De un archivo editado
+Retira exactamente lo que añadieron connect o init, usando el recibo local o, en un clon que no lo tiene, las marcas de lo que escribió AtipSpec. De un archivo editado
 después solo se retira lo que escribe AtipSpec; lo que editaste se queda y aparece en `kept`, o
-como conflicto cuando no se pueden separar. Si borraste el bloque entero, es un conflicto y no se retira nada: ejecuta `atipspec init` (en un proyecto guiado, `atipspec connect` con ese cliente) para reponerlo y vuelve a desconectar. Los hooks deniegan a un agente que intente ejecutar
+como conflicto cuando no se pueden separar. En un clon nada dice quién pidió que Claude Code no lea archivos con secretos: esas reglas se quedan, y te lo dice. Si borraste el bloque entero, es un conflicto y no se retira nada: ejecuta `atipspec init` (en un proyecto guiado, `atipspec connect` con ese cliente) para reponerlo y vuelve a desconectar. Los hooks deniegan a un agente que intente ejecutar
 esta orden o editar desde una shell los archivos de hooks del cliente.
 
 ### `atipspec hook`
@@ -421,7 +431,8 @@ las salidas largas que Claude Code guarda para esa misma sesión. El adaptador p
 llamadas reconocidas. Mantén activos los permisos nativos y la CI.
 
 Al empezar una sesión, el hook añade después del contexto obligatorio y de las tareas abiertas un
-mapa del proyecto de 1500 caracteres como máximo: carpetas principales, puntos de entrada
+mapa del proyecto de 1500 caracteres como máximo. Si los archivos del proyecto son de una versión anterior o posterior, lo dice una
+vez en la sesión, para que el asistente te lo cuente. El mapa tiene: carpetas principales, puntos de entrada
 declarados, cómo se ejecutan las pruebas y las órdenes `search` e `impact`. Solo lleva nombres del
 índice, nunca contenido de archivos, y no se repite en cada petición.
 
@@ -533,7 +544,7 @@ desde archivos enlazados o que importan, y tras el primer paso sigue solo los en
 ### `atipspec approve`
 
 ```text
-atipspec approve [TASK_ID] [--root DIR] [--as NAME] [--note TEXT] [--no-tdd | --seen] [--json]
+atipspec approve [TASK_ID] [--root DIR] [--as NAME] [--note TEXT] [--no-tdd | --no-tests WHY | --seen] [--json]
 ```
 
 Aprueba la decisión que espera. En tu terminal, el ID solo hace falta cuando esperan varias
@@ -549,6 +560,12 @@ es la que se preguntó, no se aprueba nada: la pregunta se retira y se repite cu
 
 `--no-tdd` pregunta si esa tarea sigue sin pruebas que fallen primero; cada criterio necesita igualmente una que
 pase. Si su especificación aún no está acordada, la misma pregunta dice las dos cosas. La respuesta no permite nada más.
+
+`--no-tests "WHY"` pregunta si la tarea termina [sin pruebas](../quality/tests.md#without), tal como está ahora, junto con su
+riesgo. AtipSpec la verifica antes: no se pregunta a nadie mientras falle una prueba, falte por entregar un informe posterior al último cambio, a un criterio le
+falte su prueba o quede otra cosa por corregir. El motivo es un texto entre comillas, de 10 caracteres o más y sin `$`, `` ` `` ni `\`. La comprobación se
+registra como `ACCEPTED`, con el motivo, en `approvals`, en la tarea y en `exceptions` de su evidencia. Vale mientras el contenido
+sea el mismo, y nadie puede hacerlo donde `allow_untested` es `false`.
 
 `--seen` pregunta a una persona si comprobó lo que la tarea marca `[manual]`. En el chat, `atipspec approve` lo pregunta cuando no
 espera nada más. La respuesta se registra como `ACCEPTED` para ese texto y ese código, nunca como prueba superada, y no permite nada más.
@@ -640,10 +657,13 @@ crea y espera la decisión de una persona.
 atipspec finish [EXECUTION|TASK_ID] [--root DIR] [--report JUNIT] [--unchecked] [--json]
 ```
 
+Con varias peticiones, o una larga, el final tiene una línea `Asked for` que dice cuántas hubo. Si un checkpoint dejó algo pendiente,
+una línea `Was left` lo enumera. El asistente mira cada cosa y te dice lo que no está hecho.
+
 `--unchecked` termina aunque nadie comprobara lo marcado `[manual]`: cada uno queda como `SKIPPED`. Sin ello, la tarea espera a
 [`atipspec approve`](#atipspec-approve).
 
-**Rompe guiones:** `finish` imprime ahora un resumen (800 caracteres como máximo), también por una
+**Rompe guiones:** `finish` imprime ahora un resumen (900 caracteres como máximo), también por una
 tubería: resultado, fallos, qué se comprobó y qué no, y el siguiente paso. Añade
 `--json` para el recibo completo, con su ID y cada comprobación. Los códigos de salida no cambian y `workspace finish` sigue
 imprimiendo JSON.
@@ -664,8 +684,8 @@ Un archivo de código nuevo, o una función nueva sin una prueba nueva, en una t
 `Without specification, new test, review` con lo que falta: informa y no detiene nada. `Deleted` nombra lo que se borró sin preguntar porque Git
 lo guarda como estaba.
 Lo que una persona aceptó no aparece como comprobado: el resumen dice `Accepted by a person`, o `Accepted by a person without
-a review` en la revisión de seguridad, y esa comprobación tiene el estado `ACCEPTED`. Los recibos locales no prueban la aceptación
-funcional. Un informe es obsoleto cuando su archivo o su propia hora de ejecución (`timestamp`)
+a review` en la revisión de seguridad, o `without a test` con [`--no-tests`](#atipspec-approve), y esa comprobación tiene el estado
+`ACCEPTED`. Los recibos locales no prueban la aceptación funcional. Un informe es obsoleto cuando su archivo o su propia hora de ejecución (`timestamp`)
 son anteriores al último cambio, así que tocar un informe antiguo no lo renueva. Una hora
 sin zona se lee como local o UTC, la más tardía que el archivo permite: un informe anterior al cambio en no más que
 tu diferencia con UTC puede pasar si alguien lo tocó; un informe
@@ -1224,10 +1244,42 @@ No hace falta ningún commit.
 ### `atipspec verify`
 
 ```text
-atipspec verify [--report JUNIT]
+atipspec verify [--report JUNIT|FOLDER]... [--json]
 ```
 
-Sin identificador de entrega verifica el workspace e importa resultados JUnit opcionales.
+Sin identificador de entrega, mira lo que tiene este checkout: sus registros y contratos y, criterio a criterio, qué demuestran los
+informes sobre sus especificaciones. Es para un [pipeline](../company.md#ci): no ejecuta ninguna orden y no necesita ninguna tarea
+ni ajustes de AtipSpec, solo el repositorio. Una carpeta son todos los `.xml` que hay directamente en ella.
+
+#### Qué es cada criterio { #criteria }
+
+| Estado | Significado | Código de salida |
+|---|---|---|
+| `PASSED` | pasaron todas las pruebas que nombra, en todos los resultados | 0 |
+| `MANUAL` | lo comprueba una persona: se lista, nunca como superado | 0 |
+| `FAILED` | falló una de sus pruebas | 1 |
+| `SKIPPED` | una de sus pruebas no se ejecutó aunque el informe la nombra | 2 |
+| `NOT_RUN` | ningún informe que cuente tiene su prueba | 2 |
+| `AMBIGUOUS` | los resultados podrían ser de pruebas con el mismo nombre en otros archivos, o en otra clase o grupo del mismo, y no dicen de cuáles | 2 |
+| `GONE` | la prueba que nombra ya no está en el código | 2 |
+| `NO_TEST` | no nombra ninguna prueba y no está marcado `[manual]` | 2 |
+| `ABSENT` | su prueba está en un repositorio que no está en este checkout | 2 |
+
+Cualquier otra prueba de los informes que haya fallado también da 1. También dan 2: una especificación que no se puede leer o no
+tiene criterios, un repositorio del workspace que no está aquí y un informe con un `problem`: `missing`, `invalid`, `empty`, `stale`
+(sus pruebas se ejecutaron antes del último commit o antes de un cambio posterior de los archivos, o Git lo guarda y no tiene fecha) o `incomplete` (dice que tiene
+más pruebas de las que tiene). De un informe `incomplete` cuentan las pruebas que tiene; los demás no demuestran nada. Una especificación retirada se cuenta y no se mira.
+`lost_code` nombra el código que cita un criterio y que ya no está, y no cambia ningún código de salida.
+
+Los nombres de las pruebas se emparejan con su archivo. Cuando un ejecutor de pruebas no lo escribe y dos archivos tienen una prueba
+con ese nombre, usa un generador de informes que escriba el archivo, o deja cada informe en la carpeta de su paquete. Con varios
+repositorios, un informe demuestra las del repositorio en cuya carpeta está; uno para todos tiene que nombrar la carpeta de cada
+prueba. Cuando un archivo tiene dos pruebas con un mismo nombre, escribe su clase o su grupo en la especificación:
+`tests/fees.test.js::late fees::adds a day`. Ningún informe dice en qué rama se ejecutó: después de cambiar de rama, ejecuta las pruebas otra vez.
+
+`--json` imprime el registro: `result` (`passed`, `partial` o `failed`), y `criteria` con `summary`, `reports` y `specifications`. La
+parte de `criteria` es la misma para los mismos archivos. Si no se pudo mirar nada, por ejemplo una carpeta en la que Git no confía
+dentro de un contenedor, `result` es `error`, `error` dice por qué y el código de salida es 2.
 
 ```text
 atipspec verify SLUG [--task Tn]... [--timeout SECONDS]

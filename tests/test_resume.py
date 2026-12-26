@@ -11,6 +11,7 @@ from atipspec.harness import tracking
 from atipspec.harness.memory import remember
 from atipspec.harness.store import connect, transaction
 from tests import test_daily_flow as daily
+from tests.helpers import passing
 
 CLIENTS = (("claude-1", "claude"), ("codex-1", "codex"))
 LEAKS = "def can(u):\n    return True\n"
@@ -83,7 +84,7 @@ class Resumed(daily.Daily):
             self.person_says("approve")
             self.edits("auth/login.py", LEAKS)
         self.write("auth/login.py", LEAKS + "# all\n")
-        self.runs("finish", code=(1, 2))
+        self.runs("finish", "--report", passing(self.root), code=(1, 2))
         self.assertEqual(self.current(self.at[0])["approval"]["status"], "pending")
 
     def person_says(self, verb, *more):
@@ -199,7 +200,7 @@ class Resumed(daily.Daily):
             self.assertIn(f"\nTo change   {NOTE}\n", self.runs(*argv, code=(0, 1, 2)))
         self.hook("SessionEnd", *self.at)
         self.assertIn(NOTE, self.resumes(task, CLIENTS[0]))
-        self.runs("finish", code=(1, 2))
+        self.runs("finish", "--report", passing(self.root), code=(1, 2))
         self.person_says("approve")
         self.assertNotIn(NOTE, self.runs("task", "show"))
 

@@ -19,6 +19,14 @@ from tests.test_daily_flow import CODE, NOTES, REPORT, SPEC, TESTS
 
 ROOT = Path(__file__).resolve().parents[1]
 CLAUDE, CODEX = ("claude-1", "claude"), ("codex-1", "codex")
+BLOCK_OF_RC1 = """<!-- atipspec:workspace -->
+AtipSpec follows the work in this project through its hooks: there is nothing to register.
+- For a feature or a bug fix, read the `atipspec-work` skill first.
+- Before writing code, look for what exists with `atipspec search NAME`; before changing a file, run `atipspec impact PATH`.
+- When a person must decide, show what AtipSpec shows and wait. To ask in the chat, run exactly `atipspec approve ID`,
+  alone on its line. Never answer for them.
+<!-- /atipspec:workspace -->
+"""
 # As Claude Code 2.1.353 sends a request that was pasted.
 WANTED = "Necesito Turno, una web local en español para una peluquería. Sin paquetes npm ni servicios externos."
 PASTED = f'\n\n<pasted_content id="7e2b">\n{WANTED}\n</pasted_content id="7e2b">\n'
@@ -701,7 +709,7 @@ class WithoutNamingIt(unittest.TestCase):
         run.setUp()
         self.addCleanup(run.doCleanups)
         page = run.root / "CLAUDE.md"
-        page.write_text("# Ours\n" + integrations.RC1_INSTRUCTIONS + "- added later\n", encoding="utf-8")
+        page.write_text("# Ours\n" + BLOCK_OF_RC1 + "- added later\n", encoding="utf-8")
         supported = clients.Detection(True, "9.9.9", clients.State.SUPPORTED)
         with patch.object(integrations, "detect", return_value=supported):
             self.assertTrue(connect_project(run.ws, "claude", probe=True)["ok"])

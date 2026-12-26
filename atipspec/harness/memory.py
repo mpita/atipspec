@@ -10,6 +10,7 @@ from .workspace import (
     check_rule,
     decode,
     identifier,
+    known,
     local,
     relative,
     require,
@@ -60,6 +61,9 @@ def signatures(value):
 
 def validate(entity: dict, ws: Workspace):
     identifier(entity.get("id"))
+    for field, values in (("kind", KINDS), ("state", STATES)):
+        if isinstance(entity.get(field), str):
+            known([entity[field]], values, f"The {field}")
     require(entity.get("kind") in KINDS and entity.get("state") in STATES, "Unknown entity kind or state")
     scope = entity.get("scope")
     require(
@@ -86,7 +90,7 @@ def validate(entity: dict, ws: Workspace):
             signatures(needs)
         if "source" in entity:
             relative(entity["source"])
-    require(set(entity) <= keys, f"Unexpected memory fields: {sorted(set(entity) - keys)}")
+    known(entity, keys, "The field")
     links = entity.get("links", [])
     require(isinstance(links, list), "Expected a list of links")
     for link in links:

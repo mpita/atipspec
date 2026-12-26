@@ -11,10 +11,10 @@ Você instala o programa uma vez por máquina e prepara cada projeto uma vez. De
 
 ## Instalar o programa
 
-A partir do [PyPI](https://pypi.org/project/atipspec/0.5.0rc3/):
+A partir do [PyPI](https://pypi.org/project/atipspec/1.0.0rc1/):
 
 ```bash
-uv tool install atipspec==0.5.0rc3
+uv tool install atipspec==1.0.0rc1
 atipspec --version
 ```
 
@@ -23,10 +23,10 @@ atipspec --version
 Se os seus contratos são arquivos OpenAPI em YAML, adicione o extra que os lê. Para JSON não é preciso nada:
 
 ```bash
-uv tool install "atipspec[openapi]==0.5.0rc3"
+uv tool install "atipspec[openapi]==1.0.0rc1"
 ```
 
-`uv tool install` coloca `atipspec` no seu `PATH`. Os hooks do assistente executam o comando por esse nome, então o cliente precisa enxergá-lo. Se o seu terminal não o encontrar, execute `uv tool update-shell` e abra um novo. Se preferir um ambiente virtual, instale com `python -m pip install atipspec==0.5.0rc3` e ative-o antes de abrir o cliente.
+`uv tool install` coloca `atipspec` no seu `PATH`. Os hooks do assistente executam o comando por esse nome, então o cliente precisa enxergá-lo. Se o seu terminal não o encontrar, execute `uv tool update-shell` e abra um novo. Se preferir um ambiente virtual, instale com `python -m pip install atipspec==1.0.0rc1` e ative-o antes de abrir o cliente.
 
 ## Preparar um projeto
 
@@ -38,8 +38,8 @@ atipspec init
 
 ```text
 AtipSpec is ready in /home/ana/notes.
-  Claude Code: hooks, instructions (CLAUDE.md), skill
-  Codex: hooks, instructions (AGENTS.md), skill
+  Claude Code: hooks (not seen acting yet), instructions (CLAUDE.md), skill
+  Codex: hooks (not seen acting yet), instructions (AGENTS.md), skill
 First time: trust this folder and its hooks when your assistant asks. Restart a session that was already open.
 Next: open your assistant here and say what you want to change.
 ```
@@ -56,11 +56,17 @@ Na primeira vez, o assistente pede que você confie na pasta e nos hooks. Diga s
 
     O Codex não consegue perguntar sobre a edição de um arquivo. O AtipSpec a recusa e você aprova com `atipspec approve ID`. Veja [como fica](../work/specification.md#codex).
 
-`init` só diz `ready` quando não conhece nada que desligue os hooks. Ele não vê se você confiou neles: peça uma mudança pequena e olhe `atipspec tasks`. Se nada aparecer, veja [Se algo falhar](../troubleshooting.md#no-hooks).
+`init` só diz `ready` quando não conhece nada que desligue os hooks. Ele não vê se você confiou neles, nem se [a sua empresa](../company.md#managed) os desliga, por isso acrescenta `not seen acting yet` (ainda não foram vistos atuando) até o seu assistente responder pela primeira vez. Se `atipspec tasks` vier vazio depois de uma mudança pequena, veja [Se algo falhar](../troubleshooting.md#no-hooks).
 
 ## Atualizar
 
-Instale a versão nova da mesma forma, com o número, e execute `atipspec init` em cada projeto. Isso renova o bloco e a skill que você não editou.
+Instale a versão nova da mesma forma, com o número:
+
+```bash
+uv tool install --force atipspec==1.0.0rc1
+```
+
+Os seus projetos continuam funcionando. Se um deles tem instruções da versão anterior, o seu assistente avisa uma vez e pergunta: diga sim, ou execute `atipspec init` ali. Isso mantém o que você escreveu e o que você editou, e dá o mesmo resultado em todos os clones. O que cada versão mantém está em [compatibilidade](../reference/compatibility.md).
 
 ## Remover
 
@@ -75,7 +81,7 @@ atipspec init --guided
 ```
 
 ```text
-  spec-driven delivery with a deterministic gate · v0.5.0rc3
+  spec-driven delivery with a deterministic gate · v1.0.0rc1
 ```
 
 Ele pergunta o nome do projeto, o idioma dos documentos e os seus clientes.

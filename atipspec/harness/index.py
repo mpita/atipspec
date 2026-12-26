@@ -5,24 +5,29 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import time
+from contextlib import suppress
+from functools import cache
 from pathlib import Path
 from stat import S_IFREG, S_ISDIR, S_ISLNK, S_ISREG
 from unicodedata import normalize
 
+from .. import __version__
 from ..errors import AtipSpecError
 from ..gitrepo import around, conflict, earlier, forget, git, kept
 from ..trust import canonical, digest, read_regular
-from . import access, openapi
+from . import access, openapi, reading
 from .extract import EXTRACTORS, knowledge
 from .graph import Graph
 from .memory import contract_issues, signatures
-from .store import UNKNOWN, Told, clean_text, emit, get, put, transaction, unread
+from .store import UNKNOWN, Busy, Told, clean_text, emit, get, put, transaction, unread
 from .workspace import LANGUAGES, SKIP, TECH, Workspace, decode, local, relative, require
 
 MAX_PARSE = 1_000_000
-INDEX_FORMAT = 11
 GONE, CLOSED = os.stat_result((0,) * 10), os.stat_result((S_IFREG, *(0,) * 9))  # removed, or in a closed folder
-FIRST_INDEX = 3000  # files: a hook has 30 seconds, and to read more for the first time may take longer
+AT_ONCE = 1000  # files: with more, a whole reading is done in turns, and between two of them other sessions work
+TURN = 1.0  # seconds
+REST = 0.13  # between two turns: who waits for the database looks at it every tenth of a second
 
 
 SEEN = (".github", ".gitlab-ci.yml", ".coveragerc")  # they say what is verified
@@ -259,6 +264,106 @@ def extract(graph, ws, owner, path, raw, revision):
     return issue or ", ".join(f"{name} is written twice" for name in dict.fromkeys(graph.repeated[:5])) or None
 
 
+@cache
+def reads():
+    """How this installation reads a file: see reading.py. An index with another mark is read again, once."""
+    return reading.mark(_enter, _content, Graph)
+
+
+def _enter(graph, ws, owner, revision, raw, closed=None):
+    """Put a file and what it defines in the graph. Returns why it cannot be read, or None."""
+    _, repo, name = owner.split(":", 2)
+    path = Path(name)
+    graph.remove(owner)
+    _place(graph, owner, repo, path, revision, access.profile(name, raw))
+    return closed or extract(graph, ws, owner, path, raw, revision)
+
+
+def _place(graph, owner, repo, path, revision, profile=None):
+    """The file itself, in its folder."""
+    kind = "test-file" if path.stem.startswith("test_") or "tests" in path.parts else "file"
+    graph.node(owner, owner, kind, path.as_posix(), scope="repo:" + repo, payload=profile)
+    folder = "repo:" + repo if path.parent == Path(".") else f"dir:{repo}:{path.parent.as_posix()}"
+    graph.edge(owner, folder, owner, "contains", "filesystem", revision)
+
+
+def _content(source, stat):
+    """(digest, bytes or None, why it is closed, stamp) of a file as it is now."""
+    try:
+        return *fingerprint(source, stat), None, file_stamp(stat)
+    except PermissionError:  # without its stamp: in Windows another program may have it open for a while
+        return digest(b"\0closed"), None, "it cannot be opened: no permission", ""
+
+
+def _nested(ws):
+    """The folder of each repository, and the repositories that are inside each one."""
+    roots = {repo: ws.repository(repo) for repo in ws.repos}
+    children: dict[Path, set[Path]] = {root: set() for root in roots.values()}
+    for root in roots.values():
+        if around_it := next((parent for parent in root.parents if parent in children), None):
+            children[around_it].add(root)
+    return roots, children
+
+
+def complete(db):
+    """Whether this version already read the project: what follows a change reads only what changed."""
+    return get(db, "format") == reads() and bool(get(db, "snapshot"))
+
+
+def _forget(db):
+    if get(db, "format") not in (None, reads()):
+        if reading.replaced():
+            raise Told("AtipSpec was updated while this was running. Start the session again")
+        if not get(db, "snapshot") and time.time() - (get(db, "filling") or 0) < 5:
+            raise Busy("Another installation of AtipSpec is reading this project, try again.")  # each would undo what the other reads
+    if get(db, "fts"):
+        db.execute("DELETE FROM search")
+    for table in ("nodes", "edges", "files", "cache"):
+        db.execute(f"DELETE FROM {table}")
+    put(db, "format", reads())
+    put(db, "snapshot", None)
+
+
+def catch_up(db, ws, seconds=None):
+    """Read a large project that this version did not read yet, in turns that are committed one by one: another session
+    waits for one turn and not for all of them, and a hook that has no time left leaves the rest to the next.
+    Returns (what it read, how many are left). Nobody answers from an index that is not complete."""
+    if complete(db):
+        return {}, 0
+    until, done = time.monotonic() + (float("inf") if seconds is None else seconds), {}
+    roots, children = _nested(ws)
+    found = [(f"file:{repo}:{name}", *checked) for repo, root in roots.items() if root.is_dir()
+             for name, checked in _scan(root, children[root], {"conflicts": []})
+             if checked and S_ISREG(checked[1].st_mode) and not name.startswith(".atipspec/")]
+    if len(found) <= AT_ONCE:
+        return {}, 0
+    found = list({owner: (owner, *rest) for owner, *rest in reversed(found)}.values())
+    while found:
+        with transaction(db, write=True):
+            if get(db, "format") != reads():
+                _forget(db)
+            elif get(db, "snapshot"):
+                return done, 0  # another session finished it
+            graph, turn = Graph(db), time.monotonic() + TURN
+            known = dict(tuple(row) for row in db.execute("SELECT id,stamp FROM files"))
+            found = [item for item in found if known.get(item[0]) != file_stamp(item[2])]
+            while found:
+                owner, source, stat = found.pop()
+                with suppress(FileNotFoundError):  # removed meanwhile
+                    sha, raw, closed, stamp = _content(Path(source), stat)
+                    issue = _enter(graph, ws, owner, sha, raw, closed)
+                    db.execute("INSERT OR REPLACE INTO files VALUES(?,?,?,?,?,?,?)",
+                               (owner, *owner.split(":", 2)[1:], sha, stamp, None, issue))
+                    done[owner] = sha
+                if time.monotonic() >= turn:
+                    break
+            put(db, "filling", time.time())
+        if time.monotonic() > until:
+            break
+        time.sleep(REST)
+    return done, len(found)
+
+
 def _unavailable(ws, coverage, target):
     """The repository a reference points into when that repository is not fully present here.
     An absent or partial checkout is not a missing dependency: the reference cannot be verified."""
@@ -362,10 +467,16 @@ def diagnostics(db, ws, coverage, limits=None):
     return sorted(set(issues))
 
 
-def refresh(db, ws: Workspace, *, rebuild=False, waited=False, asked=False):
-    """Refresh a generation or roll everything back (also FTS). ``waited`` by a client, or ``asked`` for by itself."""
+def refresh(db, ws: Workspace, *, rebuild=False, asked=False):
+    """Refresh a generation or roll everything back (also FTS). ``asked`` for by itself."""
+    done = {}
+    if not db.in_transaction:  # a large project in turns, and what changed since then at once
+        if rebuild:
+            with transaction(db, write=True):
+                _forget(db)
+        done, rebuild = catch_up(db, ws)[0], False
     with transaction(db, write=True):
-        return _refresh(db, ws, rebuild, waited, asked)
+        return _refresh(db, ws, rebuild, asked, done)
 
 
 def invalidate(db, touched, *, all_entries=False):
@@ -381,20 +492,19 @@ def invalidate(db, touched, *, all_entries=False):
     return len(stale)
 
 
-def _refresh(db, ws, rebuild, waited, asked):
+def _refresh(db, ws, rebuild, asked, done):
     forget()
     graph = Graph(db)
-    if rebuild or get(db, "format") != INDEX_FORMAT:
-        if graph.fts:
-            db.execute("DELETE FROM search")
-        for table in ("nodes", "edges", "files", "cache"):
-            db.execute(f"DELETE FROM {table}")
-        put(db, "format", INDEX_FORMAT)
-        put(db, "snapshot", None)
-    previous = {row["id"]: row for row in db.execute("SELECT * FROM files")}
+    if rebuild or get(db, "format") != reads():
+        _forget(db)
     old_coverage = get(db, "coverage") or {}
     indexed = bool(get(db, "snapshot"))
-    roots = {repo: ws.repository(repo) for repo in ws.repos}
+    roots, children = _nested(ws)
+    config_hash = digest(canonical(ws.config))
+    if get(db, "config_hash") != config_hash:
+        # What a record of the memory may name (a repository, for one) depends on the configuration.
+        db.execute("UPDATE files SET stamp='',sha='' WHERE issue IS NOT NULL AND path GLOB '.atipspec/memory/*'")
+    previous = {row["id"]: row for row in db.execute("SELECT * FROM files")}
     coverage, limits = {}, []
     added, changed, removed, invalidated, dirs, unsure = {}, [], {}, set(), {}, {}
     rehashed = 0
@@ -447,15 +557,6 @@ def _refresh(db, ws, rebuild, waited, asked):
 
     if not graph.fts:
         limits.append("FTS5 unavailable. Using literal substring search.")
-    children: dict[Path, set[Path]] = {root: set() for root in roots.values()}
-    for root in roots.values():
-        for parent in root.parents:
-            if parent in children:
-                children[parent].add(root)
-                break
-    if waited and not indexed and FIRST_INDEX < sum(
-            1 for root in roots.values() if root.is_dir() for _ in _scan(root, children[root], {"conflicts": []})):
-        raise Told("AtipSpec has no index here yet. Run once: atipspec index")
     for repo, root in roots.items():
         spec = ws.repos[repo]
         info = coverage[repo] = {
@@ -499,12 +600,11 @@ def _refresh(db, ws, rebuild, waited, asked):
             stamp = file_stamp(stat)
             old = previous.pop(owner, None)
             if old and stamp == old["stamp"]:
+                if owner in done:
+                    added[owner] = old["sha"]
                 continue
-            source, path = Path(source), Path(name)
-            try:
-                (sha, raw), closed = fingerprint(source, stat), None
-            except PermissionError:  # without its stamp: in Windows another program may have it open for a while
-                sha, raw, closed, stamp = digest(b"\0closed"), None, "it cannot be opened: no permission", ""
+            path = Path(name)
+            sha, raw, closed, stamp = _content(Path(source), stat)
             if old and old["sha"] == sha:
                 rehashed += not closed  # read again for nothing: the file was touched, not changed
                 db.execute("UPDATE files SET stamp=?,revision=? WHERE id=?", (stamp, info["revision"], owner))
@@ -517,12 +617,7 @@ def _refresh(db, ws, rebuild, waited, asked):
                 added[owner] = sha
             if memory := name.startswith(".atipspec/memory/"):
                 db.execute("SAVEPOINT memory")
-            graph.remove(owner)
-            kind = "test-file" if path.stem.startswith("test_") or "tests" in path.parts else "file"
-            graph.node(owner, owner, kind, name, scope="repo:" + repo, payload=access.profile(name, raw))
-            parent_key = "repo:" + repo if path.parent == Path(".") else f"dir:{repo}:{path.parent.as_posix()}"
-            graph.edge(owner, parent_key, owner, "contains", "filesystem", sha)
-            issue = closed or extract(graph, ws, owner, path, raw, sha)
+            issue = _enter(graph, ws, owner, sha, raw, closed)
             if memory and issue:  # until it can be read again, the rules that it gave last hold
                 db.execute("ROLLBACK TO memory")
                 if old and asked and "Git conflict" not in issue:  # it is told, and the index stays as it was
@@ -537,8 +632,7 @@ def _refresh(db, ws, rebuild, waited, asked):
                     if not known:  # it had no rules if the index was here, saw none in it and no commit has it
                         new = indexed and before is None and UNKNOWN not in (old and old["issue"] or "")
                         unsure[owner] = issue, not new
-                graph.node(owner, owner, kind, name, scope="repo:" + repo)
-                graph.edge(owner, parent_key, owner, "contains", "filesystem", sha)
+                _place(graph, owner, repo, path, sha)
             touch(owner)
             db.execute("INSERT OR REPLACE INTO files VALUES(?,?,?,?,?,?,?)",
                        (owner, repo, name, sha, stamp, info["revision"], issue))
@@ -573,8 +667,8 @@ def _refresh(db, ws, rebuild, waited, asked):
     for spec in ws.repos.values():
         for dep in spec.get("depends", []):
             coverage.setdefault(dep, {"status": "unregistered", "dependencies": None})
-    config_hash = digest(canonical(ws.config))
-    inventory_key = digest(canonical({"config": config_hash, "coverage": coverage, "fts": graph.fts}))
+    # Another version may say something else of the same content: that is worked out again, and no file is read for it.
+    inventory_key = digest(canonical({"config": config_hash, "coverage": coverage, "fts": graph.fts, "by": __version__}))
     if get(db, "inventory") == inventory_key and get(db, "snapshot") and not (added or changed or removed):
         if rehashed:
             emit(db, "index.repeated", files=rehashed, confidence="OBSERVED")

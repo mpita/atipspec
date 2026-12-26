@@ -26,7 +26,7 @@ from atipspec.junit import covers, unloadable
 from atipspec.project import Project
 from atipspec.trust import digest
 from tests.enterprise_workspace import enterprise
-from tests.helpers import remove_tree
+from tests.helpers import passing, remove_tree
 from tests.test_active_task import MARKERS
 from tests.test_risk_and_approval import PLAIN, Terminal, git_in
 from tests.test_stabilization import Clients
@@ -764,12 +764,12 @@ class Daily(Clients):
         self.assertLess(asked.index("Risk: HIGH"), asked.index("AC-001"))
         self.review()
         self.review(security=True)
-        self.assertIn("AC-001 is for a person to check", self.agent("finish")[1])
+        self.assertIn("AC-001 is for a person to check", self.agent("finish", "--report", passing(self.root))[1])
         said, asked = self.agent("approve")
         self.assertEqual((said, asked.split("\n")[0]), ("ask", "Did you check this yourself, and is it as it says?"))
         self.assertEqual(self.agent("approve", yes=True)[0], 0)
         # To have looked at it is not to accept the change of access either.
-        self.assertNotEqual(self.agent("finish")[0], 0)
+        self.assertNotEqual(self.agent("finish", "--report", passing(self.root))[0], 0)
         self.assertEqual(self.current()["approval"]["action"], "integrate")
         self.assertIn("HIGH change", self.current()["approval"]["reason"])
 
@@ -2241,7 +2241,7 @@ class Daily(Clients):
         self.command("index")
         self.prompt("Let everybody in")
         self.edit("auth/access.py", "def may_edit(user):\n    return True\n")
-        self.agent("finish")
+        self.agent("finish", "--report", passing(self.root))
         self.assertEqual(self.current()["approval"]["status"], "pending")
         self.agent("review", "--task", "--finding", "auth/access.py:2 anybody edits")
         self.assertNotEqual((self.current()["approval"] or {}).get("status"), "pending")

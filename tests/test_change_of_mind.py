@@ -423,7 +423,8 @@ class WhatIsSaid(Conversation):
     def test_no_command_is_given_to_the_person(self):
         self.prompt("Tidy it")
         self.edit("README.md", "# Notas\n")
-        said = self.hook("Stop", *CLAUDE, stop_hook_active=False)["systemMessage"]
+        self.assertEqual(self.hook("Stop", *CLAUDE, stop_hook_active=False)["decision"], "block")  # first it is told to the assistant
+        said = self.hook("Stop", *CLAUDE, stop_hook_active=True)["systemMessage"]
         self.assertEqual(said, "AtipSpec: this work is not checked yet. Ask your assistant to finish it.")
 
     def test_the_specification_is_defined_with_the_person(self):

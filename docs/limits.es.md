@@ -35,7 +35,7 @@ Lo que cambies tú o cambie un programa con una tarea abierta se nombra y no se 
 
 ## Quién lo hizo no se demuestra
 
-El asistente dice que revisó otro agente; AtipSpec comprueba qué contenido, no quién. Una aprobación es un registro, no una firma: un hook o una función del cliente puede contestar el diálogo, y AtipSpec no lo distingue. La comprobación del terminal es una barrera, no una garantía: un proceso suelto de su cliente, por ejemplo en su propio `tmux`, parece tuyo. Una orden que esconde `approve` a propósito (`app?ove`, `${X#x}`, un texto codificado, un script escrito en una llamada y ejecutado en otra) no se reconoce. Un informe de pruebas no prueba quién las ejecutó.
+El asistente dice que revisó otro agente; AtipSpec comprueba qué contenido, no quién. Una aprobación es un registro, no una firma: un hook o una función del cliente puede contestar el diálogo, y AtipSpec no lo distingue. La comprobación del terminal es una barrera, no una garantía: un proceso suelto de su cliente, por ejemplo en su propio `tmux`, parece tuyo. Una orden que esconde `approve` a propósito (`app?ove`, `${X#x}`, un texto codificado, un script escrito en una llamada y ejecutado en otra) no se reconoce. Un informe de pruebas no demuestra quién las ejecutó, ni que sus pruebas traten de lo que cambió: fuera de una especificación basta cualquier informe cuyas pruebas pasaron. Tampoco dice en qué rama se ejecutaron.
 
 ## Pruebas en otros lenguajes
 
@@ -43,7 +43,11 @@ Solo Python, JavaScript y TypeScript se leen prueba a prueba. En Go, Java, Kotli
 
 ## Sin demostrar en el uso diario
 
-Esta versión se probó con sesiones de cliente simuladas. No se ha validado con sesiones reales en el trabajo de cada día. Aprobar en el chat desde Codex se apoya en sus reglas, una función experimental, y en un ajuste que Codex escribe en el archivo de la sesión, con un formato que puede cambiar: si AtipSpec no puede leerlo, decides en tu terminal.
+Esta versión se probó con sesiones de cliente simuladas. Una candidata anterior se usó una vez con Claude Code y Codex reales; esta no se ha validado con ellos en el trabajo de cada día. Aprobar en el chat desde Codex se apoya en sus reglas, una función experimental, y en un ajuste que Codex escribe en el archivo de la sesión, con un formato que puede cambiar: si AtipSpec no puede leerlo, decides en tu terminal.
+
+## Cuando una respuesta termina sin comprobar
+
+AtipSpec pide una vez al asistente que compruebe lo que cambió, y solo te avisa si no lo hizo. Se apoya en cómo continúa una respuesta cada cliente, y en esta versión no lo hemos probado con los reales. Si el asistente termina con una pregunta para ti, no se dice nada.
 
 ## Señales, no análisis
 

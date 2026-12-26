@@ -14,9 +14,11 @@ from dataclasses import dataclass, field
 from pathlib import Path, PureWindowsPath
 from uuid import uuid4
 
+from .. import __version__
 from ..errors import AtipSpecError
 from ..gitrepo import conflict
 from ..trust import read_regular
+from . import pieces
 
 MANIFEST = ".atipspec/workspace.json"
 # Personal and machine-specific: where each repository lives here and personal preferences. Never
@@ -158,16 +160,37 @@ def save(path: Path, data: dict):
     atomic(path, (json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True) + "\n").encode())
 
 
+class Later(AtipSpecError):
+    """Something that this version does not know, and a later one may."""
+
+
+LATER = "it may be of a later AtipSpec than this one ({}). If a teammate uses it, update yours: {}. If not, correct it"
+
+
+def known(data, keys, what):
+    """Refuse a field that this version does not know: to go on without it could mean to go on without a rule."""
+    if others := sorted(map(str, set(data) - set(keys))):
+        raise Later(f"{what} {', '.join(others[:5])} is not known here: {LATER.format(__version__, pieces.update())}")
+
+
 def check_rule(rule):
     from .policy import ACTIONS, FACTORS
 
+    if isinstance(rule, dict):
+        known(rule, {"level", "action", "path", "factor", "allow_untested"}, "In a policy rule,")
+        for field, values in (("level", RANKS), ("action", (*ACTIONS, "*")), ("factor", FACTORS)):
+            if isinstance(value := rule.get(field), str) and re.fullmatch(r"[\w*-]+", value):
+                known([value], values, f"In a policy rule, {field}")
+
     require(
         isinstance(rule, dict)
-        and set(rule) <= {"level", "action", "path", "factor"}
+        and set(rule) <= {"level", "action", "path", "factor", "allow_untested"}
+        # A rule only makes it stricter, and it is about the end of a work: no action of its own goes with it.
+        and ("allow_untested" not in rule or rule["allow_untested"] is False and rule.get("action", "*") in ("*", "edit"))
         and rule.get("level") in RANKS
         and rule.get("action", "*") in (*ACTIONS, "*")
         and ("factor" not in rule or rule["factor"] in FACTORS)
-        and all(isinstance(x, str) and x.strip() for x in rule.values()),
+        and all(isinstance(x, str) and x.strip() for key, x in rule.items() if key != "allow_untested"),
         f"Invalid policy rule {rule!r}",
     )
 
@@ -185,8 +208,8 @@ def _read(root: Path, name: str, use):
     except (AtipSpecError, ValueError, TypeError, AttributeError, LookupError, RecursionError, PermissionError) as exc:
         line = conflict(raw.decode("utf-8", "replace"))
         said = "it cannot be opened: no permission" if isinstance(exc, PermissionError) else exc
-        raise Unusable(f"{name}: {f'unresolved Git conflict, line {line}' if line else said}. "
-                       "A person corrects it by hand: nothing runs until then") from exc
+        until = "Nothing runs until then" if isinstance(exc, Later) and not line else "A person corrects it by hand: nothing runs until then"
+        raise Unusable(f"{name}: {f'unresolved Git conflict, line {line}' if line else said}. {until}") from exc
 
 
 @dataclass(frozen=True)
@@ -216,6 +239,10 @@ class Workspace:
 
     def validate(self):
         data = self.config
+        known(data, {"schema", "id", "repositories", "knowledge", "rules", "tokens", "retention", "idle_seconds", "budgets", "approvals",
+                     "tdd", "allow_untested"}, "The setting")
+        if type(data.get("schema")) is int:
+            known([data["schema"]], [1], "The schema")
         require(
             data.get("schema") == 1
             and isinstance(data.get("repositories"), dict)
@@ -223,26 +250,14 @@ class Workspace:
             and type(data.get("tokens")) is int
             and 0 < data["tokens"] <= 100000
             and data.get("knowledge") in self.repos
-            and "id" in data
-            and set(data)
-            <= {
-                "schema",
-                "id",
-                "repositories",
-                "knowledge",
-                "rules",
-                "tokens",
-                "retention",
-                "idle_seconds",
-                "budgets",
-                "approvals",
-                "tdd",
-            },
+            and "id" in data,
             "Invalid workspace manifest",
         )
         require(data.get("approvals", "risk") in ("risk", "all"),
                 'Invalid approvals: use "risk" (a person decides when the risk is high) or "all" (on every task)')
         require(type(data.get("tdd", True)) is bool, "Invalid tdd: use true (each criterion has a test that failed first) or false")
+        require(type(data.get("allow_untested", True)) is bool,
+                "Invalid allow_untested: use true (a person can accept that a work ends without tests, and says why) or false")
         for field in ("retention", "idle_seconds"):
             value = data.get(field, 1)
             require(type(value) is int and 1 <= value <= 1_000_000, f"Invalid {field}")
@@ -301,6 +316,16 @@ class Workspace:
         shared = _read(root, manifest, lambda data: cls(root, data).validate().config)
         # What is wrong from here on is of this machine's own file.
         return _read(root, LOCAL if settings else manifest, lambda _: cls.compose(root, shared, settings, manifest))
+
+    @classmethod
+    def plain(cls, root: Path):
+        """For who only checks a repository that has specifications and no settings of its own, as one that a workspace
+        registers from outside: nothing is written, and it is the same in every checkout."""
+        root = root.resolve(strict=True)
+        if local(root, MANIFEST).exists() or _local_settings(root).get("shared") or not any((root / ".atipspec/specs").glob("*.md")):
+            return cls.load(root)
+        return cls(root, {"schema": 1, "id": "unregistered", "knowledge": "root", "tokens": 3000, "rules": [],
+                          "repositories": {"root": {"path": "."}}}).validate()
 
     @classmethod
     def compose(cls, root: Path, shared: dict, settings: dict, manifest: str = MANIFEST):

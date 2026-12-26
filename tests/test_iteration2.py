@@ -185,7 +185,7 @@ class SessionTests(Fixture):
         self.assertEqual(self.command("agents"), [])
         self.assertEqual(dashboard.query(self.root, "/events", {})["tasks"], [])
         self.assertIn("AtipSpec", str(self.hook("SessionStart")))
-        self.hook("UserPromptSubmit", prompt="Edit area\nnever retain the rest")
+        self.hook("UserPromptSubmit", prompt="Edit area\nnever retain password=hunter2hunter2")
         self.assertEqual(self.command("tasks"), [])
         tool = {
             "tool_name": "Write",
@@ -196,7 +196,7 @@ class SessionTests(Fixture):
         self.write("area.py", "x=42")
         self.hook("PostToolUse", **tool)
         stop = self.hook("Stop")
-        self.assertIn("not checked yet", stop["systemMessage"])
+        self.assertIn("not checked yet", stop["reason"])
         (task,) = self.command("tasks")
         # H03: the end of a response is not the end of the task.
         self.assertEqual(task["status"], "implemented")
@@ -214,7 +214,7 @@ class SessionTests(Fixture):
         self.assertIsNone(task["usage"]["tokens"])
         self.assertEqual(state["agents"][0]["status"], "disconnected")
         self.assertNotIn("private-body", str(state))
-        self.assertNotIn("never retain", str(state))
+        self.assertNotIn("hunter2", str(state))
         shown = mcp.call(self.root, "show", {"key": task["id"]})
         self.assertEqual({k: v for k, v in shown.items() if k != "turn_log"}, task)
         self.assertEqual(len(shown["turn_log"]), 1)

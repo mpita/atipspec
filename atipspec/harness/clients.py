@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 
+from . import pieces
 from .workspace import Workspace, local, require
 
 
@@ -46,11 +47,6 @@ def launch(_ws):
     """MCP server arguments. No --root: the server finds the workspace from the directory the client
     starts it in, so a committed configuration holds no path of this machine."""
     return ["workspace", "mcp"]
-
-
-def launch_before(ws):
-    """Arguments written by 0.4.0rc1 and earlier, recognised only to upgrade them exactly."""
-    return ["workspace", "--root", str(ws.root), "mcp"]
 
 
 def portable_executable():
@@ -89,7 +85,7 @@ class Codex:
     # Rules that make the client ask a person about the approval command, when its hooks cannot.
     # Codex reads the rules of a trusted project when it starts; the strictest rule that matches wins.
     rules_file = ".codex/rules/atipspec.rules"
-    rules = "# atipspec:rules (written by atipspec connect codex, removed by atipspec disconnect codex)\n" + "".join(
+    rules = pieces.signed("rules", "".join(
         f"""prefix_rule(
     pattern = [{", ".join(json.dumps(word) for word in words)}],
     decision = "prompt",
@@ -97,7 +93,8 @@ class Codex:
     match = [{json.dumps(" ".join(words))}, {json.dumps(" ".join(words) + " 0123456789ab")}],
     not_match = ["atipspec tasks", "atipspec task show 0123456789ab"],
 )
-""" for words in (("atipspec", "approve"), ("atipspec", "task", "approve")))
+""" for words in (("atipspec", "approve"), ("atipspec", "task", "approve"))),
+        " (written by atipspec init or connect codex, removed by atipspec disconnect codex)")
 
     def configuration(self, ws, *, command=None, args=None):
         return (

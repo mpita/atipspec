@@ -133,7 +133,7 @@ class RetrievalTests(RetrievalFixture):
         revision = Mock(stdout=b"abcdef\n", returncode=0)
         files = Mock(stdout=b"H app.py\0", returncode=0)
         with (
-            patch("atipspec.harness.index.git", side_effect=[revision, files] * 3),
+            patch("atipspec.harness.index.git", side_effect=[revision, files] * 4),
             patch("shutil.which", return_value="git"),
         ):
             first = self.result("index")

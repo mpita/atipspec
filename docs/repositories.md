@@ -6,6 +6,8 @@ What the team shares travels through Git. What runs on your machine stays there.
 
 `.atipspec/` (the ignored parts are already excluded), the client folders, `CLAUDE.md` and `AGENTS.md`. See [files](reference/files.md). A teammate runs `atipspec init` in their clone. Their approvals are their own.
 
+After an update, one person runs `atipspec init` and commits the changes: any clone gives the same result. What a later version wrote, an earlier one leaves as it is.
+
 If a command changes `workspace.json`, the next `finish` asks you. What a teammate's commit or another branch brings in it does not ask.
 
 ## Several repositories
@@ -28,4 +30,4 @@ When a specification changes a contract, the question names the other repositori
 
 ## Protect integration
 
-Local checks are not a merge gate. Use protected branches, required reviews and CI. Guided delivery also has `merge-check`: see [teams and scale](teams.md).
+Local checks are not a merge gate. Use protected branches, required reviews and CI. Your pipeline can [check the agreed criteria](company.md#ci) with its own test results. Guided delivery also has `merge-check`: see [teams and scale](teams.md).

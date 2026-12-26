@@ -19,7 +19,7 @@ from unittest.mock import patch
 
 from atipspec.accept import AGENT_MARKERS
 from atipspec.cli import main
-from atipspec.harness import integrations
+from atipspec.harness import integrations, pieces
 from atipspec.harness.effects import classify_shell
 from atipspec.project import resource_root
 from tests.helpers import remove_tree
@@ -138,16 +138,26 @@ class Setup(unittest.TestCase):
 
     def test_hooks_that_name_a_program_in_a_folder_with_spaces_are_ours_too(self):
         """An earlier version wrote the path of the program, which the shell needs between quotes, as any one in Windows."""
-        from atipspec.harness import clients
-        from tests.test_integrations import PortableConfigurationTests
-
+        mine = '{"model": "opus"}'
         for program in ("/opt/my tools/bin/atipspec", "C:\\tools\\atipspec.exe"):
-            with self.subTest(program), patch.object(clients, "executable", return_value=program), \
-                    patch.object(integrations, "executable", return_value=program), \
-                    patch.object(integrations, "portable_executable", return_value="atipspec"):
-                done = unittest.TestResult()
-                PortableConfigurationTests("test_files_written_by_0_4_0rc1_are_upgraded_and_removed_byte_for_byte").run(done)
-                self.assertEqual([error for _, error in done.failures + done.errors], [])
+            for recorded in (True, False):  # and in the clone of a teammate, who has no record of it
+                with self.subTest(program, recorded=recorded), patch.object(integrations, "executable", return_value=program):
+                    shutil.rmtree(self.root / ".atipspec", ignore_errors=True)
+                    self.write(".claude/settings.json", mine)
+                    with patch.object(integrations, "portable_executable", return_value=program):
+                        self.init()
+                    self.assertIn(json.dumps(program)[1:-1], self.read(".claude/settings.json"))
+                    if not recorded:
+                        shutil.rmtree(self.root / ".atipspec/state")
+                    with patch.object(integrations, "portable_executable", return_value="atipspec"):
+                        self.init()
+                    text = self.read(".claude/settings.json")
+                    self.assertNotIn(json.dumps(program)[1:-1], text)
+                    self.assertEqual(text.count("atipspec hook claude"), len(integrations.EVENTS["claude"]))
+                    with patch.object(integrations, "portable_executable", return_value="atipspec"):
+                        self.disconnect("claude")
+                    self.assertEqual(json.loads(self.read(".claude/settings.json"))["model"], "opus")
+                    self.assertNotIn("atipspec", self.read(".claude/settings.json"))
 
     def test_repeating_changes_nothing(self):
         self.write("CLAUDE.md", "# Mine\n")
@@ -201,17 +211,17 @@ class Setup(unittest.TestCase):
     def test_an_earlier_block_and_skill_are_upgraded_when_unedited(self):
         old = integrations.MCP_INSTRUCTIONS
         with patch.object(integrations, "INSTRUCTIONS", old), \
-                patch.object(integrations, "daily_skill", return_value="old skill\n"):
+                patch.object(integrations, "daily_skill", return_value=(skill := pieces.signed("skill", "old skill\n"))):
             self.write("CLAUDE.md", "# Mine\n")
             self.init()
         self.assertIn(old, self.read("CLAUDE.md"))
         self.write("CLAUDE.md", self.read("CLAUDE.md") + "- added later\n")
-        self.write(SKILLS["codex"], "old skill, edited\n")
+        self.write(SKILLS["codex"], edited := skill.replace("old", "my"))
         text = self.init()
         self.assertEqual(self.read("CLAUDE.md"), "# Mine\n" + integrations.INSTRUCTIONS + "- added later\n")
         self.assertEqual(self.read("AGENTS.md"), integrations.INSTRUCTIONS)
         self.assertEqual(self.read(SKILLS["claude"]), integrations.daily_skill())
-        self.assertEqual(self.read(SKILLS["codex"]), "old skill, edited\n")
+        self.assertEqual(self.read(SKILLS["codex"]), edited)
         self.assertIn(SKILLS["codex"], text)
         self.disconnect("claude")
         self.assertEqual(self.read("CLAUDE.md"), "# Mine\n- added later\n")
@@ -259,7 +269,7 @@ class Setup(unittest.TestCase):
         (self.root / "CLAUDE.md").symlink_to("AGENTS.md")
         text = self.init()
         self.assertTrue((self.root / "CLAUDE.md").is_symlink())
-        self.assertEqual(self.read("AGENTS.md").count("<!-- atipspec:workspace -->"), 1)
+        self.assertEqual(self.read("AGENTS.md").count("<!-- atipspec:workspace"), 1)
         self.assertIn("CLAUDE.md is a link", text)
         outside = self.root.parent / "outside.json"
         outside.write_text("{}")
@@ -631,7 +641,7 @@ class Setup(unittest.TestCase):
                     self.assertEqual(self.read(".claude/settings.json") != before, bool(clients) and not clash)
                     kept = self.disconnect("claude")["kept"]
                     self.assertEqual(self.read(".claude/settings.json"), before)
-                    self.assertEqual(kept, [".claude/settings.json"] * (ours and event == "Notification"))
+                    self.assertEqual(kept, [".claude/settings.json"] * ours)  # it is not as AtipSpec writes it: it stays, and is named
             self.clients("claude")
             self.write(".claude/settings.json", json.dumps({"disableAllHooks": True, **json.loads(before)}))
             self.assertEqual("hooks installed but not acting" in self.run_cli("init")[1], ours, command)
@@ -1045,7 +1055,7 @@ class Setup(unittest.TestCase):
             text = self.init()
             self.assertNotIn("AtipSpec is ready", text)  # Codex may read its hooks there
             self.assertIn(f"Codex: hooks installed, but it is unknown whether they act: check {self.root}/.codex/hooks.json", text)
-            self.assertIn("Claude Code: hooks, ", text)
+            self.assertIn("Claude Code: hooks (not seen acting yet), ", text)
             self.write(".claude/settings.local.json", '{"disableAllHooks": true}')
             self.assertIn(f"{self.root}/.claude/settings.local.json turns hooks off", self.init())
 
@@ -1165,7 +1175,7 @@ class Setup(unittest.TestCase):
                 self.disconnect("claude")
                 self.assertEqual(self.read("CLAUDE.md"), edited.format(block=""))
 
-    def killed(self, command, stop):
+    def killed(self, command, stop, program=None):
         """Runs a command that dies right after it wrote or removed the file ``stop``."""
         script = ("import os, signal, sys\n"
                   "from pathlib import Path\n"
@@ -1177,6 +1187,7 @@ class Setup(unittest.TestCase):
                   "            os.kill(os.getpid(), signal.SIGKILL)\n"
                   "    return call\n"
                   "from atipspec.harness import integrations\n"
+                  + (f"integrations.executable = lambda: {program!r}\n" if program else "") +
                   "integrations.atomic, Path.unlink = after(integrations.atomic), after(Path.unlink)\n"
                   f"sys.exit(main({command!r}))\n")
         done = subprocess.run([sys.executable, "-c", script], cwd=self.root, capture_output=True, check=False,
@@ -1184,7 +1195,7 @@ class Setup(unittest.TestCase):
         self.assertEqual(done.returncode, -9, done.stdout + done.stderr)
 
     def test_a_kill_half_way_through_an_upgrade_is_repaired_by_init(self):
-        now = integrations._hooks
+        old = "/opt/tools/atipspec"
         mine = '{"model": "opus"}'
         for before in (None, mine):
             with self.subTest(before=before):
@@ -1192,14 +1203,14 @@ class Setup(unittest.TestCase):
                     shutil.rmtree(child) if child.is_dir() else child.unlink()
                 if before:
                     self.write(".claude/settings.json", before)
-                with patch.object(integrations, "_hooks", lambda ws, name, **k: now(ws, name, **{
-                        **k, "rooted": True, "blocking": ("claude",)})):
+                with patch.object(integrations, "portable_executable", return_value=old):
                     self.init()
-                self.assertIn("--root", self.read(".claude/settings.json"))
-                self.killed(["init"], "integrations/claude.json")
-                self.assertIn("--root", self.read(".claude/settings.json"))
-                self.init()
-                self.assertNotIn("--root", self.read(".claude/settings.json"))
+                self.assertIn(old, self.read(".claude/settings.json"))
+                self.killed(["init"], "integrations/claude.json", old)
+                self.assertIn(old, self.read(".claude/settings.json"))
+                with patch.object(integrations, "executable", return_value=old):
+                    self.init()
+                self.assertNotIn(old, self.read(".claude/settings.json"))
                 self.assertIn("atipspec hook claude", self.read(".claude/settings.json"))
                 self.disconnect("claude")
                 self.assertEqual((self.root / ".claude/settings.json").exists(), bool(before))

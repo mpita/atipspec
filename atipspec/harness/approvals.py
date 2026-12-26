@@ -94,6 +94,9 @@ def _title(risk, reason):
         said = reason.removeprefix("agree ").replace("before the code", "before the code is written", 1)
         return f"Do you agree {said.replace('go on in', 'to go on in', 1)}?"
     ends = "accepts" in risk
+    if risk.get("untested"):
+        return ((f"This change has {risk['level']} risk and no test was run" if risk["level"] in RANKS[2:] else "No test was run for this change")
+                + ". Do you accept that it ends as it is, without tests?")
     signs = {risk["action"], *risk.get("factors", ())} - {OF_ACTION.get(risk["action"])}  # which would say it twice
     said = "" if ends else ", and ".join(means for sign, means in SAYS.items() if sign in signs)
     why = ("This project asks before every change" if risk.get("whole") else f"This {said}" if said else
@@ -131,6 +134,8 @@ def brief(task, risk, files, reason, command=None):
     repos, contracts, uses = (risk.get(k) or [] for k in ("repositories", "contracts", "affected"))
     whole = [
         f"AtipSpec needs a person's decision on task {key}: {fitted(clean_text(reason or 'authorization-required', 10**6), 600, key)}",
+        *([f"Tests: {risk['tests']}"] if risk.get("tests") else []),
+        *([f"Why without tests: {fitted(clean_text(risk['untested']['reason'], 10**6), 400, key)}"] if risk.get("untested") else []),
         *(["Why: names a file with credentials"] if command and "sensitive" in (risk.get("factors") or []) and _names_secret(_words(command)) else []),
         proposed,
         *([f"Covers: {covers}" + " (this workspace asks on every task)" * bool(risk.get("whole"))] if covers else []),
@@ -170,8 +175,9 @@ def brief(task, risk, files, reason, command=None):
              proposed: action + mark + scope.replace("file:root:", "")}
     return "\n".join(whole), "\n".join([
         fitted(clean_text(_title(risk, reason), 10**6), 600, key),
+        *(proof := [line for line in whole[1:3] if line.startswith(("Tests: ", "Why without tests: "))]),
         *([f"Open: {fitted(clean_text(said, 10**6), 600, key)}"] if said else []),
-        *(plain.get(line, line) for line in whole[1:] if not line.startswith(empty)),
+        *(plain.get(line, line) for line in whole[1:] if line not in proof and not line.startswith(empty)),
         f"AtipSpec task {key[:12]}",
     ])
 
@@ -185,7 +191,8 @@ def question(approval):
 # files that control access, that of every file of a verified change, the criteria of the specifications it changes,
 # that the task does without tests that fail first, and what a person says they checked themselves. ``unrun``: it was asked before the action, that waits for it.
 # ``snapshot``: what there was then in the workspace, which is what a command acts on.
-KEPT = ("whole", "content", "accepts", "spec", "no_tdd", "seen", "unreviewed", "unrun", "snapshot", "revisions")
+# ``untested``: why it ends without tests, which holds while the content that it accepts is the same.
+KEPT = ("whole", "content", "accepts", "spec", "no_tdd", "seen", "unreviewed", "unrun", "snapshot", "revisions", "untested")
 
 
 def request(task, *, action, level, files, reason, via="cli", call=None, review=(), risk=None, command=None):
@@ -311,13 +318,21 @@ def resolved_in_client(db, task, call, *, prompted=True):
 
 # The commands the client itself asks the person about, exactly as written: anything else in the line
 # could run together with the approval.
-EXACT = re.compile(r"atipspec +(?:approve(?: +--(?:no-tdd|seen))?(?: +([0-9a-f]{6,64}))?|task +approve +([0-9a-f]{6,64})) *")
+# A reason is a quoted text in which a shell finds nothing to do.
+REASON = r"""(?:"(?P<why>[^"$`\\\n]{1,400})"|'(?P<said>[^'\\\n]{1,400})')"""
+EXACT = re.compile(rf"atipspec +(?:approve(?: +--(?P<option>no-tdd|seen)| +--no-tests[ =]+{REASON})?(?: +(?P<id>[0-9a-f]{{6,64}}))?|"
+                   r"task +approve +(?P<task>[0-9a-f]{6,64})) *")
+ENOUGH = 10  # characters of a reason: fewer say nothing to who reads it later
 
 
 def approving(command):
-    """The task ID in a plain approval command, "" when it names none, or None for any other command."""
+    """What a plain approval command asks for: {"key": the ID of a task or "", "option", "reason"}, or None for any other command."""
     match = EXACT.fullmatch(command) if isinstance(command, str) else None
-    return (match[1] or match[2] or "") if match else None
+    if not match:
+        return None
+    reason = match["why"] or match["said"]
+    return {"key": match["id"] or match["task"] or "", "option": "--no-tests" if reason else f"--{match['option']}" if match["option"] else "",
+            "reason": reason}
 
 
 def undecided(db, *, provider=None, session=None, key=None):
@@ -386,6 +401,26 @@ def ask_no_tdd(task, via="client-prompt", spec=None):
     request(task, action="edit", level=task["risk"], files=task["files"], via=via,
             risk={**(spec or {}), "no_tdd": True}, reason=f"{spec['reason']}, and {said}" if spec else said)
     task.update(status="waiting_approval", reason=task["approval"]["reason"])
+
+
+def ask_untested(db, ws, task, reason):
+    """Ask whether this work ends without tests, as it is now, together with what else a person decides at its end. It is
+    verified first: with a test that fails, one that is there to run or something else to correct, nobody is asked."""
+    from .coordinator import finish
+
+    require(len(clean_text(reason or "", 400).strip()) >= ENOUGH, "Say why it can end without tests, in their words: it is kept with the decision")
+    require("[redacted]" not in clean_text(reason, 400), "The reason holds a password or a key. Say it without that: it is kept")
+    require(not tracking.paused(task), resume_first(task))
+    require(task.get("execution") and task["status"] not in tracking.TERMINAL and not task.get("rejected"), "There is no work to end")
+    receipt = finish(db, ws, task["id"], untested=clean_text(reason, 400).strip())
+    task.clear()
+    task.update(tracking.load_task(db, receipt["execution"]["task_id"]))
+    if (pending(task) or {}).get("untested"):
+        return
+    left = [c["detail"] for c in receipt["quality"] if c.get("required") and c["status"] not in tracking.SETTLED
+            and not c.get("untested")]
+    raise AtipSpecError("Nobody has to be asked: " + (f"this comes first: {clean_text('; '.join(left), 600)}" if left else
+                                                      "this work does not need more tests to end. Run: atipspec finish"))
 
 
 def changing(task, files, line):
@@ -497,6 +532,8 @@ def _person(task, approver, *, origin, interactive):
 def _record(db, task, request_, decision, identity, requester, note, *, method="cli", result=None):
     decision_id = uuid4().hex
     if decision == "approved":
+        note = note or (request_.get("untested") or {}).get("reason")
+    if decision == "approved":
         task["_note"] = task.get("_note") if any(map(request_.get, ("command", "no_tdd", "seen"))) else None  # what they asked to change is there
         task["specified"] = {**(task.get("specified") or {}), **(request_.get("spec") or {})}
         task["tdd"] = task.get("tdd", True) and not request_.get("no_tdd")
@@ -566,7 +603,7 @@ def _only_one(db):
     return found[0]["id"]
 
 
-def approve(db, ws, key=None, *, origin, interactive, approver=None, note=None, no_tdd=False, seen=False):
+def approve(db, ws, key=None, *, origin, interactive, approver=None, note=None, no_tdd=False, seen=False, no_tests=None):
     from .lifecycle import withdraw
     from .specs import manual, outdated
 
@@ -575,11 +612,17 @@ def approve(db, ws, key=None, *, origin, interactive, approver=None, note=None, 
         asking = [t for t in undecided(db, key=key) if t["approval"].get("chat")] if origin == "cli" else []
         if asking:
             return {"task": asking[0]["id"], "decision": None, "message": f"{IN_CHAT} (task {asking[0]['id'][:12]})."}
-    if no_tdd or seen:
-        require(key, f"Say which task: atipspec approve {'--seen' if seen else '--no-tdd'} ID")
+    if no_tdd or seen or no_tests is not None:
+        option = "--seen" if seen else "--no-tdd" if no_tdd else '--no-tests "WHY"'
+        require(key, f"Say which task: atipspec approve {option} ID")
         task = tracking.required_task(db, key)
         _person(task, approver, origin=origin, interactive=interactive)
-        if seen:
+        if no_tests is not None:
+            from .index import refresh
+
+            refresh(db, ws)
+            ask_untested(db, ws, task, no_tests)
+        elif seen:
             ask_seen(task, *manual(db, ws, task), "cli")
         else:
             ask_no_tdd(task, "cli")
@@ -719,4 +762,5 @@ def _about(body):
         if body.get(kind):
             return {"spec": "agree ", "seen": "checked "}[kind] + ", ".join(
                 ref.split(":", 2)[2] + (f" ({', '.join(its)})" if kind == "seen" else "") for ref, its in body[kind].items())
-    return clean_text(body.get("reason") or "", 200)
+    without = (body.get("untested") or {}).get("reason")
+    return clean_text(f"to end without tests: {without}" if without else body.get("reason") or "", 200)
