@@ -213,7 +213,8 @@ class HookTests(Project):
             stage = STAGES[event]
             reply = self.hook(
                 event,
-                prompt="Add users api_key=FAKE\nprivate notes",
+                prompt="Add users api_key=FAKE\nwith their names",
+                last_assistant_message="what was said",
                 transcript_path="never open",
                 turn_id="event-1",
                 tool_name="Edit",
@@ -228,10 +229,11 @@ class HookTests(Project):
                 self.assertEqual(reply["hookSpecificOutput"]["additionalContext"], "safe context")
             if event == "UserPromptSubmit":
                 self.assertEqual(self.dispatch.call_args.kwargs["goal"], "Add users [redacted]")
+                self.assertEqual(self.dispatch.call_args.kwargs["asked"], "Add users [redacted]\nwith their names")
             if event == "PreToolUse":
                 self.assertEqual(self.dispatch.call_args.kwargs["files"], ["file:root:app.py"])
         calls = str(self.dispatch.call_args_list)
-        for excluded in ("FAKE", "private notes", "never open", "raw input", "event-1", "tool-1"):
+        for excluded in ("FAKE", "what was said", "never open", "raw input", "event-1", "tool-1"):
             self.assertNotIn(excluded, calls)
 
     def test_patch_paths_and_tool_correlation(self):
@@ -290,38 +292,6 @@ class PortableConfigurationTests(unittest.TestCase):
     def snapshot(self):
         return {p.relative_to(self.root).as_posix(): p.read_bytes() for p in self.root.rglob("*")
                 if p.is_file() and ".atipspec" not in p.parts}
-
-    def test_files_written_by_0_4_0rc1_are_upgraded_and_removed_byte_for_byte(self):
-        from atipspec.harness import integrations
-
-        supported = clients.Detection(True, "9.9.9", clients.State.SUPPORTED)
-        original_hooks = integrations._hooks
-        (self.root / "CLAUDE.md").write_bytes(b"# Team notes\n")
-        before = self.snapshot()
-
-        def rc_hooks(ws, name, **kw):
-            if kw:
-                return original_hooks(ws, name, **kw)
-            return original_hooks(ws, name, program=clients.executable(), rooted=True, blocking=("claude",))
-
-        for name in ("claude", "codex"):
-            with self.subTest(name=name), patch.object(integrations, "detect", return_value=supported):
-                with patch.object(integrations, "_hooks", rc_hooks), \
-                        patch.object(clients, "launch", clients.launch_before), \
-                        patch.object(clients, "portable_executable", clients.executable):
-                    self.assertTrue(connect_project(self.ws, name, probe=True)["ok"])
-                # The root as the files spell it: JSON and TOML double a Windows path's backslashes.
-                spelled = {str(self.root), str(self.root).replace("\\", "\\\\")}
-                text = "".join(v.decode("utf-8") for v in self.snapshot().values())
-                self.assertTrue(any(form in text for form in spelled), text)  # the old form names it
-                upgraded = connect_project(self.ws, name, probe=True)
-                self.assertTrue(upgraded["ok"], upgraded)
-                self.assertTrue(upgraded["upgraded"])
-                text = "".join(v.decode("utf-8") for v in self.snapshot().values())
-                self.assertFalse([form for form in spelled if form in text], text)  # no path of this machine
-                self.assertEqual(connect_project(self.ws, name, probe=True)["changes"], [])  # idempotent
-                self.assertTrue(connect_project(self.ws, name, disconnect=True)["ok"])
-                self.assertEqual(self.snapshot(), before)
 
     def test_hooks_and_mcp_find_the_workspace_from_a_subdirectory(self):
         from atipspec.harness.cli import _project

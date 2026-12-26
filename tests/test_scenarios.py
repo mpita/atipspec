@@ -23,6 +23,7 @@ from atipspec.harness.memory import remember
 from atipspec.harness.workspace import Workspace, discover, save
 from tests.enterprise_workspace import ROOT, enterprise, permissions
 from tests.test_workspace import Fixture
+from tests.helpers import passing
 
 ACCESS = "file:identity-service:access.py"
 ACCESS_TEST = "file:identity-service:test_access.py"
@@ -105,7 +106,7 @@ class ProductScenarios(Lab):
         self.edit("identity-service/auth/entra_login.py", "PROVIDER = 'entra'\n")
         task = self.task()
         self.assertEqual(task["risk"], "HIGH")
-        receipt = self.command("finish", key=task["execution"])
+        receipt = self.command("finish", key=task["execution"], reports=[passing(self.root)])
         self.assertNotEqual(receipt["result"], "passed")
         self.assertEqual(self.command("show", key=task["id"])["status"], "waiting_approval")
         # Recording a contradicting decision is visible as a conflict, never a silent replacement.
@@ -343,19 +344,3 @@ class WorkspaceAcceptance(Lab):
         self.assertTrue(report["ok"])
         self.assertTrue(any("Token usage" in line for line in report["limitations"]))
         self.assertEqual(report["providers"]["claude"]["states"]["usage"], "UNAVAILABLE")
-
-    def test_at60_legacy_index_is_backed_up_before_migration(self):
-        import sqlite3
-        from contextlib import closing
-
-        from atipspec.harness.store import LEGACY_INDEX
-
-        for name in ("index.db", "index.db-wal", "index.db-shm", "state.db", "state.db-wal", "state.db-shm"):
-            (self.root / ".atipspec" / name).unlink(missing_ok=True)
-        with closing(sqlite3.connect(self.root / ".atipspec/index.db")) as db:
-            db.executescript("".join(LEGACY_INDEX) + "PRAGMA user_version=3;")
-        self.assertEqual(diagnose(self.root)["migration"]["index_schema"], 3)
-        self.command("index")
-        backups = list((self.root / ".atipspec/tmp/pre-migration").iterdir())
-        self.assertEqual(len(backups), 1)
-        self.assertIsNone(diagnose(self.root)["migration"])

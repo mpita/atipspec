@@ -101,13 +101,33 @@ atipspec tasks
 atipspec task show TASK_ID
 ```
 
-## There is no index here yet { #no-index }
+## AtipSpec is reading the project { #no-index }
 
 ```text
-AtipSpec has no index here yet. Run once: atipspec index
+AtipSpec is reading this project (4120 files to go), and goes on each time you call it. Repeat the same action.
 ```
 
-This is a large project just cloned. Reading works; changes wait. The assistant runs that command, or you do. `atipspec init` already does it.
+This is a very large project, just cloned or after an update that reads files in another way. Reading works; changes wait. There is nothing for you to do: the assistant repeats the action, and each time there is less to read. `atipspec init` reads it all at once.
+
+## Something is of a later version { #later }
+
+```text
+AtipSpec: error: .atipspec/workspace.json: The setting future is not known here: it may be of a later AtipSpec than this one (1.0.0rc1). If a teammate uses it, update yours: uv tool install --upgrade atipspec. If not, correct it. Nothing runs until then
+```
+
+Update the program. See [compatibility](reference/compatibility.md).
+
+## The file of tasks is damaged { #damaged }
+
+```text
+AtipSpec: error: Damaged operational state (.atipspec/state.db). It is never rebuilt automatically. A person sees the copies there are, and puts one back, with: atipspec workspace restore
+```
+
+Put back the latest copy, in your terminal. The damaged file is set aside, not deleted. See [your tasks when the program changes](reference/compatibility.md#copies).
+
+## The project has instructions of an earlier version { #outdated }
+
+The assistant tells you once in each session, after you update the program. Say yes, or run `atipspec init`. It keeps what you wrote and what you edited.
 
 ## A file it cannot analyse
 

@@ -131,7 +131,9 @@ def build_parser() -> argparse.ArgumentParser:
     verify = commands.add_parser("verify", help="run the plan's Verify commands and write evidence; a Report is deleted "
                                                "first and must be written again by the commands")
     verify.add_argument("slug", nargs="?")
-    verify.add_argument("--report", action="append", default=[], help="workspace JUnit report")
+    verify.add_argument("--report", action="append", default=[], help="without a delivery: a JUnit report, or a folder of them, to prove "
+                                                                      "the criteria of the specifications (repeatable)")
+    verify.add_argument("--json", action="store_true", dest="as_json", help="without a delivery: the whole record instead of a summary")
     verify.add_argument("--task", action="append", help="task id, e.g. T1 (repeatable; default all)")
     verify.add_argument("--timeout", type=int, default=1800, help="seconds per command (default 1800)")
 

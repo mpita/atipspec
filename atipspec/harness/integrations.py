@@ -12,88 +12,75 @@ import tomllib
 from contextlib import nullcontext, suppress
 from pathlib import Path
 
+from .. import __version__
 from ..errors import AtipSpecError
 from ..project import resource_root
 from ..trust import canonical, digest, read_regular
-from .clients import CLIENTS, State, capability_states, detect, executable, launch_before, portable_executable
+from . import pieces
+from .clients import CLIENTS, State, capability_states, detect, executable, portable_executable
 from .hooks import EVENTS
 from .store import INDEX, clean_text, printable
 from .workspace import HALF, Workspace, atomic, decode, local, outer_workspace, require, setup_lock
 
-INSTRUCTIONS = """<!-- atipspec:workspace -->
-AtipSpec follows the work in this project through its hooks: there is nothing to register, and nobody has to ask for it.
+INSTRUCTIONS = pieces.signed("workspace", """AtipSpec follows the work in this project through its hooks: there is nothing to register, and nobody has to ask for it.
 - To build, fix or change behaviour, or to go on with unfinished work, read the `atipspec-work` skill first.
 - Before writing code, look for what exists with `atipspec search NAME`; before changing a file, run `atipspec impact PATH`.
 - Solve what AtipSpec answers by yourself. Tell the person what they decide, what was done and what was checked.
 - When it says that a person decides, show it and wait. If they agree, run exactly the command it gives, such as
   `atipspec approve ID`, alone on its line. Never answer for them.
-<!-- /atipspec:workspace -->
-"""
+""")
 # What Claude Code is told not to read with its own tools. A name alone is that file in any folder of the project.
 SECRET_READS = tuple(f"Read({path})" for path in (
     ".env", ".env.local", ".env.development", ".env.production", ".env.test", ".envrc", ".netrc", ".npmrc", ".pypirc",
     "~/.aws/**", "~/.gnupg/**", "~/.git-credentials", "~/.kube/config", "~/.docker/config.json"))
-# Blocks written by earlier versions, recognised only to upgrade or remove them exactly.
-RC1_INSTRUCTIONS = """<!-- atipspec:workspace -->
-AtipSpec follows the work in this project through its hooks: there is nothing to register.
-- For a feature or a bug fix, read the `atipspec-work` skill first.
-- Before writing code, look for what exists with `atipspec search NAME`; before changing a file, run `atipspec impact PATH`.
-- When a person must decide, show what AtipSpec shows and wait. To ask in the chat, run exactly `atipspec approve ID`,
-  alone on its line. Never answer for them.
-<!-- /atipspec:workspace -->
-"""
-_TERMS = """<!-- atipspec:workspace -->
-AtipSpec tracks this project. Work normally; use its MCP tools when you need context,
+# That of a guided project, or of a client without hooks.
+MCP_INSTRUCTIONS = pieces.signed("workspace", """AtipSpec tracks this project. Work normally; use its MCP tools when you need context,
 impact, a resume or verification (finish with the execution ID and real test reports).
 When AtipSpec says a person must decide, present the situation, the current decision,
-the proposed change, impact, risk and alternatives, then wait for the person. """
-MCP_INSTRUCTIONS = _TERMS + """If they
+the proposed change, impact, risk and alternatives, then wait for the person. If they
 agree, run exactly `atipspec approve ID` and nothing else on that line: the client asks
 them, and only their answer counts. Never answer for them and never run any other
 decision command; they give any other answer (changes, alternative, new scope, reject
 or cancel) in their terminal. Follow it.
-<!-- /atipspec:workspace -->
-"""
-TERMINAL_INSTRUCTIONS = _TERMS + """Never
-answer for them, never run atipspec decision commands yourself, and follow their
-answer: approve, changes, alternative, new scope, reject or cancel.
-<!-- /atipspec:workspace -->
-"""
-LEGACY_INSTRUCTIONS = """<!-- atipspec:workspace -->
-Use the AtipSpec project MCP tools or the local atipspec workspace CLI.
-On first contact check status and retrieve context for the objective.
-Respect mandatory constraints and blocked decisions. If lifecycle hooks are
-unavailable, use begin with the scoped files, then finish with its execution ID
-and actual test reports. Use resume for an explicit handoff. Never self-approve.
-<!-- /atipspec:workspace -->
-"""
+""")
 
 
+OURS = re.compile(r"<!-- /?atipspec:workspace\b")
 HOOK = re.compile(rb"atipspec(?:\.(?i:exe))?['\"\\]* hook ")  # the program may be in a folder with spaces, and quoted
 # How each block of ours starts in a file that is not JSON or TOML.
-MARKERS = ("<!-- atipspec:workspace -->", "# atipspec:rules")
-# Events installed by integrations written before the turn lifecycle (kept to undo them).
-LEGACY_EVENTS = ("SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop", "SessionEnd")
+MARKERS = ("<!-- atipspec:workspace", "# atipspec:rules")
+SERVER = re.compile(rb'"atipspec"\s*:|\bmcp_servers\.atipspec\b')
 # Codex caps SessionEnd and Interrupt hooks at 3 seconds (default 1).
 SHORT = {"codex": {"SessionEnd": 3, "Interrupt": 3}}
 
 
-def _hooks(ws, name, *, legacy=False, program=None, rooted=False, blocking=("claude", "codex")):
-    """Hook handlers. The current form has no --root (the hook finds the workspace from the session
-    directory) and names `atipspec` when it is on PATH. Earlier forms are rebuilt only to undo them."""
-    argv = [program or ("atipspec" if legacy else portable_executable()), "hook", name]
-    if legacy or rooted:
-        argv += ["--root", str(ws.root)]
-    command = shlex.join(argv)
-    handlers = {}
-    for event in LEGACY_EVENTS if legacy else EVENTS[name]:
-        timeout = 30 if legacy else SHORT.get(name, {}).get(event, 30)
-        handler = {"type": "command", "command": command, "timeout": timeout}
-        # Fail closed: if the hook cannot run, the tool call is blocked rather than allowed.
-        if event == "PreToolUse" and name in blocking:
-            handler["onFailure"] = "block"
-        handlers[event] = [{"hooks": [handler]}]
-    return {"hooks": handlers}
+def _handler(name, event, program=None):
+    """No --root (the hook finds the workspace from the session directory), and `atipspec` by its name when it is on PATH."""
+    return {"type": "command", "command": shlex.join([program or portable_executable(), "hook", name]),
+            "timeout": SHORT.get(name, {}).get(event, 30),
+            # Fail closed: if the hook cannot run, the tool call is blocked rather than allowed.
+            **({"onFailure": "block"} if event == "PreToolUse" else {})}
+
+
+def _hooks(name):
+    return {"hooks": {event: [{"hooks": [_handler(name, event)]}] for event in EVENTS[name]}}
+
+
+def _own_hooks(raw, name, anywhere=False):
+    """The handlers in a settings file that are as AtipSpec writes them, for whichever events, in the same form: {} when there
+    is none. One that a person changed is not among them, nor one of another installation, unless it is to take it out
+    (``anywhere``): in a clone that program is not there. A version that changes how they are written adds here the earlier
+    way: the test that updates the saved projects fails until it does."""
+    programs = {portable_executable(), executable(), "atipspec"}
+    if anywhere:
+        with suppress(ValueError, TypeError, AttributeError, LookupError, RecursionError, AtipSpecError):
+            words = [shlex.split(h["command"]) for groups in decode(raw or b"{}")["hooks"].values() for g in groups for h in g["hooks"]]
+            programs |= {program for program, *rest in words if rest == ["hook", name] and re.search(r"(?i)(^|[/\\])atipspec(\.exe)?$", program)}
+    with suppress(ValueError, TypeError, AttributeError, LookupError, RecursionError, AtipSpecError):
+        its = {event: [g for g in groups if g in [{"hooks": [_handler(name, event, p)]} for p in programs]]
+               for event, groups in decode(raw or b"{}")["hooks"].items()}
+        return {"hooks": its} if (its := {event: groups for event, groups in its.items() if groups}) else {}
+    return {}
 
 
 def _ours(entry):
@@ -109,15 +96,19 @@ def _denied(raw, entry):
     return list(SECRET_READS)
 
 
-def _earlier(ws, name, client, denied):
-    """Every form an earlier run wrote, per file: upgraded or removed byte for byte."""
-    programs = list(dict.fromkeys([executable(), "atipspec"]))
+def _earlier(ws, client, raw, own, denied):
+    """What any version may have written in each file, to update it or take it out byte for byte."""
+    def text(filename):
+        with suppress(UnicodeDecodeError, AttributeError, KeyError):  # not there, a link, or no text
+            return raw[filename].decode("utf-8")
+        return ""
+
+    deny = {"permissions": {"deny": denied}} if denied else {}
     return {
-        client.hooks_file: [{**_hooks(ws, name), **({"permissions": {"deny": denied}} if denied else {})}]
-        + [_hooks(ws, name, legacy=True, blocking=("claude",))]
-        + [_hooks(ws, name, program=p, rooted=True, blocking=("claude",)) for p in programs],
-        client.instruction_file: [INSTRUCTIONS, RC1_INSTRUCTIONS, MCP_INSTRUCTIONS, TERMINAL_INSTRUCTIONS, LEGACY_INSTRUCTIONS],
-        client.mcp_file: [client.configuration(ws, command=p, args=launch_before(ws)) for p in programs],
+        client.hooks_file: [{**its, **deny} for its in (_hooks(client.name), own) if its],
+        client.instruction_file: [whole for whole, *_ in pieces.found(text(client.instruction_file), "workspace")],
+        client.mcp_file: [client.configuration(ws, command=p) for p in dict.fromkeys([executable(), "atipspec"])],
+        **({client.rules_file: [whole for whole, *_ in pieces.found(text(client.rules_file), "rules")]} if client.rules_file else {}),
     }
 
 
@@ -213,7 +204,7 @@ def _cut(current, candidates, entry, name):
         form = next((f for f in (_found(text, c) for c in candidates) if f), None)
         if form is None:
             if candidates[0].startswith(MARKERS[0]):  # the block: what is left of it stays
-                require("atipspec:workspace -->" in text, "the AtipSpec block was removed: run `atipspec init` "
+                require("/atipspec:workspace -->" in text, "the AtipSpec block was removed: run `atipspec init` "
                         f"(in a guided project, `atipspec connect {name}`) to put it back, then `disconnect` works")
                 return current, True
             rules = candidates[0].startswith(MARKERS)
@@ -339,21 +330,39 @@ def _read(path):
 
 
 def rules_intact(ws, name):
-    """Whether the client's rules file still holds exactly what ``connect_project`` left in it."""
+    """Whether the client's rules file holds the rule of this version, as AtipSpec writes it."""
     client = CLIENTS[name]
     try:
-        raw = _read(local(ws.root, client.rules_file))
-        if raw is None or raw == client.rules.encode():
-            return raw is not None
-        receipt = _read(local(ws.root, f".atipspec/state/integrations/{name}.json"))
-        _undo(raw, decode(receipt)[client.rules_file], client.rules)
-    except (ValueError, KeyError, TypeError, AtipSpecError, OSError):
+        text = (_read(local(ws.root, client.rules_file)) or b"").decode("utf-8")
+    except (ValueError, AtipSpecError, OSError):
         return False
-    return True
+    return any(body == its for its in [pieces.found(client.rules, "rules")[0][2]] for *_, body in pieces.found(text, "rules"))
+
+
+def behind(ws, name):
+    """What the files of this project that a client reads are, next to this version: (the files that an earlier one wrote and
+    `atipspec init` brings up to date, the version of a later one that wrote some). What a person edited is not counted."""
+    client, earlier, later = CLIENTS[name], [], None
+    guided = (ws.root / ".atipspec/config.yaml").is_file()
+    ours = {client.instruction_file: (MCP_INSTRUCTIONS if guided else INSTRUCTIONS, "workspace"),
+            **({} if guided else {client.skill_file: (daily_skill(), "skill")}),
+            **({client.rules_file: (client.rules, "rules")} if client.rules_file else {})}
+    for filename, (binding, kind) in ours.items():
+        with suppress(ValueError, AtipSpecError, OSError):
+            text = (_read(local(ws.root, filename)) or b"").decode("utf-8")
+            if pieces.found(text, kind):
+                wanted, newer = pieces.settled(text, binding)
+                later = max(later, newer, key=lambda v: pieces.order(v or "")) if newer else later
+                earlier += [filename] if not newer and not _found(text, wanted) else []
+    with suppress(ValueError, AtipSpecError, OSError):
+        own = _own_hooks(_read(local(ws.root, client.hooks_file)), name)
+        if own and set(own["hooks"]) != set(EVENTS[name]) and not later:
+            earlier.append(client.hooks_file)
+    return earlier, later
 
 
 def daily_skill():
-    return (resource_root() / "daily" / "SKILL.md").read_text(encoding="utf-8")
+    return pieces.signed("skill", (resource_root() / "daily" / "SKILL.md").read_text(encoding="utf-8"))
 
 
 def _publish(root, changes):
@@ -501,26 +510,33 @@ def _prepare(ws, name, *, write, disconnect=False, probe=False, daily=False):
     probe = probe and not installed_by_it and not found.resolve().is_relative_to(top)
     detected = detect(ws, client, probe)
     record = f".atipspec/state/integrations/{name}.json"
-    legacy_record = f".atipspec/tmp/integrations/{name}.json"
     receipt = _read(local(ws.root, record))
-    moved = None
-    if receipt is None and (moved := _read(local(ws.root, legacy_record))) is not None:
-        # Receipts written before the state split lived in scratch space. Move them on the next write.
-        receipt = moved
     entries = decode(receipt) if receipt else {}
     require(all(isinstance(entry, dict) for entry in entries.values()), "Invalid integration receipt")
     guided = (ws.root / ".atipspec/config.yaml").is_file()
     desired = {  # in this order: what the block and the skill say depends on the hooks
         client.mcp_file: client.configuration(ws),
-        client.hooks_file: _hooks(ws, name),
+        client.hooks_file: _hooks(name),
         client.instruction_file: INSTRUCTIONS,
         client.skill_file: daily_skill(),
         **({client.rules_file: client.rules} if client.rules_file else {}),
     }
     require(set(entries) <= desired.keys(), "Invalid integration receipt")
-    conflicts, changes, installed, upgrades, kept, links, reasons = [], {}, set(), [], [], [], {}
+    conflicts, changes, installed, upgrades, kept, links, reasons, later = [], {}, set(), [], [], [], {}, {}
+    unknown = False  # whether nothing here says what AtipSpec added to the settings
     ours_denied = _ours(entries.get(client.hooks_file, {}))
-    legacy = _earlier(ws, name, client, ours_denied)
+    raws = {}
+    for filename in desired:
+        with suppress(AtipSpecError, OSError):  # it is said of each file below
+            raws[filename] = _read(local(ws.root, filename))
+    own = _own_hooks(raws.get(client.hooks_file), name, disconnect)
+    legacy = _earlier(ws, client, raws, own, ours_denied)
+    # A clone has the files that a teammate committed and no record of them: what is there says it.
+    server = disconnect and SERVER.search(raws.get(client.mcp_file) or b"")
+    for filename, its in ((client.hooks_file, own), (client.mcp_file, server), *((f, legacy.get(f)) for f in (client.instruction_file, client.rules_file))):
+        if its and filename not in entries:
+            entries[filename] = {"before": None, "after": "", "spans": []}
+            unknown = unknown or filename == client.hooks_file
     limitations = ["Project configuration only. Confirm workspace trust, MCP and hook loading in the client."]
     if portable_executable() != "atipspec":
         limitations.append(
@@ -561,12 +577,18 @@ def _prepare(ws, name, *, write, disconnect=False, probe=False, daily=False):
                         continue
                     binding = MCP_INSTRUCTIONS
             raw = _read(local(ws.root, filename))
+            if filename in (client.instruction_file, client.skill_file, client.rules_file):
+                binding, newer = pieces.settled((raw or b"").decode("utf-8", "replace"), binding)
+                if newer and not disconnect:  # a teammate already uses a later version: what it wrote is not taken back
+                    later[filename] = newer
+                    installed.add(filename)
+                    continue
             if filename == client.skill_file:
                 # A whole file of ours: replaced or removed only while it is as AtipSpec wrote it.
                 same = raw is not None and raw.replace(b"\r\n", b"\n") == binding.encode()
-                ours = same or (raw is not None and digest(raw) == entries.get(filename, {}).get("after"))
+                ours = same or raw is not None and bool(pieces.found(raw.decode("utf-8", "replace"), "skill"))
                 if disconnect:
-                    if filename in entries and ours:
+                    if ours:
                         changes[filename] = (raw, None)
                     elif filename in entries and raw is not None:
                         kept.append(filename)
@@ -601,23 +623,30 @@ def _prepare(ws, name, *, write, disconnect=False, probe=False, daily=False):
                     continue
                 if name == "claude" and (denied := _denied(raw, entries.get(filename, {}))):
                     binding = {**binding, "permissions": {"deny": denied}}
-            if filename == client.rules_file and not (hooked or raw and client.rules.encode() in raw):
+            if filename == client.rules_file and not (hooked or legacy[filename]):
                 continue  # the rule alone would only ask before a command that AtipSpec then refuses
             text = raw.decode("utf-8") if raw is not None and filename == client.instruction_file else ""
-            if "atipspec:workspace -->" in text and not _found(text, binding):  # either mark
-                # Our block, from an earlier version or edited by the person.
-                old = next((f for f in (_found(text, b) for b in legacy[filename]) if f), None)
+            text = raw.decode("utf-8") if raw is not None and filename == client.rules_file and legacy.get(filename) else text
+            now = text and _found(text, binding)
+            others = [f for f in (_found(text, b) for b in legacy.get(filename, ()) if text) if f and f != now]
+            if (OURS.search(text) or text and filename == client.rules_file) and (not now or others):
+                # Our block, from an earlier version or edited by the person. Two of them, as a merge can leave, are one again.
+                old = next(iter(others), None)
                 if old is None:
                     kept.append(filename)
                     installed.add(filename)
                     continue
                 # Replace the block where it is, whatever the person wrote around it.
                 block = binding.replace("\n", "\r\n") if "\r\n" in old else binding
-                updated = text.replace(old, block, 1).encode("utf-8")
-                alone = text == old and entries.get(filename, {}).get("before", "") is None
-                entry = {"before": None if alone else digest(text.replace(old, "", 1).encode("utf-8")),
-                         "after": digest(updated), "spans": [[text.index(old), len(block)]]}
-                changes[filename] = (raw, updated)
+                block = now or block
+                updated = text if now else text.replace(old, block, 1)
+                for other in others if now else others[1:]:
+                    updated = updated.replace(other, "", 1)
+                rest = updated.replace(block, "", 1)
+                alone = not rest and entries.get(filename, {}).get("before", "") is None
+                entry = {"before": None if alone else digest(rest.encode("utf-8")),
+                         "after": digest(updated.encode("utf-8")), "spans": [[updated.index(block), len(block)]]}
+                changes[filename] = (raw, updated.encode("utf-8"))
                 entries[filename] = entry
                 upgrades.append(filename)
                 continue
@@ -630,7 +659,7 @@ def _prepare(ws, name, *, write, disconnect=False, probe=False, daily=False):
             if entry is None and updated is not None:
                 installed.add(filename)
             elif filename in entries:
-                if filename not in legacy and raw is not None:
+                if filename == client.rules_file and raw is not None:
                     conflicts.append(filename)
                     reasons[filename] = "rewritten since AtipSpec wrote it: move it away"
                     continue
@@ -654,12 +683,18 @@ def _prepare(ws, name, *, write, disconnect=False, probe=False, daily=False):
     if name == "claude" and client.hooks_file in changes and not disconnect:
         entry = entries[client.hooks_file]
         entry.update(offered=list(SECRET_READS), denied=[rule for rule in SECRET_READS if rule in (*_ours(entry), *ours_denied)])
+    if disconnect:
+        marks = {client.hooks_file: HOOK, client.mcp_file: SERVER, client.instruction_file: re.compile(OURS.pattern.encode()),
+                 client.skill_file: re.compile(rb"\batipspec\b"), client.rules_file: re.compile(MARKERS[1].encode())}
+        for filename in desired:  # whatever the reason, what stays is said
+            if filename not in (*kept, *conflicts) and marks[filename].search(changes.get(filename, (None, raws.get(filename)))[1] or b""):
+                kept.append(filename)
+        if unknown and name == "claude" and set(SECRET_READS) & set(_denied(raws.get(client.hooks_file), {"offered": SECRET_READS})):
+            limitations.append(f"{client.hooks_file} still denies reading files with secrets: nothing here says who asked for it. Take it out by hand if you want.")
     planned = [filename for filename in changes if filename not in (client.rules_file, client.skill_file)]
     applied = bool(changes) and write and not conflicts
     if applied:
-        if moved is not None:
-            changes[legacy_record] = (moved, None)
-        changes[record] = (None if moved is not None else receipt, None if disconnect else canonical(entries))
+        changes[record] = (receipt, None if disconnect else canonical(entries))
         if not disconnect:
             installed.update(f for f in desired if f in changes)
     configured = client.instruction_file in installed and (client.mcp_file in installed or client.hooks_file in installed)
@@ -696,7 +731,8 @@ def _prepare(ws, name, *, write, disconnect=False, probe=False, daily=False):
         **({"rules": {"file": client.rules_file, "installed": client.rules_file in installed}} if client.rules_file else {}),
         "hooks_configured": hooks,
         "upgraded": upgrades,
-        "foreign": [f for f in kept if f not in entries],
+        "later": later,
+        "foreign": [f for f in kept if f not in entries and b"atipspec" not in (raws.get(f) or b"")],
         "events": list(EVENTS[name]) if hooks else [],
     }
     if daily:  # only `init` has asked the client its version, so only it can say whether the hooks act
@@ -745,11 +781,12 @@ def setup_project(root: Path):
     from .service import execute
 
     try:
-        execute(ws, "index")  # a hook has 30 seconds, and a large project needs more the first time
+        execute(ws, "index")
+        seen = {agent["provider"] for agent in execute(ws, "agents")}
         left = execute(ws, "status")["specifications"] if pages else []
     except (OSError, ValueError, AtipSpecError, sqlite3.Error) as exc:
         raise AtipSpecError(f"the files were set up, but AtipSpec cannot work here yet: {exc}") from exc
-    print("\n".join(map(printable, _summary(ws, reports, bool(changes) or new))))
+    print("\n".join(map(printable, _summary(ws, reports, bool(changes) or new, seen))))
     if left:
         print(f"Specifications: {len(left)} of {pages} have no code or test that is still here. "
               "See which: atipspec workspace status")
@@ -762,22 +799,22 @@ def retire_daily(root: Path):
     said, changes, root = [], {}, root.resolve()
     with setup_lock(root):
         for client in CLIENTS.values():
-            for file, ours, instead in ((client.skill_file, daily_skill(), None),
-                                        (client.instruction_file, INSTRUCTIONS, MCP_INSTRUCTIONS)):
+            for file, instead in ((client.skill_file, None), (client.instruction_file, MCP_INSTRUCTIONS)):
                 try:
                     raw = _read(local(root, file))
                     text = (raw or b"").decode("utf-8")
                 except (ValueError, AtipSpecError, OSError):  # a link
                     continue
-                form = _found(text, ours) or (_found(text, RC1_INSTRUCTIONS) if instead else None)
+                form = next((f for whole, *_ in pieces.found(text, "workspace" if instead else "skill") if (f := _found(text, whole))), None)
+                if instead and form and pieces.settled(text, instead)[0] != instead:
+                    continue  # it already is that of a guided project
                 if not instead and raw and form == text:
                     changes[file], done = (raw, None), "removed: guided delivery has its own skills"
                 elif instead and form:
                     block = instead.replace("\n", "\r\n") if "\r\n" in form else instead
                     changes[file] = (raw, text.replace(form, block).encode("utf-8"))
                     done = "now has the block of a guided project"
-                elif raw is not None and (not instead or "atipspec:workspace -->" in text
-                                          and not _found(text, instead)):
+                elif raw is not None and (not instead or OURS.search(text)):
                     done = "is not as AtipSpec writes it: kept, review it"
                 else:
                     continue
@@ -786,7 +823,9 @@ def retire_daily(root: Path):
     return said
 
 
-def _summary(ws, reports, changed):
+def _summary(ws, reports, changed, seen=()):
+    """``seen``: the clients whose hooks already told something here. Nothing else shows that they act: a company can turn
+    them off where this does not look."""
     states = [report["hooks_said"][0] for report in reports]
     ready = ("ready" if set(states) == {"on"} else "only partly set up" if "on" in states else
              "installed, but no assistant is known to run its hooks,")
@@ -796,7 +835,7 @@ def _summary(ws, reports, changed):
     for report in reports:
         client = CLIENTS[report["client"]]
         state, said = report["hooks_said"]
-        parts = [said]
+        parts = [said + " (not seen acting yet)" * (state == "on" and report["client"] not in seen)]
         if state == "on":
             if client.instruction_file not in (*report["kept"], *report["links"]):
                 parts.append(f"instructions ({client.instruction_file})")
@@ -806,6 +845,10 @@ def _summary(ws, reports, changed):
         lines += [f"  {file} was already there and is not from AtipSpec: review it." if file in report["foreign"]
                   else f"  {file} is not as AtipSpec writes it: kept, review it." for file in report["kept"]]
         lines += [f"  {file} is a link, not changed." for file in dict.fromkeys(report["links"])]
+        if report["later"]:
+            version = max(report["later"].values(), key=pieces.order)
+            lines.append(f"  {', '.join(report['later'])}: written by AtipSpec {version}, later than this one ({__version__}): kept. "
+                         f"Update the program: {pieces.update(version)}")
     if not reports:
         lines.append("No Claude Code or Codex on PATH. Install one, then run `atipspec init` again.")
     if outer := outer_workspace(ws.root):

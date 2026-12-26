@@ -95,12 +95,14 @@ plugins:
             Operate: Día a día
             Dashboard: Tablero
             Teams and repositories: Equipos y repositorios
+            In a company: En una empresa
             Configure: Configurar
             If something fails: Si algo falla
             Reference: Referencia
             CLI: CLI
             Files: Archivos
             Configuration: Configuración
+            Compatibility: Compatibilidad
             Clients: Clientes
             Guided delivery: Entrega guiada
             How it works: Cómo funciona
@@ -152,12 +154,14 @@ plugins:
             Operate: Dia a dia
             Dashboard: Painel
             Teams and repositories: Equipes e repositórios
+            In a company: Em uma empresa
             Configure: Configurar
             If something fails: Se algo falhar
             Reference: Referência
             CLI: CLI
             Files: Arquivos
             Configuration: Configuração
+            Compatibility: Compatibilidade
             Clients: Clientes
             Guided delivery: Entrega guiada
             How it works: Como funciona
@@ -223,12 +227,14 @@ nav:
   - Operate:
       - Dashboard: dashboard.md
       - Teams and repositories: repositories.md
+      - In a company: company.md
       - Configure: configure.md
       - If something fails: troubleshooting.md
   - Reference:
       - CLI: reference/cli.md
       - Files: reference/files.md
       - Configuration: reference/configuration.md
+      - Compatibility: reference/compatibility.md
       - Clients: clients.md
       - Guided delivery:
           - flow/index.md

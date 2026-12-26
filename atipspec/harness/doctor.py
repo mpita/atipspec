@@ -18,7 +18,8 @@ from ..errors import AtipSpecError
 from .clients import CLIENTS, executable
 from .effects import definitions
 from .index import refresh
-from .integrations import connect_project
+from .pieces import update
+from .integrations import behind, connect_project
 from .store import INDEX, STATE, agents, connect, damaged, get, monitor, pending_migration
 from .workspace import LOCAL, Workspace, local, require
 
@@ -94,9 +95,8 @@ def diagnose(root: Path, *, probe=False, read_only=False):
             data.setdefault("legacy", []).append({"state": state, "detail": detail})
     data["migration"] = pending = pending_migration(ws)
     if pending:
-        check("migration", "WARN", f"Index schema {pending.get('index_schema')} will migrate on next use; a copy is "
-              f"kept under {pending.get('backup')}. Operational tables moving to state.db: "
-              f"{', '.join(pending.get('operational_tables', [])) or 'none'}")
+        check("migration", "WARN", f"The file of tasks and decisions (schema {pending['schema']}) will be updated on next use to schema "
+              f"{pending['target']}. A copy is made first in {pending['copy']}")
     if broken := damaged(ws):
         check("storage", "ERROR", "Damaged: " + ", ".join(broken) + ". Run atipspec index --rebuild for the index.")
     try:
@@ -116,6 +116,12 @@ def diagnose(root: Path, *, probe=False, read_only=False):
                 f"version {report['version'] or 'unknown'}; MCP {states['mcp']}; hooks {states['hooks']}; "
                 f"usage {states['usage']}" + (f"; conflicts {report['conflicts']}" if report["conflicts"] else ""),
             )
+        earlier, later = zip(*(behind(ws, name) for name in CLIENTS), strict=True)
+        files, newer = sorted({f for its in earlier for f in its}), next((v for v in later if v), None)
+        data["project_files"] = {"earlier": files, "later": newer}
+        check("project files", "WARN" if files or newer else "OK",
+              f"written by AtipSpec {newer}, later than this one: update the program ({update(newer)})" if newer else
+              f"of an earlier version: {', '.join(files)}. Run atipspec init" if files else "of this version, or edited by a person")
         with connect(ws) as db:
             previous = get(db, "snapshot")
             result = refresh(db, ws) if not read_only else {**(view := monitor(db)), "coverage": view["repositories"]}
@@ -160,7 +166,8 @@ def diagnose(root: Path, *, probe=False, read_only=False):
             sessions = agents(db)
             data["agents"] = len(sessions)
             check("agents", "OK" if sessions else "UNKNOWN",
-                  f"{len(sessions)} sessions observed" if sessions else "no client session observed yet")
+                  f"{len(sessions)} sessions observed" if sessions else "no client session observed yet. If you already used one here, its hooks "
+                  "do not act: trust the project in the client, and ask whether your company manages its settings")
             data["ok"] = not any(item["state"] == "ERROR" for item in checks)
             data["healthy"] = data["ok"] and not data["issues"]
     except (OSError, ValueError, AtipSpecError, sqlite3.Error, TypeError) as exc:

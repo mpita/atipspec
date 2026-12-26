@@ -7,7 +7,6 @@ import contextlib
 import io
 import json
 import os
-import sqlite3
 import tomllib
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -20,7 +19,7 @@ from atipspec.harness import dashboard, mcp
 from atipspec.harness.graph import search
 from atipspec.harness.memory import remember
 from atipspec.harness.service import execute
-from atipspec.harness.store import LEGACY_INDEX, connect, get, transaction
+from atipspec.harness.store import connect, get, transaction
 from atipspec.harness.workspace import MANIFEST, Workspace, decode, discover, save
 from atipspec.install import init_project
 from tests.enterprise_workspace import workspace_temp
@@ -141,7 +140,7 @@ class WorkspaceTests(Fixture):
         head = Mock(stdout=b"abcdef\n", returncode=0)
         files = Mock(stdout=b"? local.py\0S missing.py\0M conflict.py\0", returncode=0)
         with (
-            patch("atipspec.harness.index.git", side_effect=[head, files]),
+            patch("atipspec.harness.index.git", side_effect=[head, files] * 2),
             patch("shutil.which", return_value="git"),
         ):
             data = self.command("index")
@@ -289,8 +288,6 @@ class IndexTests(Fixture):
             self.assertFalse(search(db, "Changed"))
 
     def test_migration_and_fts_fallback(self):
-        with contextlib.closing(sqlite3.connect(self.root / ".atipspec/index.db")) as db:
-            db.executescript(LEGACY_INDEX[0] + "PRAGMA user_version=1;")
         self.entity()
         with patch("atipspec.harness.store.fts_available", return_value=False):
             self.assertIn("FTS5", str(self.command("index")["limits"]))
@@ -418,7 +415,7 @@ class CoordinationTests(Fixture):
             "insufficient-budget",
         )
         self.assertIn(
-            "Invalid policy",
+            "In a policy rule, level loW is not known here",
             self.cli(
                 "remember",
                 code=1,

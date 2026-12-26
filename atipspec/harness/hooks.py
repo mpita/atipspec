@@ -17,7 +17,7 @@ from .approvals import IN_CHAT, approving
 from .clients import CLIENTS
 from .effects import NATIVE, SHELLS, classify_tool, command_of
 from .specs import SPEC, only
-from .store import Told, bounded, bounded_command, connect, get, put, view_line
+from .store import Busy, Told, bounded, bounded_command, connect, get, put, view_line, whole_request
 from . import tracking
 from .tracking import call_digest, downloaded, session_id, unpacking
 from .index import raise_error
@@ -403,10 +403,13 @@ def _forward(ws, name, event, payload):
     )
     cwd = ws.root / _inside(ws, Path(payload.get("cwd", ws.root)), "The directory this call runs in")
     local(ws.root, cwd.relative_to(ws.root).as_posix())
+    options = {}
     if event == "Stop":
+        # Only whether it ends with a question: the text itself is not kept.
+        options.update(again=payload.get("stop_hook_active") is True,
+                       asking=bool(re.search(r"[?？][\s*_)\]»\"'`]*$", str(payload.get("last_assistant_message") or "")[-300:])))
         _brought(ws, name, session_id(session), cwd, None, False)  # what came out by now, also of a command that failed
     stage = STAGES[event]
-    options = {}
     turn = payload.get("turn_id") or payload.get("prompt_id")
     correlation = turn if event in ("UserPromptSubmit", "Stop", "Interrupt", "PostModelRequest") else None
     if isinstance(turn, str) and re.fullmatch(r"[\w.:-]{1,160}", turn):
@@ -415,11 +418,9 @@ def _forward(ws, name, event, payload):
     if event == "UserPromptSubmit":
         prompt = payload.get("prompt")
         require(isinstance(prompt, str), "Missing objective")
-        # Only the bounded, redacted first line. Never open transcript_path or store conversation fields.
-        # How many lines were left out is kept, so that a handoff can say the request is incomplete.
-        first, *rest = unpasted(prompt).split("\n")
-        options["goal"] = bounded(first)
-        options["omitted"] = sum(bool(line.strip()) for line in rest)
+        # Bounded and redacted, for whoever goes on with it. Never open transcript_path or store other conversation fields.
+        options["goal"] = bounded(unpasted(prompt).split("\n")[0])
+        options["asked"] = whole_request(unpasted(prompt))
         if isinstance(correlation, str) and correlation:
             # Claude Code reuses the ID of the running turn for a prompt that waits: the same delivery
             # is the same ID with the same text.
@@ -448,10 +449,11 @@ def _forward(ws, name, event, payload):
             downloads=[f"{_at(cwd, n)}/" if n.endswith("/") else n for n in effect.downloads],
         )
         line = command_of(args) if tool not in NATIVE else None
-        key = approving(args.get("command") or args.get("cmd")) if tool in SHELLS and tool != "Monitor" and not (
+        asked = approving(args.get("command") or args.get("cmd")) if tool in SHELLS and tool != "Monitor" and not (
             args.get("run_in_background")) else None
-        if key is not None:
-            options.update(approving=key, no_tdd="--no-tdd" in line, seen="--seen" in line, line=" ".join(line.split()), **_channel(ws, name, payload))
+        if asked is not None:
+            options.update(approving=asked["key"], option=asked["option"], why=asked["reason"], line=" ".join(line.split()),
+                           **_channel(ws, name, payload))
             if isinstance(correlation, str) and correlation:
                 options["call"] = digest(canonical({"session": session, "call": correlation}))[:32]
             if name == "codex" and event == "PostToolUse":
@@ -477,6 +479,9 @@ def _forward(ws, name, event, payload):
     elif event == "SessionEnd":
         reason = payload.get("reason")
         options["end_reason"] = reason if isinstance(reason, str) and re.fullmatch(r"[a-z_]{1,40}", reason) else None
+    if event == "Stop" and isinstance(correlation, str) and correlation:
+        # A response that went on because of a hook ends again with the same turn: it is another end, with other last words.
+        correlation = f"{correlation}:{options['again']}:{digest(str(payload.get('last_assistant_message')).encode())[:24]}"
     if event == "UserPromptSubmit" and not (isinstance(correlation, str) and correlation):
         # No client turn ID (earlier Claude Code versions): the same text in the same session within
         # the same 10-second window is one submission delivered twice, an inferred identity.
@@ -512,6 +517,9 @@ NEXT = {
 }
 
 
+NOT_CHECKED = "AtipSpec: what changed here is not checked yet."
+GO_ON = ("If the work is done, check it now: atipspec finish. If something is left, do it or say it in one sentence. "
+         "Do not repeat what you already said.")
 ANSWER = re.compile(r"\batipspec\s[^\n]*\bapprove\b")
 # Clients take up to 10,000 characters from a hook.
 LONGEST_TEXT = 9000
@@ -533,11 +541,17 @@ def explain(reason, line=None):
 def handle_hook(ws: Workspace, name: str, payload: dict):
     """Never emit an allow decision or override a native permission prompt."""
     event = payload.get("hook_event_name")
+    if event == "UserPromptSubmit" and str(payload.get("prompt")).strip() == f"{NOT_CHECKED} {GO_ON}":
+        return {}  # what a client makes of what the hook of the end answered: no person asked for it
     try:
         result = _forward(ws, name, event, payload)
         denied = result["blocked"]
         reason = explain(_lines(result.get("reason") or "Workspace policy blocked the action."), result.get("resolve"))
-        if reason.startswith("forbidden") and ANSWER.search(str((payload.get("tool_input") or {}).get("command"))):
+        line = str((payload.get("tool_input") or {}).get("command"))
+        if reason.startswith("forbidden") and ANSWER.search(line) and "--no-tests" in line:
+            reason = ('forbidden: write it as `atipspec approve --no-tests "WHY" ID`, alone on its line. WHY is their reason: up to 400 characters, '
+                      "without quotes, `$`, backticks or `\\`.")
+        elif reason.startswith("forbidden") and ANSWER.search(line):
             reason = ("forbidden: only `atipspec approve` or `atipspec approve ID` runs from here, alone on its line and after their "
                       "yes in the chat. Any other way to answer is theirs, in their terminal.")
         if reason.startswith("unindexed-scope") and SETTINGS.search(str(payload.get("tool_input"))):
@@ -548,7 +562,9 @@ def handle_hook(ws: Workspace, name: str, payload: dict):
         asks = result.get("ask") is True and isinstance(result.get("brief"), str)
         brief = result.get("brief") or ""
     except Exception as exc:  # noqa: BLE001 - any event failure must deny a pending tool call
-        denied, asks, brief, notice = True, False, "", ""
+        if event == "Stop" and isinstance(exc, Busy):
+            return {}  # the next event settles it, and it says nothing to a person
+        denied, asks, brief, notice, result = True, False, "", "", {}
         # Never leak hook payloads, local paths or tracebacks to either model.
         text = reason = str(exc) if isinstance(exc, (Refused, Told)) else (
             "AtipSpec could not validate the event. Check workspace status and run doctor.")
@@ -566,7 +582,8 @@ def handle_hook(ws: Workspace, name: str, payload: dict):
     if event in ("SessionEnd", "Interrupt", "PostModelRequest"):
         return {}
     if event == "Stop":
-        # additionalContext or a block decision on Stop continues the turn; only inform the user.
+        if result.get("go_on"):  # once: the assistant checks what it did, and nobody has to ask for it
+            return {"decision": "block", "reason": f"{NOT_CHECKED} {GO_ON}"}
         message = notice or (reason if denied else "")
         return {"systemMessage": message} if message else {}
     if not text and not denied:

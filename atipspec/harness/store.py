@@ -14,6 +14,7 @@ import json
 import os
 import re
 import sqlite3
+import time
 from contextlib import closing, contextmanager, suppress
 from contextvars import ContextVar
 from datetime import UTC, datetime
@@ -22,15 +23,15 @@ from uuid import uuid4
 
 from ..errors import AtipSpecError
 from ..trust import date_time, timestamp
+from .pieces import update
 from .workspace import Workspace, local, require
 
 INDEX = ".atipspec/index.db"
 STATE = ".atipspec/state.db"
 SIDECARS = ("", "-wal", "-shm", "-journal")
 
-# Index schemas 1..3 (0.3.x and earlier iterations) also held operational tables.
-LEGACY_INDEX = (
-    """
+INDEX_VERSION = 4
+INDEX_SCHEMA = """
     CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
     CREATE TABLE files(id TEXT PRIMARY KEY, repo TEXT, path TEXT, sha TEXT, stamp TEXT, revision TEXT, issue TEXT);
     CREATE UNIQUE INDEX location ON files(repo, path);
@@ -43,37 +44,8 @@ LEGACY_INDEX = (
                        PRIMARY KEY(owner,source,target,type));
     CREATE INDEX outbound ON edges(source,type,target);
     CREATE INDEX inbound ON edges(target,type,source);
-    """,
-    """
-    CREATE TABLE events(seq INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT, topic TEXT, metrics TEXT);
     CREATE TABLE cache(key TEXT PRIMARY KEY, refs TEXT);
-    """,
-    """
-    ALTER TABLE events ADD COLUMN id TEXT;
-    ALTER TABLE events ADD COLUMN workspace TEXT;
-    ALTER TABLE events ADD COLUMN task_id TEXT;
-    ALTER TABLE events ADD COLUMN execution TEXT;
-    ALTER TABLE events ADD COLUMN provider TEXT;
-    ALTER TABLE events ADD COLUMN source TEXT DEFAULT 'engine';
-    ALTER TABLE events ADD COLUMN confidence TEXT DEFAULT 'UNKNOWN';
-    UPDATE events SET id=lower(hex(randomblob(16)));
-    CREATE UNIQUE INDEX event_id ON events(id);
-    CREATE INDEX event_time ON events(at);
-    CREATE INDEX task_events ON events(task_id,seq);
-    CREATE TABLE tasks(id TEXT PRIMARY KEY,execution TEXT UNIQUE,session TEXT,provider TEXT,
-                       status TEXT, updated TEXT,version INTEGER,body TEXT);
-    CREATE INDEX task_session ON tasks(provider,session,updated);
-    CREATE INDEX task_state ON tasks(status,updated);
-    CREATE TABLE agents(provider TEXT,session TEXT,task_id TEXT,phase TEXT,updated TEXT,status TEXT,
-                        PRIMARY KEY(provider,session));
-    CREATE TABLE reservations(path TEXT PRIMARY KEY, task_id TEXT, sha TEXT);
-    CREATE INDEX task_locks ON reservations(task_id);
-    CREATE TABLE receipts(key TEXT PRIMARY KEY, result TEXT, at TEXT);
-    """,
-)
-INDEX_VERSION = 4
-OPERATIONAL = ("events", "tasks", "agents", "reservations", "receipts")
-INDEX_SCHEMA = LEGACY_INDEX[0] + "CREATE TABLE cache(key TEXT PRIMARY KEY, refs TEXT);"
+"""
 # ``{s}`` is the schema prefix of the attached state database.
 STATE_MIGRATIONS = (
     """
@@ -110,11 +82,23 @@ STATE_MIGRATIONS = (
     ALTER TABLE {s}approvals ADD COLUMN decision TEXT;
     ALTER TABLE {s}approvals ADD COLUMN note TEXT;
     """,
+    # What happened here and no file tells again. It was in the index, that anybody may delete.
+    """
+    CREATE TABLE {s}kept(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    """,
 )
+# What the index says of itself. Any other key is kept in the state: whoever adds one and forgets this loses nothing.
+DERIVED = ("format", "snapshot", "coverage", "limits", "issues", "inventory", "links", "fts", "config_hash", "recent_queries", "filling")
+COPIES = ".atipspec/state/copies"  # of the state, made before a change of its schema
+RESTORING = 10  # seconds that it waits for another session
 
 
 class Told(AtipSpecError):
     """Its text names no path: the client can read it."""
+
+
+class Busy(Told):
+    """Another command has the database now: to try again is enough, and a person has nothing to do."""
 
 
 class CorruptIndex(AtipSpecError):
@@ -129,28 +113,22 @@ class CorruptState(AtipSpecError):
     """Operational state is not regenerable. Never move it aside automatically."""
 
 
+DAMAGED_STATE = ("Damaged operational state (.atipspec/state.db). It is never rebuilt automatically. A person sees the copies there "
+                 "are, and puts one back, with: atipspec workspace restore")
+
+
 def _paths(ws: Workspace, name: str):
     return [local(ws.root, name + suffix) for suffix in SIDECARS]
 
 
-def preserve_corrupt_index(ws: Workspace):
+def preserve_corrupt_index(ws: Workspace, why="damaged"):
     """Move only the derived index aside. The state database is never touched."""
-    target = local(ws.root, ".atipspec/tmp/damaged-index-" + uuid4().hex)
+    target = local(ws.root, f".atipspec/tmp/{why}-index-" + uuid4().hex)
     target.mkdir(parents=True)
     for path in _paths(ws, INDEX):
         if path.is_file():
             path.rename(target / path.name)
     return target.relative_to(ws.root).as_posix()
-
-
-def backup_legacy(ws: Workspace, db, version):
-    """Copy an index written by an earlier version before migrating its operational rows."""
-    folder = local(ws.root, ".atipspec/tmp/pre-migration")
-    folder.mkdir(parents=True, exist_ok=True)
-    target = folder / f"index-v{version}-{uuid4().hex[:8]}.db"
-    with closing(sqlite3.connect(target)) as copy:
-        db.backup(copy, name="main")
-    return target
 
 
 def _read_only(path):
@@ -159,24 +137,16 @@ def _read_only(path):
 
 
 def pending_migration(ws: Workspace):
-    """Read-only preflight: what the next connection would migrate."""
-    path = local(ws.root, INDEX)
+    """Read-only: the change of the state that the next connection would make, or None."""
+    path = local(ws.root, STATE)
     if not path.is_file():
         return None
     try:
         with closing(sqlite3.connect(_read_only(path), uri=True, timeout=5)) as probe:
             version = probe.execute("PRAGMA user_version").fetchone()[0]
-            tables = {r[0] for r in probe.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     except sqlite3.DatabaseError:
-        return {"index": "damaged"}
-    if version >= INDEX_VERSION:
-        return None
-    return {
-        "index_schema": version,
-        "target_schema": INDEX_VERSION,
-        "operational_tables": sorted(tables & set(OPERATIONAL)),
-        "backup": ".atipspec/tmp/pre-migration/",
-    }
+        return None  # said by damaged()
+    return {"schema": version, "target": len(STATE_MIGRATIONS), "copy": COPIES + "/"} if 0 < version < len(STATE_MIGRATIONS) else None
 
 
 def damaged(ws: Workspace) -> list[str]:
@@ -243,8 +213,12 @@ def transaction(db, *, write=False):
         _created.reset(token)
 
 
+def _table(key):
+    return "main.meta" if key in DERIVED else "state.kept"
+
+
 def get(db, key, default=None):
-    row = db.execute("SELECT value FROM main.meta WHERE key=?", (key,)).fetchone()
+    row = db.execute(f"SELECT value FROM {_table(key)} WHERE key=?", (key,)).fetchone()
     try:
         return json.loads(row[0]) if row else default
     except (TypeError, ValueError):
@@ -252,7 +226,7 @@ def get(db, key, default=None):
 
 
 def put(db, key, value):
-    db.execute("INSERT INTO main.meta VALUES (?,?) ON CONFLICT DO UPDATE SET value=excluded.value "
+    db.execute(f"INSERT INTO {_table(key)} VALUES (?,?) ON CONFLICT DO UPDATE SET value=excluded.value "
                "WHERE value!=excluded.value", (key, json.dumps(value, sort_keys=True)))
 
 
@@ -279,7 +253,9 @@ def _tables(db, schema):
 
 def migrate_state(db):
     version = db.execute("PRAGMA state.user_version").fetchone()[0]
-    require(version <= len(STATE_MIGRATIONS), "Newer state schema. Upgrade AtipSpec.")
+    if version > len(STATE_MIGRATIONS):
+        raise Told("A later AtipSpec already worked here, and this one cannot read its tasks. A person updates it (" + update() + ") "
+                   "or, with the later one, puts back the copy that it made before: atipspec workspace restore")
     if not version:
         require(not _tables(db, "state"), "Refusing to overwrite an unrecognized state database")
     for step in STATE_MIGRATIONS[version:]:
@@ -290,22 +266,9 @@ def migrate_state(db):
 def migrate(db):
     """Bring the derived index to the current schema, moving legacy operational rows out of it."""
     version = db.execute("PRAGMA main.user_version").fetchone()[0]
-    require(version <= INDEX_VERSION, "Newer index schema. Upgrade AtipSpec.")
     if not version:
         require(not _tables(db, "main"), "Refusing to overwrite an unrecognized database")
         _script(db, INDEX_SCHEMA)
-    elif version < INDEX_VERSION:
-        for step in LEGACY_INDEX[version:]:
-            _script(db, step)
-        moved = {}
-        for table in OPERATIONAL:
-            moved[table] = db.execute(f"SELECT count(*) FROM main.{table}").fetchone()[0]
-            names = ",".join(row[1] for row in db.execute(f"PRAGMA main.table_info({table})"))
-            db.execute(f"INSERT OR IGNORE INTO state.{table}({names}) SELECT {names} FROM main.{table}")
-            db.execute(f"DROP TABLE main.{table}")
-        for old, new in LEGACY_STATUS.items():
-            db.execute("UPDATE state.tasks SET status=? WHERE status=?", (new, old))
-        put(db, "migrated_operational_state", moved)
     db.execute(f"PRAGMA main.user_version={INDEX_VERSION}")
     if fts_available(db):
         if not get(db, "fts"):
@@ -315,6 +278,120 @@ def migrate(db):
             put(db, "fts", True)
     elif get(db, "fts") is not False:
         put(db, "fts", False)
+
+
+OTHERS = f"key NOT IN ({','.join(repr(key) for key in DERIVED)})"
+
+
+def _update(ws, db):
+    """Bring both databases to the schema of this version. One process does it and the others wait; whoever is stopped half
+    way leaves what there was, and a copy of it."""
+    with transaction(db, write=True):
+        version = db.execute("PRAGMA state.user_version").fetchone()[0]
+        if 0 < version < len(STATE_MIGRATIONS):
+            copy_state(ws)
+        migrate_state(db)
+        migrate(db)
+        db.execute(f"INSERT OR IGNORE INTO state.kept SELECT key,value FROM main.meta WHERE {OTHERS}")
+    # Each file is committed on its own: what was moved goes only once it is in the other one for sure.
+    with transaction(db, write=True):
+        db.execute(f"DELETE FROM main.meta WHERE {OTHERS}")
+
+
+def _counts(db):
+    """{table: rows} of a database that is whole, or an error."""
+    require(db.execute("PRAGMA integrity_check").fetchone()[0] == "ok", "it is damaged")
+    names = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT GLOB 'sqlite_*'")]
+    return {name: db.execute(f'SELECT count(*) FROM "{name}"').fetchone()[0] for name in names}
+
+
+def copy_state(ws: Workspace, why="before-update"):
+    """A copy of the state as it is committed now, checked against it. Nothing goes on without one."""
+    if STATE in damaged(ws):
+        raise CorruptState(DAMAGED_STATE)
+    folder = local(ws.root, COPIES)
+    folder.mkdir(parents=True, exist_ok=True)
+    target = folder / f"{datetime.now(UTC):%Y%m%dT%H%M%S}-{why}-{uuid4().hex[:6]}.db"
+    try:
+        with closing(sqlite3.connect(_read_only(local(ws.root, STATE)), uri=True, timeout=5)) as there, \
+                closing(sqlite3.connect(target)) as copy:
+            if os.name == "posix":
+                os.chmod(target, 0o600)
+            there.execute("BEGIN")  # what is compared is what was copied, whatever another session writes meanwhile
+            there.execute("SELECT count(*) FROM sqlite_master").fetchone()
+            there.backup(copy)
+            copy.execute("PRAGMA journal_mode=DELETE")  # one file, whole
+            require(_counts(copy) == _counts(there), "it is not the same")
+    except (sqlite3.Error, OSError, AtipSpecError) as exc:
+        with suppress(OSError):
+            target.unlink(missing_ok=True)
+        raise Told(f"AtipSpec keeps its tasks and decisions in a file that this version has to update, and no copy of it can be made "
+                   f"first ({exc}). Nothing was changed. Free some space in .atipspec/state and try again.") from exc
+    return target
+
+
+def copies(ws: Workspace):
+    """The copies of the state, the latest first: {copy, made, schema, tasks} or why it cannot be read."""
+    found = []
+    for path in sorted(local(ws.root, COPIES).glob("*.db"), reverse=True):
+        item = {"copy": path.name, "made": datetime.fromtimestamp(path.stat().st_mtime, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")}
+        try:
+            with closing(sqlite3.connect(_read_only(path), uri=True, timeout=5)) as db:
+                item |= {"tasks": _counts(db)["tasks"], "schema": db.execute("PRAGMA user_version").fetchone()[0]}
+        except (sqlite3.Error, AtipSpecError, KeyError) as exc:
+            item["unreadable"] = clean_text(str(exc))
+        found.append(item)
+    return found
+
+
+def restore_state(ws: Workspace, name):
+    """Put a copy in the place of the state. What was there is copied first, or set aside if it cannot be read. It is written
+    inside the same file and in one transaction: a session that is working sees the one or the other, never a half."""
+    require(re.fullmatch(r"[\w.-]+\.db", name or ""), "Say which copy: atipspec workspace restore lists them")
+    source = local(ws.root, f"{COPIES}/{name}")
+    require(source.is_file(), f"There is no copy {name}: atipspec workspace restore lists them")
+    with closing(sqlite3.connect(_read_only(source), uri=True, timeout=5)) as copy:
+        try:
+            counts, schema = _counts(copy), copy.execute("PRAGMA user_version").fetchone()[0]
+            require("tasks" in counts and 0 < schema, "it holds no tasks")
+        except (sqlite3.Error, AtipSpecError) as exc:
+            raise AtipSpecError(f"The copy {name} cannot be used: {exc}. Nothing was changed") from exc
+        require(schema <= len(STATE_MIGRATIONS), f"The copy {name} is of a newer AtipSpec: update it first. Nothing was changed")
+        state, aside = local(ws.root, STATE), None
+        if state.is_file() and STATE in damaged(ws):
+            aside = local(ws.root, ".atipspec/tmp/damaged-state-" + uuid4().hex)
+            aside.mkdir(parents=True)
+            for path in _paths(ws, STATE):
+                if path.is_file():
+                    path.rename(aside / path.name)
+        busy = "Another session of AtipSpec is working: close it and try again. Nothing was changed"
+        until = time.monotonic() + RESTORING
+
+        def waited(status, *_):  # the copy waits for ever by itself
+            require(status not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED) or time.monotonic() < until, busy)
+
+        kept = []
+        try:
+            with closing(sqlite3.connect(state, timeout=5)) as there:
+                if state.stat().st_size:
+                    kept = there.execute("SELECT key,value FROM kept").fetchall() if "kept" in _counts(there) else []
+                    for _ in range(5):  # what a session writes while it is copied would be in none of the two
+                        before = there.execute("PRAGMA data_version").fetchone()[0]
+                        aside = copy_state(ws, "before-restore")
+                        if there.execute("PRAGMA data_version").fetchone()[0] == before:
+                            break
+                    else:
+                        raise AtipSpecError(busy)
+                copy.backup(there, pages=-1, progress=waited)
+                require(_counts(there) == counts, "The state is not the copy. Try again")
+        except sqlite3.OperationalError as exc:
+            raise AtipSpecError(busy) from exc
+        if "kept" not in counts and kept and local(ws.root, INDEX).is_file():
+            # That schema had it in the index: the version that wrote it finds it there, and so does this one.
+            with suppress(sqlite3.Error), closing(sqlite3.connect(local(ws.root, INDEX), timeout=5)) as index, index:
+                index.executemany("INSERT OR IGNORE INTO meta VALUES(?,?)", kept)
+    _private(ws)
+    return {"restored": name, "schema": schema, "tasks": counts["tasks"], "before": aside and aside.relative_to(ws.root).as_posix()}
 
 
 def _safe(ws: Workspace):
@@ -353,25 +430,39 @@ def _private(ws: Workspace):
             os.chmod(path, 0o700)
 
 
+def _open(ws: Workspace):
+    db = sqlite3.connect(local(ws.root, INDEX), timeout=5, isolation_level=None)
+    db.row_factory = sqlite3.Row
+    return db
+
+
 @contextmanager
 def connect(ws: Workspace):
     _safe(ws)
-    db = sqlite3.connect(local(ws.root, INDEX), timeout=5, isolation_level=None)
-    db.row_factory = sqlite3.Row
     try:
+        db = _open(ws)
+    except sqlite3.Error as exc:
+        raise AtipSpecError(f"The folder .atipspec cannot be written ({exc})") from exc
+    try:
+        if (version := db.execute("PRAGMA user_version").fetchone()[0]) not in (0, INDEX_VERSION):
+            db.close()
+            if version < INDEX_VERSION:  # of a development build, that was never published: it may hold tasks, so it is kept whole
+                preserve_corrupt_index(ws, "earlier")
+            else:  # a later version made it, and somebody went back: it is made again, and nothing else is in it
+                try:
+                    for path in _paths(ws, INDEX):
+                        path.unlink(missing_ok=True)
+                except PermissionError as exc:  # in Windows, while another session has it open
+                    raise Busy("A session of a later AtipSpec is open here. Close it, and try again") from exc
+            db = _open(ws)
         db.execute("PRAGMA temp_store=MEMORY")
         db.execute("PRAGMA trusted_schema=OFF")
         db.execute("ATTACH DATABASE ? AS state", (str(local(ws.root, STATE)),))
         db.execute("PRAGMA main.journal_mode=WAL")
         db.execute("PRAGMA state.journal_mode=WAL")
         _private(ws)
-        legacy = db.execute("PRAGMA main.user_version").fetchone()[0]
-        if 0 < legacy < INDEX_VERSION:
-            backup_legacy(ws, db, legacy)
         if not _current(db):
-            with transaction(db, write=True):
-                migrate_state(db)
-                migrate(db)
+            _update(ws, db)
         with event_scope(
             workspace=ws.config["id"],
             retention=ws.config.get("retention", 1000),
@@ -384,13 +475,10 @@ def connect(ws: Workspace):
             db.close()
             broken = damaged(ws)
             if STATE in broken:
-                raise CorruptState(
-                    "Damaged operational state (.atipspec/state.db). Close clients, copy state.db and its "
-                    "sidecars aside, and restore from a backup. It is never rebuilt automatically."
-                ) from exc
+                raise CorruptState(DAMAGED_STATE) from exc
             raise CorruptIndex from exc
         if getattr(exc, "sqlite_errorcode", 0) & 255 in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
-            raise Told("AtipSpec is busy with another command, try again.") from exc
+            raise Busy("AtipSpec is busy with another command, try again.") from exc
         raise AtipSpecError(
             f"Local index: {exc}. Retry if busy. For corruption run atipspec doctor, "
             "then atipspec index --rebuild."
@@ -405,7 +493,8 @@ SECRET = re.compile(
     r"(?i)(?:(?<![\w-])(?=[\w-]*?(?:password|passwd|secret|api[-_]?key|access[-_]?key|token|authorization|credential))"
     rf"[\w-]++\s*[:=]\s*{HIDDEN}"
     rf"(?:bearer\s+)?{HIDDEN}\S+|\bbearer\s+{HIDDEN}\S+|(?:sk-|ghp_|github_pat_|AKIA|AIza)[\w.-]{{8,}}|"
-    rf"(?<!\w)\w+://[^\s/]+:{HIDDEN}[^\s/]+@|-----BEGIN [^\n]*PRIVATE KEY-----.*)",
+    rf"(?<!\w)\w+://[^\s/]+:{HIDDEN}[^\s/]+@|"
+    r"-----BEGIN [^\n]*?PRIVATE KEY-----.*?(?:-----END [^\n]*?PRIVATE KEY-----|\Z))",
     re.DOTALL,
 )
 # In a command each pattern takes the secret (`v`) and nothing that a shell reads as more of the line: what a
@@ -450,17 +539,20 @@ def _quote_opens(line, at):
     return not quote
 
 
-def _hide(value: str, mark):
-    """``value`` with ``mark(secret)`` in the place of each secret that a command gives."""
+def _hide(value: str, mark, *, prose=False):
+    """``value`` with ``mark(secret)`` in the place of each secret that a command gives. ``prose``: it is a text that nobody
+    runs, so nothing in it has to be shown because a shell could read it as more of the line."""
     for pattern in COMMAND_SECRETS:
         def replaced(match, line=value):
             found = match.groupdict()
             group = next((g for g in ("v", "q", "d") if found.get(g)), None)
             if not group:
                 return match[0]
-            if group in "qd" and SYNTAX.search(match[group]) and not _quote_opens(line, match.start(group) - 1):
+            if prose:
+                pass
+            elif group in "qd" and SYNTAX.search(match[group]) and not _quote_opens(line, match.start(group) - 1):
                 return match[0]  # the quote may end a text, and what follows be more of the line
-            if re.search(r"[\s$]", match[group]) and found.get("name") and re.search(
+            elif re.search(r"[\s$]", match[group]) and found.get("name") and re.search(
                     (r"" if SYNTAX.search(match[group]) else
                      r"(?:(?:^|[;&|(\n`])\s*|\beval\b[^;|&\n]*|sh\s+-\w*c\b[^;|&\n]*|<<<\s*)[\"']*")
                     + rf"\$\{{?{re.escape(found['name'])}\b", line):
@@ -478,7 +570,11 @@ def printable(value: str, limit=None):
 
 def clean_text(value: str, limit=320):
     """Bound untrusted text and remove control characters before terminal or log output."""
-    return printable(_hide(SECRET.sub("[redacted]", value), lambda _: "[redacted]"), limit)
+    return printable(_redacted(value), limit)
+
+
+def _redacted(value):
+    return _hide(SECRET.sub("[redacted]", value), lambda _: "[redacted]", prose=True)
 
 
 def clean_command(value: str):
@@ -517,6 +613,17 @@ def bounded(value: str, limit=REQUEST_LIMIT):
     return text[:limit].rstrip() + f" [… cut at {limit} characters; ask the person for the rest]"
 
 
+WHOLE_REQUEST = 12_000
+LINE = " ⏎ "  # a line end while the text is cleaned, which has to see it whole: a secret may take several lines
+
+
+def whole_request(value: str, limit=WHOLE_REQUEST):
+    """What a person asked for, redacted and with its lines: a list of things to do is all of them, and not its first line."""
+    value = _redacted(value)  # with its own line ends: a secret can be on the line after its name
+    lines = [" ".join(line.split()) if not line[:1].isspace() else line.rstrip() for line in value.strip().splitlines()]
+    return re.sub(r"\n{3,}", "\n\n", bounded(LINE.join(lines), limit).replace(LINE, "\n"))
+
+
 def title(value: str, limit=TITLE_LIMIT):
     """A short form for lists and policy, visibly cut at a word."""
     text = clean_text(value, limit + 1)
@@ -526,16 +633,9 @@ def title(value: str, limit=TITLE_LIMIT):
     return (head[: head.rfind(" ")] if " " in head[limit // 2:] else head).rstrip(" ,;:.") + "…"
 
 
-def with_omitted(text, lines):
-    """The stored part of a prompt, stating how much of it was left out."""
-    if not lines:
-        return text
-    return f"{text} [+{lines} more line{'s' if lines > 1 else ''} not stored; ask the person for the full request]"
-
-
 def headline(request):
-    """The objective of a task: the short form of a stored request, without the notes about its limits."""
-    return title(re.sub(r" \[(?:\+\d+ more line|… cut at )[^\]]*\]", "", request))
+    """The objective of a task: the short form of the first line of a stored request, without the notes about its limits."""
+    return title(re.sub(r" \[(?:\+\d+ more line|… cut at )[^\]]*\]", "", request).split("\n")[0])
 
 
 def safe_metrics(data):
@@ -652,9 +752,6 @@ def agents(db):
     return result
 
 
-LEGACY_STATUS = {"active": "in_progress", "paused": "interrupted", "observed": "cancelled"}
-
-
 def legacy_rejection(task):
     """Earlier versions recorded a person's rejection only inside the reason text."""
     for part in str(task.get("reason") or "").split(" | "):
@@ -668,7 +765,6 @@ def public_task(row):
     from .specs import stage
 
     task = legacy_rejection(json.loads(row["body"]))
-    task["status"] = LEGACY_STATUS.get(task["status"], task["status"])
     task.setdefault("turns", 0)
     if task["status"] in ("created", "ready", "in_progress"):
         task["usage"]["seconds"] = round(

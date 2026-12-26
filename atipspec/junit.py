@@ -13,6 +13,22 @@ import xml.etree.ElementTree as ElementTree
 from .errors import AtipSpecError
 
 MAX_REPORT_BYTES = 16_000_000
+# What runners write in the attributes ``status`` or ``result`` of a test, when they do not say it with an element.
+SAID_FAILED = {"failed", "failure", "fail", "error", "errored", "broken", "timeout", "timedout", "crashed"}
+SAID_NOT_RUN = {"skipped", "skip", "notrun", "notexecuted", "disabled", "suppressed", "ignored", "pending", "inactive", "todo"}
+SUITES = ("testsuite", "testsuites")
+
+
+def _tag(element) -> str:
+    return element.tag.rpartition("}")[2] if isinstance(element.tag, str) else ""
+
+
+def _status(case) -> str:
+    tags = {_tag(child) for child in case}
+    said = {re.sub(r"[\s_-]", "", case.get(name) or "").lower() for name in ("status", "result")}
+    if tags & {"failure", "error"} or said & SAID_FAILED:
+        return "failed"
+    return "skipped" if "skipped" in tags or said & SAID_NOT_RUN else "passed"
 
 
 def read_report(path: Path) -> list[dict]:
@@ -26,15 +42,13 @@ def read_report(path: Path) -> list[dict]:
     except ElementTree.ParseError as exc:
         raise AtipSpecError(f"test report is not valid XML: {path}: {exc}") from exc
     cases = []
-    for case in root.iter("testcase"):
+    for case in (element for element in root.iter() if _tag(element) == "testcase"):
         name = (case.get("name") or "").strip()
         classname = (case.get("classname") or "").strip()
         if not name:
             continue
-        tags = {child.tag for child in case}
-        status = "failed" if tags & {"failure", "error"} else "skipped" if "skipped" in tags else "passed"
         cases.append({"id": f"{classname}.{name}" if classname else name, "name": name,
-                      "classname": classname, "status": status, **({"file": case.get("file")} if case.get("file") else {})})
+                      "classname": classname, "status": _status(case), **({"file": case.get("file")} if case.get("file") else {})})
     return cases
 
 
@@ -43,16 +57,42 @@ def report_time(path: Path) -> int | None:
     None. One without a zone is local time or UTC, as each runner likes: the latest that the file allows."""
     try:
         for _, element in ElementTree.iterparse(path, events=("start",)):
-            if element.tag in ("testsuites", "testsuite") and element.get("timestamp"):
+            if _tag(element) in SUITES and element.get("timestamp"):
                 moment = datetime.fromisoformat(element.get("timestamp").strip())
                 times = [moment] if moment.tzinfo else [moment.astimezone(), moment.replace(tzinfo=timezone.utc)]
                 times = sorted(int(t.timestamp() * 1e9) for t in times)
                 return times[-1] if times[-1] <= path.stat().st_mtime_ns else times[0]
-            if element.tag == "testcase":
+            if _tag(element) == "testcase":
                 return None
     except (ElementTree.ParseError, ValueError, OSError):
         return None
     return None
+
+
+def declared(path: Path) -> dict:
+    """How many tests a report says that it has and that failed, by the counts of its suites: a run that was cut short says
+    more than what it wrote, and so does one that failed outside of any test. A count that is not a number says nothing."""
+    def count(element, *names):
+        return sum(int(n) for name in names if (n := (element.get(name) or "").strip()).isdigit())
+
+    try:
+        root = ElementTree.parse(path).getroot()
+    except (ElementTree.ParseError, OSError):
+        return {"tests": 0, "failed": 0}
+    found, own = {}, _tag(root) == "testsuites" and root.get("name") == "pytest tests"
+    for suite in reversed(list(root.iter())):  # what is inside comes first
+        if _tag(suite) not in SUITES:
+            continue
+        inner = [found[each] for each in suite if _tag(each) in SUITES]
+        tests, failed = count(suite, "tests"), count(suite, "failures", "errors")
+        if own or suite.get("name") == "pytest":
+            # It counts each subtest and writes only the test: those numbers are never of the tests that it has. It writes
+            # nothing until the end, so a run that was cut short has no report.
+            tests, failed = 0, 0 if any(_tag(case) == "testcase" and _status(case) == "failed" for case in suite) else failed
+        failed += sum(_tag(each) in ("failure", "error") for each in suite)
+        found[suite] = max(tests, sum(n for n, _ in inner)), max(failed, sum(n for _, n in inner))
+    tests, failed = found.get(root, (0, 0))
+    return {"tests": tests, "failed": failed}
 
 
 def matches(proof: str, case: dict) -> bool:
@@ -109,10 +149,38 @@ def covers(test: str, case: dict) -> bool:
     *groups, last = rest.split("::")
     if not path.endswith(".py"):
         return not _elsewhere(path, case) and any(
-            said == last or said.endswith((" " + last, "." + last, "::" + last)) for said in (name, case["name"]))
+            _ends(said, last) for said in (name, case["name"]))
     parts = case["classname"].replace("/", ".").removesuffix(".py").split(".")
     return last in (name, case["name"]) and set(groups) <= set(parts) and any(
         part == Path(path).stem and _same_file(path, parts[:n]) for n, part in enumerate(parts, 1))
+
+
+NAMED = r"\b(?:def|void|fun|func|fn|function|Task|ValueTask)\s+(?:\([^)\n]*\)\s*)?`?{}`?\s*(?:<[^>\n]*>\s*)?\("
+TITLED = re.compile(r"\b(?:it|test|specify|scenario|example)\b[^'\"`;{}]{0,200}?(['\"`])((?:\\.|(?!\1).)*)\1")
+
+
+def own(test: str, text: str, cases: list[dict]) -> tuple[list[dict], bool]:
+    """Of the results that have the name of this test, all of its file, those that are of it by what the file (``text``) says,
+    and whether that is sure: another class or group of the same file can have one with that name."""
+    path, _, rest = test.partition("::")
+    *groups, last = rest.split("::")
+    kind, stem = Path(path).suffix, Path(path).stem
+    titles = [re.sub(r"\\(.)", r"\1", title) for _, title in TITLED.findall(text)]
+    longer = tuple(title for title in titles if len(title) > len(last) and last in title)
+    mine = [case for case in cases if case["name"] == last or not any(_ends(case["name"], title) for title in longer)]
+    if kind == ".py":
+        right = [case for case in mine if case["classname"].replace("/", ".").removesuffix(kind).split(".")[-len(groups) - 1:] == [stem, *groups]]
+    else:
+        whole = re.compile(r"(?<!\w)" + r"\W+".join(map(re.escape, [*(groups or [stem]), last])) + "$")
+        right = [case for case in mine if any(whole.search(f"{case['classname'].removesuffix(kind)} {name}") for name in (case["name"], bare(case["name"])))]
+    if right:
+        return right, True
+    there = titles.count(last) + len(re.findall(NAMED.format(re.escape(bare(last))), text))
+    return mine, there < 2 or len({(case["classname"], bare(case["name"])) for case in mine}) >= there
+
+
+def _ends(said: str, title: str) -> bool:
+    return said == title or said.endswith((" " + title, "." + title, "::" + title))
 
 
 def unloadable(path: str, case: dict) -> bool:

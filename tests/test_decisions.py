@@ -22,6 +22,7 @@ from atipspec.harness.doctor import diagnose
 from atipspec.harness.workspace import Workspace
 from atipspec.legacy import LegacyTrustRequired
 from tests.test_acceptance import AREA, Hooks
+from tests.helpers import passing
 
 CONFIG = ".atipspec/config.yaml"
 GUIDED = "name: lab\nlanguage: en\n"
@@ -297,13 +298,15 @@ class DecisionModelTests(Hooks):
 
 class InstructionUpgradeTests(Hooks):
     def test_earlier_instruction_block_is_upgraded_and_removed_exactly(self):
-        from atipspec.harness import integrations
-        from atipspec.harness.integrations import INSTRUCTIONS, LEGACY_INSTRUCTIONS, connect_project
+        from atipspec.harness import integrations, pieces
+        from atipspec.harness.integrations import INSTRUCTIONS, connect_project
+
+        earlier = pieces.signed("workspace", "Use the AtipSpec tools. Never self-approve.\n")
 
         self.write("CLAUDE.md", "# Team notes\n")
-        with patch.object(integrations, "INSTRUCTIONS", LEGACY_INSTRUCTIONS):
+        with patch.object(integrations, "INSTRUCTIONS", earlier):
             self.assertTrue(connect_project(self.ws, "claude")["ok"])
-        self.assertIn(LEGACY_INSTRUCTIONS, (self.root / "CLAUDE.md").read_text(encoding="utf-8"))
+        self.assertIn(earlier, (self.root / "CLAUDE.md").read_text(encoding="utf-8"))
         report = connect_project(self.ws, "claude")
         self.assertTrue(report["ok"], report)
         text = (self.root / "CLAUDE.md").read_text(encoding="utf-8")
@@ -360,12 +363,12 @@ class AuditFindingTests(Hooks):
         task = self.command("show", key=self.edit(file=rates, content="RATE = 2\n")["task_id"])
         self.person("approve", key=task["id"], approver="alice")
         self.edit(file=rates, content="RATE = 2\n")
-        receipt = self.command("finish", key=task["execution"])
+        receipt = self.command("finish", key=task["execution"], reports=[passing(self.root)])
         self.assertNotEqual(receipt["result"], "passed")
         waiting = self.command("show", key=task["id"])
         self.assertEqual((waiting["status"], waiting["approval"]["action"]), ("waiting_approval", "integrate"))
         self.person("approve", key=task["id"], approver="alice")
-        receipt = self.command("finish", key=task["execution"])
+        receipt = self.command("finish", key=task["execution"], reports=[passing(self.root)])
         self.assertEqual(receipt["result"], "passed", receipt["failures"])
         decisions = sorted(d["action"] for d in self.command("approvals"))
         self.assertEqual(decisions, ["edit", "integrate"])

@@ -24,6 +24,7 @@ from atipspec.harness import clients, hooks, integrations
 from atipspec.harness.effects import classify_shell, classify_tool
 from atipspec.harness.integrations import connect_project
 from atipspec.harness.workspace import MANIFEST, Workspace
+from tests.helpers import passing
 from tests.test_stabilization import Clients
 
 GUARDED = (
@@ -71,7 +72,7 @@ class Flow(Clients):
 
     def verify(self, session="claude-1"):
         (task,) = self.tasks(session)
-        return self.command("finish", key=task["execution"])
+        return self.command("finish", key=task["execution"], reports=[passing(self.root)])
 
     def asked(self, path, new, old=None, others=(), goal="Change it"):
         """Whether the change needs a person, from the first edit to its verification."""
@@ -749,7 +750,7 @@ class LeftBehind(Flow):
         return packet["task_id"]
 
     def finish(self, task):
-        receipt = self.command("finish", key=self.command("show", key=task)["execution"])
+        receipt = self.command("finish", key=self.command("show", key=task)["execution"], reports=[passing(self.root)])
         return receipt["result"], " ".join(receipt["failures"])
 
     def test_reconciling_does_not_settle_it(self):
@@ -2047,7 +2048,7 @@ class OrdinaryDay(Flow):
         self.assertNotIn("could not validate", str(self.shell("make gen", run=generate)[1]))
         (task,) = self.tasks("claude-1")
         self.assertEqual((len(task["files"]), task["risk"]), (150, "MODERATE"))
-        self.assertFalse([f for f in self.verify()["failures"] if "person" in f])
+        self.assertFalse([f for f in self.command("finish", key=task["execution"])["failures"] if "person" in f])
         self.prompt("Run them", "claude-2")
         self.shell("pytest -q", "claude-2", run=lambda: [self.write(f"out/a{n}.json", "{}\n") for n in range(140)])
         self.assertEqual([len(t["files"]) for t in self.tasks("claude-2")], [140])

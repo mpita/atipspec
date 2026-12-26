@@ -718,6 +718,8 @@ class _Line:
             return "inspect", []  # the folder every test report goes to; it holds no source and no record
         if program == "atipspec" and (second == "help" or (ATIPSPEC_READ | ATIPSPEC_STATE) - {"help"} & set(words[1:])):
             return "inspect", []  # queries and AtipSpec's own validated state. Decisions are refused earlier
+        if program == "atipspec" and "restore" in words[1:]:
+            return "delete", ["irreversible"]  # the tasks and decisions of now give way to those of a copy
         loads = re.search(r" (?:-[epr]|--(?:eval|print|require|import|loader))\b", " " + told)
         if (program in TEST_PROGRAMS or {(program, second), (program, None)} & RUNNERS
                 or program == "node" and "--test" in words and not loads

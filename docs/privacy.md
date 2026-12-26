@@ -4,9 +4,9 @@ AtipSpec runs on your machine. It has no service of its own, calls no model and 
 
 ## What stays local
 
-Tasks, the requests you typed, approvals, checkpoints and evidence live under `.atipspec/`, in files that Git ignores and only you can read. Common secrets in prompts are redacted before they become a task's objective. Do not rely on that for every secret: a password written in a sentence (`the password is …`) is not recognised, it is stored with your request and reaches whoever resumes the task. Do not type it in the chat.
+Tasks, the requests you typed, approvals, checkpoints and evidence live under `.atipspec/`, in files that Git ignores and only you can read. Each request is kept whole, up to 12,000 characters, so that nothing you asked for is lost when another session or assistant goes on. Common secrets in it are redacted first. Do not rely on that for every secret: a password written in a sentence (`the password is …`) is not recognised, it is stored with your request and reaches whoever resumes the task. Do not type it in the chat.
 
-AtipSpec does not open the conversations that your clients keep, with one exception. Of the file where Codex keeps each session it reads one setting, who answers its questions, when an approval or the deletion of a file depends on it. It keeps nothing of that file.
+AtipSpec does not open the conversations that your clients keep, with one exception. Of the file where Codex keeps each session it reads one setting, who answers its questions, when an approval or the deletion of a file depends on it. It keeps nothing of that file. When a response ends, its client sends the last message to the hook: AtipSpec only looks at whether it ends with a question, and does not keep it.
 
 ## What you commit
 

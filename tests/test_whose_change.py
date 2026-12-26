@@ -32,6 +32,7 @@ from atipspec.harness.workspace import MANIFEST, Workspace
 from tests.helpers import remove_tree
 from tests.test_risk_and_approval import GUARDED, OPEN, PLAIN, Flow, git_in
 from tests.test_stabilization import at_home
+from tests.helpers import passing
 
 ROOT = Path(__file__).resolve().parents[1]
 STRONG = "def test_a():\n    assert f() == 1\n    assert g() == 2\n"
@@ -1168,7 +1169,7 @@ class Stopped(Shared):
                     self.write("zz/.github/workflows/zz.yml", "on: push\n")
                 self.command("index")
                 (task,) = self.tasks("claude-1")
-                self.command("finish", key=task["execution"])
+                self.command("finish", key=task["execution"], reports=[passing(self.root)])
                 asked = self.command("show", key=task["id"])["approval"]["brief"]
                 said = next(line for line in asked.split("\n") if line.startswith("AtipSpec needs"))
                 self.assertIn("zz.yml", said)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+from collections import Counter
 from contextlib import suppress
 from uuid import uuid4
 
@@ -152,7 +153,7 @@ def keep_loose(db, calls):
     """Store the calls that run without a task, and what the workspace held before each."""
     put(db, LOOSE, calls)
     used = [f"{LOOSE}:{c['base']}" for c in calls]
-    db.execute(f"DELETE FROM meta WHERE key GLOB ? AND key NOT IN ({','.join('?' * len(used))})", (LOOSE + ":*", *used))
+    db.execute(f"DELETE FROM state.kept WHERE key GLOB ? AND key NOT IN ({','.join('?' * len(used))})", (LOOSE + ":*", *used))
 
 
 def unsettled(db, ws, paths=None):
@@ -368,8 +369,9 @@ def unrelated_changes(db, task, after, ws):
     return independent
 
 
-def finish(db, ws, key, reports=(), unchecked=False):
-    """``unchecked``: it ends although nobody checked what only a person can see, and it says so."""
+def finish(db, ws, key, reports=(), unchecked=False, untested=None):
+    """``unchecked``: it ends although nobody checked what only a person can see, and it says so. ``untested``: why, if it
+    has no tests to run, a person is asked to accept that it ends without them."""
     task = tracking.load_task(db, key, optional=True)
     if task is None:
         moved = tracking.load_task(db, records.unseal(ws, "execution", key).get("task_id"), optional=True)
@@ -384,10 +386,32 @@ def finish(db, ws, key, reports=(), unchecked=False):
     task["_unchecked"] = bool(unchecked)
     withdraw(db, ws, task)  # the person did not let a call run, and the work goes on to its end without it
     with tracking.scope(task):
-        return _finish(db, ws, start, task, reports)
+        return _finish(db, ws, start, task, reports, untested)
 
 
-def _finish(db, ws, start, task, reports):
+def _proof(db, ws, receipt, task, relevant, after, unattributed):
+    """What the tests say of this work, for who decides on it: in one line, the first one."""
+    from .graph import impact
+    from .policy import unproven
+
+    if reports := receipt["imported_junit"]:
+        counts = Counter(case["status"] for report in reports for case in report["cases"])
+        return ", ".join(f"{counts[s]} {s}" for s in ("failed", "passed", "skipped", "unknown") if counts[s]) or "the report has none"
+    given, failing = quality.not_given(ws, task, relevant)
+    if given or failing:
+        return "none were given to this check" + (f", and {', '.join(given[:3])} has results after the last change" if given else "") + (
+            f". Seen failing: {', '.join(failing[:5])}" if failing else "")
+    names = [path.split(":", 2)[2] for path in relevant]
+    if names and all(map(unproven, names)):
+        return "none were run, and no test covers this kind of file: read it"
+    code = [path for path in relevant if quality.PROGRAM.search(path) and path in after][:5]
+    found = sorted({test["path"] for path in code for test in impact(db, ws, path)["tests"]} - {None})
+    others = [path.split(":", 2)[2] for path in unattributed]
+    return "none were run" + (f". These look related: {', '.join(found[:4])}{' and more' if len(found) > 4 else ''}" if found else "") + (
+        f". It also covers what changed and nobody knows who did: {', '.join(others[:4])}{' and more' if len(others) > 4 else ''}" if others else "")
+
+
+def _finish(db, ws, start, task, reports, untested=None):
     tracking.adopt_revisions(db, ws, task, start["before"])
     after = tracking.footprint(db)
     changed = tracking.difference(start["before"], after)
@@ -417,6 +441,7 @@ def _finish(db, ws, start, task, reports):
         for field in ("because", "review"):
             risk[field] += external[field]
         risk["content"].update(external["content"])
+        risk["layers"] += external["layers"]  # what a rule says of that file holds as well
     config = digest(canonical(ws.config))
     if set(relevant) <= set(unexplained) and not unexpected and _undone(db, task, start, config) and not any(
             path not in after or path in risk["content"] for path in unexplained):
@@ -443,8 +468,10 @@ def _finish(db, ws, start, task, reports):
     # A command they ran or a review that is missing they confirmed for the content they saw: that of every
     # file, without comments in those that control access.
     held = {**(seen.get("accepts") or {}), **risk["approved_content"]}
-    same = held == {**{p: after[p] for p in relevant if p in after}, **risk["content"]}
+    same = held == {**{p: after.get(p) for p in relevant}, **risk["content"]}  # a file that went away since then is another content
     risk["confirmed"] = [*risk["approved_review"], *seen.get("unreviewed", [])] if same else ()
+    if same and seen.get("untested") and not untested:
+        risk["untested"] = {**seen["untested"], "by": granted["approver"], "approval": granted["id"]}
     outcomes, failures = quality.checks(db, ws, start, task, after, risk, relevant, unexpected, reports,
                                         unattributed=unattributed, found=found)
     said = {}
@@ -485,9 +512,15 @@ def _finish(db, ws, start, task, reports):
         **{field: task.get(field) for field in ("goal", "provider", "session", "checkpoint")},
         "requests": asked,
         "requests_waiting": [r for r in tracking.requests(db, task) if r not in asked and r != task["goal"]],
+        # What somebody said that was left. Only who did the work knows whether it is done: it is told, and never dropped in silence.
+        "said_pending": [p for p in task.get("pending") or [] if p not in ("implement", "verify") and not p.startswith("fix: ")]
+        if task.get("pending_declared") else [],
         "inferred_changes": [p for p in task.get("inferred_changes") or [] if p in relevant],
         "unattributed_changes": unattributed,
         "approval": {k: granted[k] for k in ("id", "approver", "action")} if granted else None,
+        # What a person accepted without a proof. It is never among what passed.
+        **({"exceptions": [{"check": "behavioral tests", **risk["untested"]}]} if risk.get("untested") and any(
+            c["name"] == "behavioral tests" and c["status"] == "ACCEPTED" for c in outcomes) else {}),
     }
     receipt = records.verify(db, ws, reports, execution=execution, extra_failures=failures,
                              confirmed=risk.get("confirmed", ()))
@@ -515,12 +548,15 @@ def _finish(db, ws, start, task, reports):
     task["_finished"] = tracking.content(after, set(changed) & set(task["files"]))
     if question and not task.get("rejected"):
         status = task["status"] = "waiting_approval"
-    if not question and not task.get("rejected") and (risk.get("spec") or _only_review(receipt)):
+    # Settings that changed meanwhile are decided first and on their own: they say whether a work can end without tests.
+    settings = any(c["name"] == "workspace configuration" and c["status"] not in tracking.SETTLED for c in receipt["quality"])
+    untested = None if settings else untested
+    if not question and not task.get("rejected") and (risk.get("spec") or _only_review(receipt, untested, settings)):
         # Only a person's review is missing: no decision yet, or the change went beyond the one
         # they took (new removed expectations). Ask with what is new.
         open_checks = sorted((c for c in receipt["quality"] if c.get("required") and c["status"] not in tracking.SETTLED), key=lambda c: len(c["detail"]))
         # What the agent can also undo stops nothing: the person accepts it, or the work goes on.
-        optional = not risk.get("spec") and any(c["name"] in ACCEPTABLE for c in open_checks)
+        optional = not risk.get("spec") and (bool(untested) or any(c["name"] in ACCEPTABLE for c in open_checks))
         status = task["status"] = status if optional else "waiting_approval"
         # Everything reviewable, settled before or not: this decision replaces the earlier one.
         unreviewed = [item for c in receipt["quality"] if c["name"] == "security review" for item in c.get("items", [])]
@@ -532,8 +568,10 @@ def _finish(db, ws, start, task, reports):
                               # Named before what each one says: a long one hides none of the others.
                               reason=f"{', '.join(c['name'] for c in open_checks)}: " * (len(open_checks) > 1) + "; ".join(c["detail"] for c in open_checks),
                               review=review,
-                              risk={**risk, "open": open_checks, "unreviewed": unreviewed,
-                                    "accepts": {p: after[p] for p in relevant if p in after}})
+                              risk={**risk, "open": [c for c in open_checks if not c.get("untested")], "unreviewed": unreviewed,
+                                    "tests": _proof(db, ws, receipt, task, relevant, after, unattributed),
+                                    **({"untested": {"reason": untested}} if untested else {}),
+                                    "accepts": {p: after.get(p) for p in relevant}})
         task["approval"].update({"optional": True} if optional else {})
         receipt["decision"] = task["approval"]["brief"]
         emit(db, "approval.requested", action=task["approval"]["action"], level=risk["level"], files=task["files"][:16])
@@ -601,11 +639,18 @@ ACCEPTABLE = {"scope", "deletion", "reference revisions", "dependencies", "test 
 REVIEWABLE = {"risk", "test expectations", "authorship", "guided rules", "security review"} | ACCEPTABLE
 
 
-def _only_review(receipt):
-    """True when the only open mandatory checks are reviews a person can resolve by approving."""
+def _only_review(receipt, untested=None, settings=False):
+    """True when the only open mandatory checks are reviews a person can resolve by approving, and, if it is asked for
+    (``untested``), that no test was run. With new ``settings``, missing tests do not stop that they are decided."""
     open_ = [c for c in receipt["quality"] if c.get("required") and c["status"] not in tracking.SETTLED]
+    if settings:
+        open_ = [c for c in open_ if c["name"] != "behavioral tests" or c["status"] == "FAILED"]
+    if untested:
+        if not any(c.get("untested") for c in open_):
+            return False
+        open_ = [c for c in open_ if not c.get("untested")]
     # A failed rule, a review that the work needs or a forbidden change is not answered with a yes.
-    return bool(open_) and all(c["name"] in REVIEWABLE and (c.get("items") or c["name"] == "risk") and (
+    return bool(open_ or untested) and all(c["name"] in REVIEWABLE and (c.get("items") or c["name"] == "risk") and (
         c["status"] != "FAILED" or c["name"] == "scope") for c in open_)
 
 
@@ -619,7 +664,8 @@ def outcome(receipt):
     required = [c for c in receipt["quality"] if c.get("required") and c["status"] not in tracking.SETTLED]
     if any(c["status"] == "FAILED" for c in required) or (receipt["result"] == "failed" and not required):
         return "failed"
-    if required and all(c["name"] in EVIDENCE_CHECKS for c in required):
+    names = {c["name"] for c in required}
+    if names & EVIDENCE_CHECKS and names <= EVIDENCE_CHECKS | {"risk"}:  # first the proof, and then a person decides
         return "verification_pending"
     if required or receipt["result"] != "passed":
         return "blocked"

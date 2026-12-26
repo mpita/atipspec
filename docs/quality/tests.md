@@ -2,6 +2,38 @@
 
 The assistant proves each criterion with a test.
 
+## When a test is needed { #needed }
+
+What is checked depends on what changes. Who decides depends on the risk. More risk never takes a check away.
+
+| What changes | What has to be proven | Who decides |
+|---|---|---|
+| Text and style | nothing | nobody |
+| Code that nothing else uses, without other risk | nothing; the end says that no test was run | nobody |
+| Other code, and dependencies | a report of tests that passed | a person, if the risk is high |
+| Access and permissions | tests that passed, and a security review or your word without one | a person |
+| Infrastructure, pipelines, SQL and the settings of the assistant | no test covers them, and the question says so | a person |
+
+## End without tests { #without }
+
+A project may have no tests for something. Then only you can accept that the work ends, and you say why. The assistant asks you for the reason, and your client shows it with the question:
+
+```text
+This change has HIGH risk and no test was run. Do you accept that it ends as it is, without tests?
+Tests: none were run
+Why without tests: There is no test bench for this printer; I tried it by hand
+```
+
+```bash
+atipspec approve --no-tests "There is no test bench for this printer; I tried it by hand" 8c4c7ffbff78
+```
+
+- It is one question, together with the risk.
+- It is kept as **accepted**, with your reason, never as a test that passed.
+- It holds for what you saw: if the code changes, it is asked again.
+- A test that fails is never accepted this way, also when nobody gives its report. Neither is a criterion of a specification without its test.
+- The assistant cannot give itself this permission. A project or a company can [forbid it for everyone](../reference/configuration.md#atipspecworkspacejson).
+
 ## Tests first
 
 For each new or changed criterion, AtipSpec must have seen its test fail and then pass, in the JUnit reports written during the task. If a criterion changes halfway, its test has to fail again. Without it the task does not finish:
@@ -31,7 +63,7 @@ Each check has one of these states:
 | State | Meaning |
 |---|---|
 | `PASSED` | verified automatically |
-| `ACCEPTED` | a person said it, for that content |
+| `ACCEPTED` | a person said it, for that content. It is not a proof |
 | `FAILED`, `BLOCKED` | it failed, or it is not proven and stops the end |
 | `UNKNOWN` | not verified |
 | `SKIPPED` | left unchecked on purpose, or not comparable |
@@ -60,4 +92,4 @@ python3 -m pytest --junitxml .atipspec/tmp/junit.xml
 atipspec finish --report .atipspec/tmp/junit.xml
 ```
 
-A report older than the last change does not count. AtipSpec cannot tell who ran the tests. Protect integration with your CI.
+A report older than the last change does not count. AtipSpec cannot tell who ran the tests, nor whether those of the report are about what changed. Your pipeline can [check the criteria with its own results](../company.md#ci).

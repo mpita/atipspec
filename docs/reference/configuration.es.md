@@ -97,8 +97,18 @@ agentes](cli.md#atipspec-workspace). `approvals` dice cuándo decide una persona
 (por defecto) o `false`. Un agente no puede editar este archivo por su cuenta, pero puede pedírtelo para
 [una tarea](cli.md#atipspec-approve).
 
-Cualquier otro valor es un error. Pertenece a la configuración del equipo: `.atipspec/local.json`
-no puede cambiarlo.
+`allow_untested` dice si una persona puede aceptar que un trabajo [termine sin pruebas](../quality/tests.md#without), con un
+motivo: `true` (por defecto) o `false`. Una regla también puede prohibirlo, con `"allow_untested": false`, para aquello con lo que
+coincide; no puede permitirlo. Una regla así trata de cómo termina un trabajo, y por eso no admite una `action` como `deploy`.
+
+`rules` sube el riesgo de aquello con lo que coincide. Cada una tiene un `level` y, si quieres, `path`, `action`, `factor` y `allow_untested`:
+
+```json
+{"rules": [{"path": "src/payments/**", "level": "HIGH", "allow_untested": false}]}
+```
+
+Un valor, un ajuste o una regla que esta versión no conoce es un error: consulta [compatibilidad](compatibility.md). Todo esto
+pertenece a la configuración del equipo: `.atipspec/local.json` no puede cambiarlo.
 
 ## `.codex/rules/atipspec.rules`
 

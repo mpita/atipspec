@@ -28,6 +28,7 @@ from atipspec.harness.render import VIEWS
 from atipspec.harness.store import connect
 from tests.enterprise_workspace import ROOT
 from tests.test_acceptance import Hooks
+from tests.helpers import passing
 
 MARKERS = ("CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID")
 
@@ -657,10 +658,10 @@ class ChangesHaveOneAuthor(Clients):
         self.edit_file("area.py", "x = 2\n")
         self.write("infra/one.tf", "two\n")
         (task,) = self.tasks()
-        self.command("finish", key=task["execution"])
+        self.command("finish", key=task["execution"], reports=[passing(self.root)])
         self.person("approve", key=task["id"], approver="alice")
         self.write("infra/one.tf", "three\n")
-        self.assertNotEqual(self.command("finish", key=task["execution"])["result"], "passed")
+        self.assertNotEqual(self.command("finish", key=task["execution"], reports=[passing(self.root)])["result"], "passed")
         self.assertEqual(self.tasks()[0]["status"], "waiting_approval")
 
     def test_a_declared_scope_still_fails_on_other_files(self):
@@ -779,18 +780,19 @@ class RequirementsSurvive(Clients):
         self.assertIn("validación de nombres vacíos", text)
         self.assertIn("verify", text)
 
-    def test_what_was_not_stored_is_said_and_never_stored(self):
+    def test_the_whole_request_goes_on_without_its_secrets(self):
         self.prompt("Create validation-demo:\n- minimum length\n- private detail api_key=FAKE")
         self.edit_file("validation-demo/names.py", "x = 1\n")
         (task,) = self.tasks()
         (request,) = self.command("show", key=task["id"])["requests"]
         self.assertTrue(request.startswith("Create validation-demo:"))
-        self.assertIn("2 more lines", request)
-        self.assertNotIn("private detail", (self.root / ".atipspec/state.db").read_bytes().decode("latin-1"))
+        self.assertIn("\n- minimum length\n- private detail", request)
+        self.assertNotIn("FAKE", (self.root / ".atipspec/state.db").read_bytes().decode("latin-1"))
         self.mcp("checkpoint", {"key": task["id"]})
         self.mcp("resume", {"key": task["id"]}, "codex-1", "codex")
         text = str(self.prompt("Continue", "codex-1", "codex"))
-        self.assertIn("ask the person", text)
+        self.assertIn("minimum length", text)
+        self.assertNotIn("ask the person", text)
 
     def test_what_is_asked_together_with_the_recovery_belongs_to_the_task(self):
         self.prompt("Tidy area")
@@ -928,7 +930,8 @@ class PlainMessages(Clients):
         self.command("index")
         self.prompt("Tidy area")
         self.edit_file("area.py", "x = 2\n")
-        notice = self.hook("Stop", "claude-1", prompt_id="z")["systemMessage"]
+        self.hook("Stop", "claude-1", prompt_id="z")
+        notice = self.hook("Stop", "claude-1", prompt_id="z", stop_hook_active=True)["systemMessage"]
         (task,) = self.tasks()
         shown = VIEWS["show"](self.command("show", key=task["id"]))
         app = (ROOT / "atipspec/resources/dashboard/app.js").read_text(encoding="utf-8")
@@ -1066,7 +1069,7 @@ class TechnicalVerification(Clients):
 
     def test_an_approval_never_turns_failed_tests_into_a_pass(self):
         task = self.high()
-        self.command("finish", key=task["execution"])
+        self.command("finish", key=task["execution"], reports=[passing(self.root)])
         self.approve(task)
         failing = self.report("f", '<testsuite><testcase name="a"><failure/></testcase></testsuite>')
         self.assertEqual(self.command("finish", key=task["execution"], reports=[failing])["result"], "failed")

@@ -88,7 +88,7 @@ MATRIX = {
     "AT-57": ("Existing configuration protected", "INTEGRATION", [I + "ProviderTests.test_conflicts_no_partial_install_and_no_rewriting_edited_file", I + "ProviderTests.test_disable_flags_are_respected", I + "ProviderTests.test_interrupted_install_rolls_back", A + "HookCommandTests.test_broken_workspace_blocks_tools_but_never_forces_a_turn_to_continue"]),
     "AT-58": ("Path protection", "UNIT", [W + "WorkspaceTests.test_confined_paths_links_and_duplicate_keys", W + "WorkspaceTests.test_symlink_sidecars_and_memory_refused", I + "HookTests.test_missing_malformed_or_escaping_scope_never_reaches_lifecycle", I + "ProviderTests.test_refuse_linked_files_and_personal_home", A + "ApprovalTests.test_shell_writes_to_atipspec_state_or_client_hooks_need_a_person", "tests.test_decisions.PrivacyTests.test_p8_operational_state_is_readable_by_its_owner_only"]),
     "AT-59": ("Secret protection", "SIMULATED_PROVIDER", [L + "SessionTests.test_forbidden_secrets_and_critical_tool", L + "BusTests.test_concurrent_late_replayed_and_redacted", A + "ClassificationTests.test_h01_shell_segments_are_classified_individually", A + "ApprovalTests.test_secrets_in_prompts_never_reach_task_records", "tests.test_decisions.AcceptanceStrengthTests.test_at59_secrets_never_reach_any_stored_byte_or_view"]),
-    "AT-60": ("Migration from the earlier architecture", "INTEGRATION", [A + "StateTests.test_at60_legacy_index_with_operational_tables_migrates", S + "WorkspaceAcceptance.test_at60_legacy_index_is_backed_up_before_migration", W + "IndexTests.test_migration_and_fts_fallback"]),
+    "AT-60": ("Migration from an earlier version", "INTEGRATION", ["tests.test_saved_projects.EachDailyProject.test_nothing_that_was_decided_or_recorded_is_lost", "tests.test_state_copy.Update.test_a_process_killed_at_any_step_leaves_a_project_that_works", W + "IndexTests.test_migration_and_fts_fallback"]),
     "AT-61": ("Wheel with the frontend included", "END_TO_END", ["artifact:wheel-assets"]),
     "AT-62": ("Earlier commands still work", "INTEGRATION", [W + "WorkspaceTests.test_legacy_reversible_coexistence_and_observations", "artifact:full-suite"]),
     "AT-63": ("Query on a large project", "END_TO_END", ["artifact:benchmark-large"]),
@@ -110,7 +110,7 @@ def artifact(name):
         if not cli.is_file():
             return "BLOCKED", "isolated install not present: build the wheel and install it under build/local/rc/venv"
         out = subprocess.run([cli, "--version"], capture_output=True, text=True, encoding="utf-8", timeout=30, check=False)
-        if out.returncode or "0.5.0rc3" not in out.stdout:
+        if out.returncode or "1.0.0rc1" not in out.stdout:
             return "FAILED", out.stdout.strip()
         # A real first use outside the source tree: init, index and doctor in an empty folder.
         import tempfile

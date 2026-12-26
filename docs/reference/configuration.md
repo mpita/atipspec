@@ -91,8 +91,18 @@ workspace](cli.md#atipspec-workspace). `approvals` says when a person decides:
 `tdd` says whether each new or changed criterion needs a test seen failing before its code: `true` (default) or
 `false`. An agent cannot edit this file alone, but it can ask you for [one task](cli.md#atipspec-approve).
 
-Any other value is an error. It belongs to the team configuration: `.atipspec/local.json` cannot
-change it.
+`allow_untested` says whether a person can accept that a work [ends without tests](../quality/tests.md#without), with a reason:
+`true` (default) or `false`. A rule can forbid it too, with `"allow_untested": false`, for what it matches; it cannot allow it.
+Such a rule is about how a work ends, so it takes no `action` such as `deploy`.
+
+`rules` raises the risk of what matches. Each one has a `level` and, optionally, `path`, `action`, `factor` and `allow_untested`:
+
+```json
+{"rules": [{"path": "src/payments/**", "level": "HIGH", "allow_untested": false}]}
+```
+
+A value, a setting or a rule that this version does not know is an error: see [compatibility](compatibility.md). All of this
+belongs to the team configuration: `.atipspec/local.json` cannot change it.
 
 ## `.codex/rules/atipspec.rules`
 

@@ -179,7 +179,7 @@ class CodeMap(Outside, Fixture):
         before = kept()
         with connect(self.ws) as db, transaction(db, write=True):
             db.execute("UPDATE nodes SET payload='null' WHERE kind!='file'")
-            put(db, "format", 7)
+            put(db, "format", "of another version")
         self.assertIn("pkg/effects.py:1-2", self.run_cli("search", "classify"))
         self.assertEqual(kept(), before)
 

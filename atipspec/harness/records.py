@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 
+from .. import __version__
 from ..contract import evaluate, parse_contract
 from ..errors import AtipSpecError
 from ..junit import MAX_REPORT_BYTES, read_report
@@ -17,23 +18,20 @@ from .tracking import footprint
 from .workspace import Workspace, decode, local, require, save, strings
 
 AREA = ".atipspec/state/records"
-# Iterations before the state split wrote sealed records under ignored scratch space.
-LEGACY_AREA = ".atipspec/tmp/harness"
 
 
 def locate(ws, kind, key, *, required=True):
-    """Return the stored record path, preferring the durable area over the legacy one."""
+    """Return the stored record path."""
     require(isinstance(key, str) and re.fullmatch("[0-9a-f]{64}", key), "Expected record SHA-256")
-    for area in (AREA, LEGACY_AREA):
-        path = local(ws.root, f"{area}/{kind}/{key}.json")
-        if path.is_file():
-            return path
+    path = local(ws.root, f"{AREA}/{kind}/{key}.json")
+    if path.is_file():
+        return path
     require(not required, f"Unknown {kind} record {key}")
     return None
 
 
 def seal(ws, kind, data, *, db=None, task_id=None, result=None):
-    record = {"schema": 1, "kind": kind, "workspace": ws.config["id"], **data}
+    record = {"schema": 1, "atipspec": __version__, "kind": kind, "workspace": ws.config["id"], **data}
     key = digest(canonical(record))
     path = local(ws.root, f"{AREA}/{kind}/{key}.json")
     fresh = not path.exists()
@@ -175,6 +173,12 @@ def _verify(db, ws, reports, execution, extra_failures, confirmed):
                              items=coverage))
     if not reports and not any(item["name"] == "behavioral tests" for item in quality):
         quality.append(entry("behavioral tests", "SKIPPED", "No JUnit results supplied", False))
+    from . import criteria
+
+    # Without a work of its own, this looks at what the project says that it does: each criterion of its specifications.
+    proven = criteria.evaluate(db, ws, reports) if execution is None else None
+    if proven:
+        reports = [said["path"] for said in proven["reports"] if said["problem"] not in criteria.UNUSABLE]
     results = []
     for path in reports:
         source = local(ws.root, path)
@@ -188,14 +192,23 @@ def _verify(db, ws, reports, execution, extra_failures, confirmed):
         cases = read_report(source)
         require(digest(read_regular(source)) == sha, "Report changed during verification")
         statuses = {case["status"] for case in cases}
+        if execution is None and "passed" in statuses:
+            statuses -= {"skipped"}  # nobody says that all of it had to run: what the criteria name is looked at below
         worst = next((s for s in ("failed", "skipped") if s in statuses), "passed" if statuses == {"passed"} else "unknown")
         outcome = worst.upper()
         quality.append(entry("JUnit", outcome, f"{path} ({len(cases)} cases)", report=path))
-        if outcome != "PASSED":
-            failures.append(f"{path}: empty, failed or skipped tests")
+        if outcome != "PASSED":  # where the criteria are looked at, what did not run is not proven, and nothing failed
+            (limits if proven and outcome != "FAILED" else failures).append(f"{path}: empty, failed or skipped tests")
         results.append(
             {"path": path, "sha256": sha, "cases": [{"id": c["id"], "status": c["status"]} for c in cases]}
         )
+    if proven:
+        failed, open_ = criteria.verdict(proven)
+        failures += failed
+        limits += open_
+        counts = proven["summary"]
+        quality.append(entry("specifications", "FAILED" if failed else "BLOCKED" if open_ else "PASSED",
+                             f"{counts['PASSED']} of {counts['criteria'] - counts['MANUAL']} criteria proven, {counts['MANUAL']} for a person"))
     passed = {case["id"] for report in results for case in report["cases"] if case["status"] == "passed"}
     for criterion in (execution or {}).get("criteria", []):
         detail = criterion if criterion in passed else f"Missing passing test for {criterion}"
@@ -215,11 +228,12 @@ def _verify(db, ws, reports, execution, extra_failures, confirmed):
             "at": timestamp(),
             "result": status,
             "execution": execution,
-            "quality": [{"basis": BASIS.get(check["name"], "deterministic"), **check} for check in quality],
+            "quality": [{"basis": "human" if check["status"] == "ACCEPTED" else BASIS.get(check["name"], "deterministic"), **check} for check in quality],
             "checks": ["static extraction", "memory consistency", "contract compatibility", "guided rules"],
             "failures": failures,
             "limits": limits,
             "imported_junit": results,
+            **({"criteria": proven} if proven else {}),
             "assurance": "Local structural check. Imported results have no authenticated test provenance.",
         },
     )

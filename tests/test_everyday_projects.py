@@ -18,7 +18,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from atipspec.errors import AtipSpecError
-from atipspec.harness import approvals, clients, index, integrations, store
+from atipspec.harness import approvals, clients, index, integrations, lifecycle, store
 from atipspec.harness.integrations import setup_project
 from atipspec.harness.workspace import Workspace
 from atipspec.install import init_project
@@ -218,9 +218,10 @@ class Projects(daily.Daily):
     def day(self, kind, name):
         """{job: (questions, tasks it opens, tasks left open, what could not end)}"""
         self.start(kind, name)
-        if self.late:
-            self.assertIn("Run once: atipspec index", self.said)
-            self.assertEqual(self.agent("index", session=self.at[0], name=name)[0], 0)
+        if self.late:  # each call reads a part, and the first one that changes something asks to repeat it
+            self.assertIn("is reading this project", self.said)
+            with patch.object(lifecycle, "READING", 60):
+                self.assertNotIn("is reading", str(self.hook("SessionStart", *self.at, source="startup")))
         found, tasks = {}, set()
         for job, goal in self.JOBS.items():
             if job == "fix" and kind == "empty":
@@ -253,7 +254,8 @@ class EverydayWork(Projects):
             for name in ("claude", "codex"):
                 with (
                     self.subTest(kind, client=name),
-                    patch.object(index, "FIRST_INDEX", 0 if kind == "11,000 files" else 3000),
+                    patch.multiple(index, AT_ONCE=0 if kind == "11,000 files" else 1000, TURN=0, REST=0),
+                    patch.object(lifecycle, "READING", 0),
                     patch.dict(sys.modules, {"yaml": None}),
                 ):
                     self.assertEqual(self.day(kind, name), self.DAY)
@@ -587,32 +589,34 @@ class WhatCannotBeRead(Projects):
 
 
 class WithoutAnIndex(Projects):
-    def test_nothing_waits_for_a_long_index_and_the_agent_makes_it(self):
-        with patch.object(index, "FIRST_INDEX", 0):
+    def test_a_large_project_is_read_in_parts_and_nobody_is_told_to_do_it(self):
+        with patch.multiple(index, AT_ONCE=0, TURN=0, REST=0), patch.object(lifecycle, "READING", 0):
             for name in ("claude", "codex"):
                 with self.subTest(name):
                     self.start("11,000 files", name)
-                    said = "AtipSpec has no index here yet. Run once: atipspec index"
-                    self.assertIn(said, self.said)
+                    self.assertIn("is reading this project", self.said)
+                    self.assertNotIn("Run", self.said)
+                    for n in range(8):
+                        self.write(f"more/part{n}.py", APP)
                     self.asked = []
                     self.prompt("Correct the title of the readme", *self.at)
                     for look in ("ls", "git status", "cat README.md"):
                         self.assertIsNone(self.line(look))
                     self.assertIn("forbidden", self.line("cat .env"))
-                    for changes in (
-                        lambda: self.change("README.md", "# Mine\n"),
-                        lambda: self.line("npm run build"),
-                        lambda: self.line(PUSH),
-                    ):
-                        self.assertEqual(changes(), said)
-                    self.assertEqual(self.agent("index", session=self.at[0], name=name)[0], 0)
-                    self.assertIsNone(self.change("README.md", "# Mine\n"))
+                    for changes in (lambda: self.line("npm run build"), lambda: self.line(PUSH)):
+                        self.assertIn("Repeat the same action", changes())
+                    self.assertIsNone(self.hook("Stop", *self.at).get("systemMessage"))  # a person is not told
+                    tries = 0
+                    while said := self.change("README.md", "# Mine\n"):  # each time there is less to read
+                        self.assertIn("Repeat the same action", said)
+                        tries += 1
+                    self.assertGreater(tries, 0)
                     self.assertEqual(self.tasks()[0]["goal"], "Correct the title of the readme")
 
     def test_init_makes_it(self):
         with (
             tempfile.TemporaryDirectory() as folder,
-            patch.object(index, "FIRST_INDEX", 0),
+            patch.object(index, "AT_ONCE", 0),
             patch("shutil.which", return_value=None),
             contextlib.redirect_stdout(io.StringIO()),
         ):

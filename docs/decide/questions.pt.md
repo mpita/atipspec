@@ -14,10 +14,12 @@ A tabela diz o mesmo, com exemplos.
 
 | Nível | Exemplos | Quando perguntam |
 |---|---|---|
-| Baixo, moderado | ler, edições comuns, dependências | nunca (moderado acrescenta verificações) |
+| Baixo, moderado | ler, edições comuns, dependências | nunca |
 | Alto | mudar um controle de acesso ou uma migração, editar infraestrutura, `git push` | antes de encerrar a mudança, ou antes do push |
 | Crítico | apagar, descartar trabalho sem commit, fazer deploy ou publicar com um comando que ele reconhece ([limites](../limits.md)), executar código baixado, um script que nomeia um arquivo com credenciais | antes da ação |
 | Proibido | ler arquivos com credenciais, ou um script que nomeia um e usa a rede (um código que só o carrega com uma biblioteca, como `load_dotenv`, pergunta) | nunca é permitido |
+
+O risco diz quem decide. O que precisa ser testado [depende do que muda](../quality/tests.md#needed).
 
 ## Uma especificação
 
@@ -54,6 +56,7 @@ O código que controla o acesso é julgado pelo conteúdo, não pelo nome da pas
 
 ```text
 This change has HIGH risk. Do you accept it as it is now?
+Tests: 42 passed
 Open: no security review of this change (authorization) was recorded. To have one first: atipspec review --task 8c4c7ffbff78 --security
 Proposed: integrate on notes.py
 Covers: ending this task as it is now. A push, a merge or any other action is asked on its own
@@ -87,7 +90,7 @@ Um sim a uma exclusão vale também no fim, se o trabalho não fez mais nada.
 
 ## O que a pergunta mostra
 
-Primeiro, em uma frase, o que você decide. Em uma especificação seguem os critérios, porque os clientes só mostram as primeiras linhas. No resto, a ação exata, o que o sim cobre, o risco e o motivo, e o seu pedido. O impacto e as decisões em vigor aparecem quando existem. Um sim cobre aquela ação sobre aqueles arquivos naquela sessão. Arquivos novos, risco maior ou outra sessão perguntam de novo.
+Primeiro, em uma frase, o que você decide. Para terminar uma mudança, a segunda linha diz o que os testes dizem, também quando nenhum foi executado. Em uma especificação seguem os critérios, porque os clientes só mostram as primeiras linhas. No resto, a ação exata, o que o sim cobre, o risco e o motivo, e o seu pedido. O impacto e as decisões em vigor aparecem quando existem. Um sim cobre aquela ação sobre aqueles arquivos naquela sessão. Arquivos novos, risco maior ou outra sessão perguntam de novo.
 
 ## Sem resposta ou sem diálogo
 

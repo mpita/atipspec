@@ -477,7 +477,6 @@ function workspaceBody(w) {
         ["Entities", Object.entries(d.nodes || {}).map(([k, v]) => `${v} ${k}`).join(" · ")],
         ["Issues", (d.issues || []).length ? el("ul", {}, d.issues.map(i => el("li", { class: "wrap", text: i }))) : "None"],
         ["Limits", (d.limits || []).join(" | ") || "None"],
-        w.migrated ? ["Migrated", JSON.stringify(w.migrated)] : null,
       ]))),
   ];
 }

@@ -14,10 +14,12 @@ The table says the same, with examples.
 
 | Level | Examples | When you are asked |
 |---|---|---|
-| Low, moderate | reading, ordinary edits, dependencies | never (moderate adds checks) |
+| Low, moderate | reading, ordinary edits, dependencies | never |
 | High | a changed access check or migration, an infrastructure edit, `git push` | before the change is closed, or before the push itself |
 | Critical | deleting, discarding uncommitted work, deploying or publishing with a command it recognises ([limits](../limits.md)), running downloaded code, a script that names a file with credentials | before the action |
 | Forbidden | reading files with credentials, or a script that names one and uses the network (code that only loads it with a library, such as `load_dotenv`, asks) | never allowed |
+
+The risk says who decides. What has to be tested [depends on what changes](../quality/tests.md#needed).
 
 ## A specification
 
@@ -54,6 +56,7 @@ Code that controls access is judged by its content, not by the name of the folde
 
 ```text
 This change has HIGH risk. Do you accept it as it is now?
+Tests: 42 passed
 Open: no security review of this change (authorization) was recorded. To have one first: atipspec review --task 8c4c7ffbff78 --security
 Proposed: integrate on notes.py
 Covers: ending this task as it is now. A push, a merge or any other action is asked on its own
@@ -87,7 +90,7 @@ A yes to a deletion also counts at the end, when the work did nothing else.
 
 ## What a question shows
 
-First, in one sentence, what you decide. For a specification, its criteria come next, because clients show only the first lines. Otherwise, the exact action, what the yes covers, the risk and its reason, and your request. The impact and the decisions in force appear when there are any. A yes covers that action on those files for that session. New files, higher risk or another session ask again.
+First, in one sentence, what you decide. To end a change, the second line says what the tests say, also when none was run. For a specification, its criteria come next, because clients show only the first lines. Otherwise, the exact action, what the yes covers, the risk and its reason, and your request. The impact and the decisions in force appear when there are any. A yes covers that action on those files for that session. New files, higher risk or another session ask again.
 
 ## No answer, or no prompt
 

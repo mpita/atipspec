@@ -18,7 +18,7 @@ from .store import RUNNING, clean_text, view_line
 from .tracking import next_step
 
 # Most characters each short view prints, final newline included.
-LIMIT = {"tasks": 1500, "status": 1500, "show": 1200, "receipt": 800, "search": 1500, "impact": 1500}
+LIMIT = {"tasks": 1500, "status": 1500, "show": 1200, "receipt": 900, "search": 1500, "impact": 1500}
 # Tasks a person or the agent has to act on: listed first, however old.
 STUCK = ("blocked", "failed", "waiting_approval")
 
@@ -142,8 +142,9 @@ def _changes(task):
     done = [c for c in task.get("checks") or [] if c["status"] == "ACCEPTED"]
     kept = dict.fromkeys(c["name"] for c in done if c["name"] != "criterion")
     seen = [str(c.get("detail")).split(" ")[0] for c in done if c["name"] == "criterion"]
-    alone = ["Accepted by a person without a review  security review"] if "security review" in kept else []
-    rest = _join("Accepted by a person  ", [name for name in kept if name != "security review"], 200)
+    without = {"security review": "a review", "behavioral tests": "a test"}
+    alone = [f"Accepted by a person without {what}  {name}" for name, what in without.items() if name in kept]
+    rest = _join("Accepted by a person  ", [name for name in kept if name not in without], 200)
     note = [f"To change   {_short(task['note'], 300)}"] if task.get("note") else []
     return note + alone + [rest] * (len(kept) > len(alone)) + ([_join("Checked by a person  ", seen, 200)] if seen else [])
 
@@ -206,6 +207,19 @@ def show(task):
     return "\n".join([*head, *body[:cut], *brief, *body[cut:], *tail]).replace(task.get("execution") or key, key)
 
 
+def _to_look_at(execution):
+    """What the checks cannot tell: whether all that was asked for is done. It is said when there is more than one thing to
+    look at, so that what was left aside reaches the person and not only the record."""
+    lines = [_join("Was left  ", execution["said_pending"], 300) + ". If any of it is not done, do it or tell the person"] if execution.get("said_pending") else []
+    asked = [text for text in execution.get("requests") or [] if len(text.split()) > 3]
+    longest = max((sum(bool(line.strip()) for line in text.split("\n")) for text in asked), default=0)
+    if len(asked) > 1 or longest > 2:
+        what = f"{len(asked)} requests" if len(asked) > 1 else "1 request"
+        lines.append(f"Asked for   {what}{f', one of {longest} lines' if longest > 2 else ''}: read it again (atipspec task show {str(execution.get('task_id'))[:12]}"
+                     ") and tell the person what is not done")
+    return lines
+
+
 def receipt(record):
     """What ``finish`` answers: result, failures, what was and was not checked, and the next step."""
     execution = record.get("execution") or {}
@@ -243,8 +257,9 @@ def receipt(record):
     body += required if len(body) != len(failures) + 1 or not failures else []  # each failure is there: it says it
     # Optional checks, passed ones and limits only take what is left.
     specs = [f"Specs       {_short(c['detail'], 260)}" for c in checks if c["name"] == "specifications"]
+    told = _to_look_at(execution) if record["result"] == "passed" else []
     others = execution.get("unattributed_changes")
-    extra = [f"{_short(said, 200)}. If this is a new feature, tell the person" for said in lacks]
+    extra = [*told, *(f"{_short(said, 200)}. If this is a new feature, tell the person" for said in lacks)]
     extra += [_join("Author unknown  ", others, 180)] if others else []  # nobody is asked about them: they are named
     extra += [*specs, *(execution.get("consumers") or [])]
     extra += [_short(f"Deleted     {c['detail'].removeprefix(GIT_KEEPS).replace('file:root:', '')}. Tell them: Git keeps it", 260) for c in checks
@@ -257,11 +272,21 @@ def receipt(record):
     for line in extra:
         if _room(LIMIT["receipt"], head, body, [line], tail) >= 0:
             body.append(line)
-    told = [n for n, line in enumerate(body) if line in specs]
-    if told and len(told) < len(specs):  # in the room of the last one
-        more = f" (+{len(specs) - len(told)} more)"
-        body[told[-1]] = _short(body[told[-1]], len(body[told[-1]]) - len(more)) + more
+    named = [n for n, line in enumerate(body) if line in specs]
+    if named and len(named) < len(specs):  # in the room of the last one
+        more = f" (+{len(specs) - len(named)} more)"
+        body[named[-1]] = _short(body[named[-1]], len(body[named[-1]]) - len(more)) + more
     return "\n".join([*head, *body, *tail]).replace(execution.get("id") or key, key)
+
+
+def verified(record):
+    """What ``verify`` answers without a work of its own: for the log of a pipeline. The states, one by one, are in --json."""
+    from .criteria import text
+
+    if found := record.get("criteria"):
+        return text(found, record["result"], record["failures"])
+    lines = [f"{record['result']}  {len(record['imported_junit'])} reports; there are no specifications here to prove"]
+    return "\n".join([*lines, *(f"  - {_short(said, 300)}" for said in [*record["failures"], *record["limits"]])])
 
 
 def _notes(view):
@@ -470,7 +495,7 @@ def connection(report):
              *([] if report["conflicts"] else [_join("Files         ", report["changes"] or ["nothing to change"], 300)])]
     said = {**dict.fromkeys(report["links"], "a link, not changed"), **dict.fromkeys(report["kept"], "edited: kept, review it"), **report["reasons"]}
     lines += [f"  ! {file}: {_short(why, 200)}" for file, why in said.items()]
-    return "\n".join([*lines, *(f"  · {_short(limit, 200)}" for limit in report["limitations"] if report["mode"] != "disconnect")])
+    return "\n".join([*lines, *(f"  · {_short(limit, 200)}" for limit in report["limitations"] if report["mode"] != "disconnect" or "still denies" in limit)])
 
 
 def approved(record):
@@ -502,7 +527,7 @@ def _safe(view):
     """Strip control characters (terminal escapes) and secrets from every line a view prints."""
 
     def render(*data):
-        return "\n".join(PAGE.sub(_page, view_line(line, 2200)) for line in view(*data).split("\n"))
+        return "\n".join(PAGE.sub(_page, view_line(line, 8000)) for line in view(*data).split("\n"))
 
     return render
 
@@ -513,6 +538,6 @@ VIEWS = {
     for name, view in {
         "tasks": tasks, "show": show, "receipt": receipt, "status": status, "agents": agents, "doctor": doctor,
         "approvals": approvals, "approved": approved, "checkpoint": checkpoint, "begun": begun,
-        "indexed": indexed, "connection": connection, "message": lambda record: record["message"],
+        "indexed": indexed, "connection": connection, "verified": verified, "message": lambda record: record["message"],
     }.items()
 }

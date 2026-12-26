@@ -54,7 +54,8 @@ the package (`atipspec/resources/`), so both editable and regular installs work.
   - `resources/dashboard/`: the local dashboard served by `atipspec monitor --web`.
 - `docs/`: the MkDocs Material site (`mkdocs.yml` at the root); `docs/design.md` is the reasoning. Not installed, not read by the model.
 - `tests/`: standard-library tests in temporary git repositories.
-- `scripts/smoke_test.py`: the installed CLI through a whole change.
+- `tests/projects/`: a project as each published version leaves it. `tests/test_saved_projects.py` opens them with the code of now.
+- `scripts/smoke_test.py`: the installed CLI through a whole change. `scripts/save_project.py`: saves one of those projects.
 
 ## Making changes
 
@@ -92,6 +93,11 @@ python scripts/smoke_test.py
 git diff --check
 mkdocs build --strict
 ```
+
+What people keep has to survive an update. After publishing a version, save its project with `scripts/save_project.py`, run with the
+code of that version. A change of the schema of `state.db` is a new step at the end of `STATE_MIGRATIONS`, never an edit of an earlier one, and a test
+fails until a project with the schema before it is saved. What reads files needs no number: `harness/reading.py` notices when it changes. A new
+kind of text that `init` writes is signed with `harness/pieces.py`.
 
 Describe the behavior changed, why, and the validation performed. Keep
 unrelated refactoring out of focused changes.

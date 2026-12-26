@@ -57,6 +57,7 @@ atipspec workspace [--root DIR] discover
 atipspec workspace init [--shared DIR]
 atipspec workspace locate ID PATH
 atipspec workspace share
+atipspec workspace restore [COPY] [--json]
 atipspec workspace register ID PATH [--team TEAM] [--depends ID] [--partial] [--knowledge] [--json]
 atipspec workspace remember [JSON_FILE|-]
 atipspec workspace index [--rebuild]
@@ -84,7 +85,7 @@ characters), in a terminal and through a pipe. Add `--json` for the whole record
 **Breaking for scripts:** `status`, `doctor`, `approvals`, `agents`, `index`, `sync`, `begin`, `checkpoint`, `resume`,
 `connect`, `disconnect`, `workspace register` and every `task` command now answer in a few lines, in a terminal and
 through a pipe: what happened, what is missing and the next step. Add `--json` for the same record as before (`status`
-takes `--format json`). The rest of the `workspace` group keeps printing JSON, and so do `graph`, `context`, `verify`
+takes `--format json`). `verify` without a delivery does the same now. The rest of the `workspace` group keeps printing JSON, and so do `graph`, `context`
 and `review` without `--task`.
 
 Run from the workspace root or put `--root` before the operation. Only discovery and
@@ -134,7 +135,7 @@ specification, business_rule, acceptance_criterion, risk, decision, architecture
 policy, contract, dependency and evidence. To flag disagreement, give two current definitions the
 same `claim` key. The optional contract source is provider-relative: either a JSON map of
 operation to signature, or an OpenAPI 3.0 or 3.1 document in JSON or YAML (YAML needs the optional
-`uv tool install "atipspec[openapi]==0.5.0rc3"`, read with the safe loader). From OpenAPI, each operation is
+`uv tool install "atipspec[openapi]==1.0.0rc1"`, read with the safe loader). From OpenAPI, each operation is
 keyed by `operationId` (or `METHOD /path`) and its signature covers method, path, parameters,
 request body and responses; local `$ref` are resolved. With `"exports": {}` the document is the
 declaration. A document is recognized by the `openapi` or `swagger` version at its top level,
@@ -146,13 +147,17 @@ document provides. Differences and unmet consumer requirements appear as issues.
 Search includes history only on request.
 
 **Storage.** Two local SQLite databases, both ignored by Git. `.atipspec/index.db` is derived:
-files, graph, search and cache. Delete or rebuild it at any time. `.atipspec/state.db` is
-operational: tasks, sessions, turns, events, reservations, approvals and the registry of sealed
-records. A rebuild never touches it. Sealed checkpoints, executions and evidence live under
-`.atipspec/state/records/`. Indexes from earlier versions are migrated on first use and their
-tasks move to `state.db`. For a damaged index, close clients and run `atipspec index --rebuild`; a page of `monitor --web` that is open says so too.
-Only the index files are set aside under `.atipspec/tmp/`. A damaged `state.db` is never moved
-automatically: copy it aside and restore a backup.
+files, graph, search and cache. Delete or rebuild it at any time. It is read again by itself, once, when a version reads files in
+another way, the version of Python changes or the reader of YAML is installed; a version that changes nothing of that reads
+nothing again. A project of more than 1,000 files is read in short turns, and other sessions work between two of them.
+`.atipspec/state.db` is operational: tasks, sessions, turns, events, reservations, approvals, what a command found before it
+ran, and the registry of sealed records. A rebuild never touches it. Sealed checkpoints, executions and evidence live under
+`.atipspec/state/records/`, and each one says which version made it. For a damaged index, close clients and run
+`atipspec index --rebuild`; a page of `monitor --web` that is open says so too. Only the index files are set aside under
+`.atipspec/tmp/`. A damaged `state.db` is never moved automatically.
+
+`restore` lists the copies of `state.db` that were made before a version changed its form, or puts one back. Anybody
+can list them; only a person at a terminal puts one back, and what is there now is copied first. See [compatibility](compatibility.md#copies).
 
 Python uses AST extraction. JS/TS patterns and calls are approximate. Other languages have file
 coverage. Files above 1 MB are hashed without parsing. A file that cannot be analysed, a document that
@@ -166,7 +171,7 @@ budget estimates the text payload at three UTF-8 bytes per token. Set `tokens` i
 or reduce it per request. Recommendations are CONTINUE, ISOLATE_RESEARCH, DELEGATE, CHECKPOINT
 or FRESH_CONTEXT; they are suggestions. Through hooks, a session never receives the same entry
 twice. Roles are optional. A task combines explicit factors, scoped paths and the strictest
-applicable rules. LOW runs autonomously, MODERATE runs with additional checks, HIGH
+applicable rules. LOW runs autonomously, MODERATE runs with its tests, HIGH
 prepares the change and waits for a person before it is integrated or before the sensitive
 operation, CRITICAL waits for a person before the sensitive action, and FORBIDDEN blocks.
 
@@ -281,15 +286,19 @@ sandbox of your client: see [Files with secrets and the sandbox](../limits.md#sa
 prompt never creates a task: the first edit of a session without an open task does, from that
 turn's objective. Later prompts are turns of the same task. One sent while the client is still
 working waits as its own turn. The end of a response leaves the task `implemented` (changes, not
-verified) or `waiting_input`; it never completes it. Task states are `created`, `ready`,
+verified) or `waiting_input`; it never completes it. The first time that it leaves changes without a check, the hook asks the
+assistant to go on and check them; the person is told only if it did not. Nothing is said when the response ends with a question
+for them. Task states are `created`, `ready`,
 `in_progress`, `waiting_input`, `waiting_approval`, `blocked`, `implemented`,
 `verification_pending`, `verified`, `completed`, `failed`, `interrupted` and `cancelled`. Only
 `finish` completes a task, and only when every mandatory check passes or a person accepted it. ACCEPTED, SKIPPED and
 UNKNOWN never count as passed.
 
 Begin records a scoped edit baseline. Finish checks the indexed delta, scope, dependencies,
-contracts, test strength per test, report freshness and current policy. MODERATE or named
-criteria require a JUnit report newer than the last change. A command with uncertain effects
+contracts, test strength per test, report freshness and current policy. From MODERATE on, changed code or
+dependencies require a JUnit report newer than the last change, and so do named criteria: see [when a test is
+needed](../quality/tests.md#needed). With risk, the report comes first and then the person decides, once. Without one, only a
+person can accept that it ends, with [`approve --no-tests`](#atipspec-approve). A command with uncertain effects
 counts when it ends: if it changed files that a program runs, the change is MODERATE while they
 stay changed; if it changed nothing, or only text, it adds nothing. A report with failed tests
 keeps the task open until a newer report at the same path, or one where those cases pass,
@@ -322,7 +331,7 @@ atipspec doctor [--root DIR] [--probe] [--json]
 
 One line per area that needs attention (WARN, ERROR, NOT_CONFIGURED, UNAVAILABLE, UNSUPPORTED or UNKNOWN), errors first,
 and one line that names the ones that are OK: environment, dependencies, workspace, configuration, permissions,
-providers, SQLite, index, FTS, knowledge, repositories, memory and agents. `--json` adds the detail of each one and the
+providers, SQLite, index, FTS, knowledge, repositories, memory, agents, and whether the files that `init` wrote are of this version. `--json` adds the detail of each one and the
 known limitations.
 A healthy workspace
 can have no clients. The cli line says whether the `atipspec` on PATH is the installation in use;
@@ -376,8 +385,9 @@ The files connect writes name no path of this machine, so a team can commit them
 from the directory the client runs them in. They name `atipspec` when the one on PATH is this
 installation; otherwise they name this installation's absolute path, connect says so, and those
 files should stay out of version control. PreToolUse fails closed in both clients if the hook
-cannot run (`onFailure: block`; Codex from 0.173.0). Files written by earlier versions are
-upgraded on the next connect, byte for byte.
+cannot run (`onFailure: block`; Codex from 0.173.0). The block, the skill and the rule carry the version that wrote them and a
+mark of their content: any clone knows whether somebody edited one. The next `init` or `connect` updates those nobody edited,
+keeps the others, and leaves alone what a later version wrote.
 
 ### `atipspec disconnect`
 
@@ -385,9 +395,9 @@ upgraded on the next connect, byte for byte.
 atipspec disconnect claude|codex [--root DIR] [--dry-run] [--json]
 ```
 
-Remove exactly what connect or init added, using the local receipt. From a file edited afterwards
+Remove exactly what connect or init added, using the local receipt or, in a clone without one, the marks of what AtipSpec wrote. From a file edited afterwards
 only what AtipSpec writes is removed; what you edited of it stays and is listed under `kept`, or as
-a conflict when the two cannot be told apart. If you deleted the whole block it is a conflict and nothing is removed: run `atipspec init` (in a guided project, `atipspec connect` with that client) to put it back, then disconnect. Hooks deny an agent that tries to run this command or to edit the client's hook files from a shell.
+a conflict when the two cannot be told apart. In a clone nothing says who asked Claude Code not to read files with secrets: those rules stay, and it says so. If you deleted the whole block it is a conflict and nothing is removed: run `atipspec init` (in a guided project, `atipspec connect` with that client) to put it back, then disconnect. Hooks deny an agent that tries to run this command or to edit the client's hook files from a shell.
 
 ### `atipspec hook`
 
@@ -403,7 +413,8 @@ only; the exception is reading the long outputs Claude Code saves for that same 
 adapter can deny recognized tool calls. Keep native permissions and CI enabled.
 
 When a session starts, the hook adds a project map of at most 1500 characters after the mandatory
-context and the open tasks: main folders, declared entry points, how tests run and the `search`
+context and the open tasks. If the files of the project are of an earlier or a later version, it says so once in the session, for the assistant to
+tell you. The map has: main folders, declared entry points, how tests run and the `search`
 and `impact` commands. It holds names from the index only, never file content, and is not repeated
 on each prompt.
 
@@ -508,7 +519,7 @@ goes on from linked and importing files, and past the first step follows the gra
 ### `atipspec approve`
 
 ```text
-atipspec approve [TASK_ID] [--root DIR] [--as NAME] [--note TEXT] [--no-tdd | --seen] [--json]
+atipspec approve [TASK_ID] [--root DIR] [--as NAME] [--note TEXT] [--no-tdd | --no-tests WHY | --seen] [--json]
 ```
 
 Approve the decision that waits. At your terminal the ID is needed only when several decisions
@@ -525,6 +536,11 @@ one that was asked about, nothing is approved: the question is withdrawn and ask
 
 `--no-tdd` asks whether that task goes on without tests that fail first; each criterion still needs one that
 passes. If its specification is not agreed yet, the same question asks both things. The answer lets nothing else through.
+
+`--no-tests "WHY"` asks whether the task ends [without tests](../quality/tests.md#without), as it is now, together with its risk. AtipSpec
+verifies it first: nobody is asked while a test fails, a report from after the last change was not given, a criterion lacks its own test or something else is to be corrected. The reason is text
+between quotes, of 10 characters or more and without `$`, `` ` `` or `\`. The check is recorded as `ACCEPTED`, with the reason, in `approvals`, in the task and
+in `exceptions` of its evidence. It holds while the content is the same, and nobody can where `allow_untested` is `false`.
 
 `--seen` asks a person whether they checked what the task marks `[manual]`. In the chat, `atipspec approve` alone asks it when nothing
 else waits. The answer is recorded as `ACCEPTED` for that text and that code, never as a passed test, and lets nothing else through.
@@ -613,10 +629,13 @@ person's decision.
 atipspec finish [EXECUTION|TASK_ID] [--root DIR] [--report JUNIT] [--unchecked] [--json]
 ```
 
+With several requests, or a long one, the end has a line `Asked for` with how many there were. If a checkpoint left something pending, a
+line `Was left` lists it. The assistant looks at each thing and tells you what is not done.
+
 `--unchecked` ends although nobody checked what is marked `[manual]`: each one stays as `SKIPPED`. Without it, the task waits for
 [`atipspec approve`](#atipspec-approve).
 
-**Breaking for scripts:** `finish` now prints a summary (at most 800 characters), through a pipe
+**Breaking for scripts:** `finish` now prints a summary (at most 900 characters), through a pipe
 too: result, failures, what was and was not checked, and the next step. Add
 `--json` for the whole receipt, with its ID and every check. Exit codes are unchanged, and `workspace finish` still prints
 JSON.
@@ -637,7 +656,7 @@ A new file of code, or a new function in a file without a new test, in a task wi
 `Without specification, new test, review` with what is missing: it informs and stops nothing. `Deleted` names what was deleted without a
 question because Git holds it as it was.
 What a person accepted is not listed as checked: the summary says `Accepted by a person`, or `Accepted by a person without a
-review` for the security review, and that check has the status `ACCEPTED`. Local receipts cannot prove
+review` for the security review, or `without a test` with [`--no-tests`](#atipspec-approve), and that check has the status `ACCEPTED`. Local receipts cannot prove
 functional acceptance. A report is stale when its file or its own run time (`timestamp`) is
 older than the latest change, so touching an old report does not refresh it. A run time
 without a time zone is read as local time or UTC, the latest that the file allows: a report from up to your UTC offset
@@ -1169,10 +1188,42 @@ agreement and the task, its title aside, are unchanged. No commit is needed.
 ### `atipspec verify`
 
 ```text
-atipspec verify [--report JUNIT]
+atipspec verify [--report JUNIT|FOLDER]... [--json]
 ```
 
-Without a slug, verify the workspace and import optional JUnit results.
+Without a slug, look at what this checkout has: its records and contracts and, criterion by criterion, what the reports prove
+of its specifications. It is for a [pipeline](../company.md#ci): it runs no command, and needs no task and no settings of
+AtipSpec, only the repository. A folder is every `.xml` directly inside it.
+
+#### What each criterion is { #criteria }
+
+| State | Meaning | Exit code |
+|---|---|---|
+| `PASSED` | every test that it names passed, in every result | 0 |
+| `MANUAL` | a person checks it: it is listed, never passed | 0 |
+| `FAILED` | one of its tests failed | 1 |
+| `SKIPPED` | one of its tests did not run although the report names it | 2 |
+| `NOT_RUN` | no report that counts has its test | 2 |
+| `AMBIGUOUS` | the results could be of tests with the same name in other files, or in another class or group of the same one, and do not say which | 2 |
+| `GONE` | the test that it names is no longer in the code | 2 |
+| `NO_TEST` | it names no test and is not marked `[manual]` | 2 |
+| `ABSENT` | its test is in a repository that is not in this checkout | 2 |
+
+Any other test of the reports that failed gives 1 too. These give 2 as well: a specification that cannot be read or has no criteria, a
+repository of the workspace that is not here, and a report with a `problem`: `missing`, `invalid`, `empty`, `stale` (its tests ran
+before the last commit or before a later change of the files, or Git keeps it and it has no date) or `incomplete` (it says more tests than it has). Of an `incomplete` report,
+the tests that it has count; the others prove nothing. A retired specification is counted and not looked at. `lost_code` names the code that a criterion cites and is
+no longer there, and changes no exit code.
+
+The names of the tests are matched with their file. When a runner does not write it and two files have a test with that name, use a
+reporter that writes the file, or leave each report in the folder of its package. With several repositories, a report proves
+those of the repository whose folder it is in; one for all has to name the folder of each test. When a file has two tests with one name,
+write its class or group in the specification: `tests/fees.test.js::late fees::adds a day`. No report says on which branch it ran: after you change branches, run
+the tests again.
+
+`--json` prints the record: `result` (`passed`, `partial` or `failed`), and `criteria` with `summary`, `reports` and
+`specifications`. The part of `criteria` is the same for the same files. If nothing could be looked at, such as a folder that Git
+does not trust in a container, `result` is `error`, `error` says why, and the exit code is 2.
 
 ```text
 atipspec verify SLUG [--task Tn]... [--timeout SECONDS]

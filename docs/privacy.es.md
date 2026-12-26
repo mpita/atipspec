@@ -4,9 +4,9 @@ AtipSpec se ejecuta en tu máquina. No tiene servicio propio, no llama a ningún
 
 ## Qué se queda en local
 
-Las tareas, lo que escribiste como petición, las aprobaciones, los puntos de control y las evidencias viven en `.atipspec/`, en archivos que Git ignora y solo tú puedes leer. Los secretos habituales de un prompt se ocultan antes de convertirse en objetivo de una tarea. No confíes en ello para todo secreto: una contraseña escrita en una frase (`la contraseña es …`) no se reconoce, se guarda con tu petición y llega a quien reanude la tarea. No la escribas en el chat.
+Las tareas, lo que escribiste como petición, las aprobaciones, los puntos de control y las evidencias viven en `.atipspec/`, en archivos que Git ignora y solo tú puedes leer. Cada petición se guarda entera, hasta 12.000 caracteres, para que no se pierda nada de lo que pediste cuando sigue otra sesión u otro asistente. Antes se ocultan los secretos habituales que contenga. No confíes en ello para todo secreto: una contraseña escrita en una frase (`la contraseña es …`) no se reconoce, se guarda con tu petición y llega a quien reanude la tarea. No la escribas en el chat.
 
-AtipSpec no abre las conversaciones que guardan tus clientes, con una excepción. Del archivo donde Codex guarda cada sesión lee un solo ajuste, quién contesta sus preguntas, cuando de eso depende una aprobación o el borrado de un archivo. No guarda nada de ese archivo.
+AtipSpec no abre las conversaciones que guardan tus clientes, con una excepción. Del archivo donde Codex guarda cada sesión lee un solo ajuste, quién contesta sus preguntas, cuando de eso depende una aprobación o el borrado de un archivo. No guarda nada de ese archivo. Cuando termina una respuesta, su cliente envía el último mensaje al hook: AtipSpec solo mira si acaba con una pregunta, y no lo guarda.
 
 ## Qué subes a Git
 

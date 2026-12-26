@@ -23,9 +23,8 @@ these clients on your `PATH`, `init` writes:
   start a new session if one was already open. Open the client in the folder
   where you ran `init`.
 - Your files are extended, never replaced. Running `init` again changes
-  nothing; after an upgrade it updates the block and the skill you did not
-  edit. In a clone without AtipSpec's local record, an earlier skill is left as
-  it is: delete it and run `init` again.
+  nothing; after an upgrade it updates, in any clone, the block and the skill you did not
+  edit. What a later version wrote is left as it is.
 - `atipspec disconnect claude` or `codex` removes what AtipSpec wrote and keeps
   what you added or edited. The client's own folder (`.claude/`, `.codex/`,
   `.agents/`) stays, even if empty.
