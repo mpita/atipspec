@@ -135,7 +135,7 @@ specification, business_rule, acceptance_criterion, risk, decision, architecture
 policy, contract, dependency e evidence. Para sinalizar um desacordo, dê a duas definições
 vigentes a mesma chave `claim`. A fonte opcional de um contrato é relativa ao provedor: um mapa
 JSON de operação para assinatura ou um documento OpenAPI 3.0 ou 3.1 em JSON ou YAML (YAML precisa
-do opcional `uv tool install "atipspec[openapi]==1.0.0rc2"`, lido com o carregador seguro). Do OpenAPI, cada
+do opcional `uv tool install "atipspec[openapi]==1.0.0"`, lido com o carregador seguro). Do OpenAPI, cada
 operação é identificada por `operationId` (ou `MÉTODO /caminho`) e a sua assinatura cobre método,
 caminho, parâmetros, corpo do pedido e respostas; os `$ref` locais são resolvidos. Com
 `"exports": {}` o documento é a declaração. Um documento é reconhecido pela versão `openapi`

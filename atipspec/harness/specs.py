@@ -572,19 +572,32 @@ def tests_go(removes, lang):
     return [words.say("If you accept it, you also authorize to take out the tests of what changes: {0}", lang, ", ".join(names))] if names else []
 
 
+def _plain(line):
+    return re.sub(r"^(?:under [^:]*: )?(?:#+ )?(?:REQ-\d+: |Out of scope: )?", "", clean_text(line, 10**6))
+
+
+def _outside(pages):
+    """What these pages, [what there was, what is proposed], leave out and did not. Not what they also begin to ask for, with the same words."""
+    out, asked = set(), set()
+    for old, new in pages:
+        before = _terms(old)
+        for line in new.get("rest", []):
+            if line not in old.get("rest", []):
+                (out if re.match(r"(?:under [^:]*: )?Out of scope: ", line) else asked).add(_plain(line))
+        asked |= {clean_text(said[0], 10**6).rstrip(" .") for key, said in _terms(new).items() if before.get(key) != said and said[1] != "manual"}
+    return out - asked
+
+
 def _must(name, old, new, lang):
     """What a person has to read of a page before they accept it: what it asks for and did not, which of it no test proves, and what
     it no longer asks for."""
     before, now, was, rest = _terms(old), _terms(new), old.get("rest", []), new.get("rest", [])
 
-    def plain(line):
-        return re.sub(r"^(?:under [^:]*: )?(?:#+ )?(?:REQ-\d+: |Out of scope: )?", "", clean_text(line, 10**6))
-
     def asked(said):
         return clean_text(said[0], 10**6).rstrip(" .") + (f" ({chat.word('no test', lang)})" if said[1] == "manual" else "")
 
     def kind(line):
-        return "Out of scope: " in line, plain(line)
+        return "Out of scope: " in line, _plain(line)
 
     def gone(text, how="gone"):
         return chat.gone(_cut(text, 160, name).partition(" [CUT")[0], lang, how)
@@ -598,9 +611,9 @@ def _must(name, old, new, lang):
     def how(line):
         return "out" if kind(line)[0] else "title" if (found := REQUIREMENT.match(line)) and found[1] in retitled else "gone"
 
-    return [*named, *(plain(line) for line in new if line.startswith("#")), *(asked(said) for key, said in now.items() if before.get(key) != said),
-            *dict.fromkeys(gone(before[key][0]) for key in lost), *(plain(line) for line in new if not line.startswith("#")),
-            *dict.fromkeys(gone(plain(line), how(line)) for line in was if line not in rest and lines[kind(line)] > left[kind(line)])]
+    return [*named, *(_plain(line) for line in new if line.startswith("#")), *(asked(said) for key, said in now.items() if before.get(key) != said),
+            *dict.fromkeys(gone(before[key][0]) for key in lost), *(_plain(line) for line in new if not line.startswith("#")),
+            *dict.fromkeys(gone(_plain(line), how(line)) for line in was if line not in rest and lines[kind(line)] > left[kind(line)])]
 
 
 ASK_NOBODY = "clients_that_ask_nobody"  # the sessions whose client asks no person itself, as each one said at its last turn
@@ -1131,9 +1144,9 @@ def question(db, ws, task, found, files=()):
     by_hand = {ref: its for ref, (old, new) in asked.items() if (its := {
         ac: digest(canonical(said)) for ac, said in _terms(new).items() if new["criteria"][ac]["method"] == "manual" and _terms(old).get(ac) != said})}
     # What is new for them, and what takes the place of the specification as it is there now, whoever changed it meanwhile.
+    pages = [(ref, was, new) for ref, (old, new) in asked.items() for was in [(task.get("_agreed") or {}).get(ref) or old, *_replaced(ws, ref)]]
     looks, must = proposed(db) if by_hand else None, list(dict.fromkeys(
-        text for ref, (old, new) in asked.items() for was in [(task.get("_agreed") or {}).get(ref) or old, *_replaced(ws, ref)]
-        for text in _must(_named(ws, ref), was, new, task.get("chat"))))
+        text for ref, was, new in pages for text in _must(_named(ws, ref), was, new, task.get("chat"))))
     # The draft against the specification that it takes the place of or, where there is no draft, against what there was.
     kept = {ref: [_named(ws, ref), its] for ref, (old, new) in asked.items()
             if (its := _left_out((_replaced(ws, ref) or [(task.get("_agreed") or {}).get(ref) or old])[0], new))}
@@ -1154,6 +1167,7 @@ def question(db, ws, task, found, files=()):
         lines.insert(1, f"{', '.join(ac for its in by_hand.values() for ac in its)}: {said}")
         must.append(said)
     return {"spec": {ref: task["specs"][ref] for ref in asked}, "reason": AGREE, "specification": lines, "must": must,
+            **({"outside": outside} if (outside := sorted(_outside([(was, new) for _, was, new in pages]) & {*must})) else {}),
             **({"left_out": kept} if kept else {}),
             **({"authorizes": guard, "verified": True} if guard and here else {}),
             **({"removes": removes} if removes else {}),

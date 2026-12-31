@@ -140,7 +140,7 @@ def apart(text):
 _WORDS = {
     "es": "a dos en el los las una unos del al que está esto esta con sin para por más pero cómo como quiero quiere necesito añade añadir cambia cambiar pon ponlo haz hazlo "
           "hay ya cuando también después antes ahora muy bien usuario mismo otra otro y la ese esa eso su sus quita quitar tira tirar apaga apagar borra borrar archivo archivos arregla sigue mira "
-          "sube crea actualiza corrige función aprobar",
+          "sube crea actualiza corrige función aprobar mas tambien despues",  # the last ones as they are typed in a hurry: `mas` alone is no Portuguese
     "pt": "a o os uma uns do da dos das ao não isto isso com sem para mais mas quero preciso adiciona adicionar muda mudar põe faz faça há já quando também depois "
           "antes agora muito bem usuário utilizador mesmo outra outro e você são esse essa isso seu sua tira tirar apaga apagar arquivo arquivos conserta segue olha "
           "sobe cria atualiza corrige função aprovar",
@@ -197,6 +197,16 @@ def gone(text, lang, how="gone"):
     """A line that the specification had and no longer has: without saying so, it reads as something that is proposed. ``how``: "out" when it
     said that this was no part of it, "title" of a requirement that has another one now, and "name" of the specification itself."""
     return GONE[how][lang if lang in LANGUAGES else "en"].format(text)
+
+
+OUTSIDE = {"en": "Out of scope: {}", "es": "Queda fuera: {}", "pt": "Fica de fora: {}"}
+
+
+def told(lines, outside, lang):
+    """What a person has to read, as the assistant is given it: what a specification leaves out says so, or it reads as one more thing that will
+    be done. It is only how it is given: each assistant says it in its way, and their yes is to the same lines."""
+    said = tuple(its.format("") for its in OUTSIDE.values())
+    return [OUTSIDE[lang if lang in LANGUAGES else "en"].format(line) if line in (outside or ()) and not line.startswith(said) else line for line in lines]
 
 
 NO_TEST = {"en": "no test", "es": "sin prueba", "pt": "sem teste"}
@@ -318,7 +328,8 @@ def ours(args):
 def lacks(message, must):
     """What a person had to be shown and is not in the message, as it is written."""
     said = f" {_flat(_seen(str(message or '')))} "
-    return [text for text in must if f" {_flat(text)} " not in said]  # its words, and not the end of another one
+    # Its words, and not the end of another one. A `>` that begins it is part of what it says, as in a list, and not the mark of a quote.
+    return [text for text in must if f" {_flat(f'- {text}' if text.lstrip().startswith('>') else text)} " not in said]
 
 
 LONGEST_MESSAGE = 20_000  # of its end

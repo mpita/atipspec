@@ -705,7 +705,7 @@ def _finish(db, ws, start, task, reports, untested=None, checked=None, evidence=
     receipt["task_state"]["approval"].update({k: (task.get("approval") or {}).get(k) for k in ("seen", "how", "reason")})
     receipt["task_state"]["looks"] = task["looks"]
     if task.get("chat") and chat.kind(approvals.pending(task)):  # what they have to read, so that the first time it is all there
-        receipt["task_state"]["must"] = approvals.must_show(task)
+        receipt["task_state"]["must"] = approvals.must_tell(task)
     elif task.get("chat") and (task.get("looks") or {}).get("by") == "person":  # and what is theirs to look at, as it will be asked
         agreed = task.get("_agreed") or {}
         receipt["task_state"]["must"] = [text for c in task.get("checks") or [] if c["name"] == "criterion" and c["status"] == "UNKNOWN" and c.get("spec")

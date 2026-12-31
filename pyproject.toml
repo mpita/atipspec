@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "atipspec"
-version = "1.0.0rc2"
+version = "1.0.0"
 description = "Local-first engineering harness for coding agents: memory, context, policy, verification and continuity, with optional spec-driven delivery."
 readme = "README.md"
 license = "MIT"
@@ -13,7 +13,7 @@ requires-python = ">=3.11"
 authors = [{ name = "Manuel Pita" }]
 keywords = ["specifications", "spec-driven", "llm", "agents", "claude-code", "codex", "cursor", "copilot"]
 classifiers = [
-    "Development Status :: 3 - Alpha",
+    "Development Status :: 5 - Production/Stable",
     "Environment :: Console",
     "Intended Audience :: Developers",
     "Operating System :: OS Independent",

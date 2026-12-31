@@ -135,7 +135,7 @@ specification, business_rule, acceptance_criterion, risk, decision, architecture
 policy, contract, dependency and evidence. To flag disagreement, give two current definitions the
 same `claim` key. The optional contract source is provider-relative: either a JSON map of
 operation to signature, or an OpenAPI 3.0 or 3.1 document in JSON or YAML (YAML needs the optional
-`uv tool install "atipspec[openapi]==1.0.0rc2"`, read with the safe loader). From OpenAPI, each operation is
+`uv tool install "atipspec[openapi]==1.0.0"`, read with the safe loader). From OpenAPI, each operation is
 keyed by `operationId` (or `METHOD /path`) and its signature covers method, path, parameters,
 request body and responses; local `$ref` are resolved. With `"exports": {}` the document is the
 declaration. A document is recognized by the `openapi` or `swagger` version at its top level,

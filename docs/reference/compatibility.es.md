@@ -1,6 +1,6 @@
 # Compatibilidad
 
-Desde la 1.0.0, AtipSpec sigue el [versionado semántico](https://semver.org). Hasta entonces, una versión candidata aún puede cambiar.
+Desde la 1.0.0, AtipSpec sigue el [versionado semántico](https://semver.org).
 
 ## Qué se mantiene dentro de 1.x
 
@@ -18,7 +18,7 @@ El índice, los archivos internos de `.atipspec/state/` y `.atipspec/tmp/`, los 
 Un proyecto funciona con varias versiones 1.x a la vez. Lo que escribió una posterior nunca lo deshace una anterior. Si un archivo usa algo que tu versión no conoce, AtipSpec se detiene y lo dice, porque seguir podría ser seguir sin una regla:
 
 ```text
-AtipSpec: error: .atipspec/workspace.json: The setting future is not known here: it may be of a later AtipSpec than this one (1.0.0rc2). If a teammate uses it, update yours: uv tool install --upgrade atipspec. If not, correct it. Nothing runs until then
+AtipSpec: error: .atipspec/workspace.json: The setting future is not known here: it may be of a later AtipSpec than this one (1.0.0). If a teammate uses it, update yours: uv tool install --upgrade atipspec. If not, correct it. Nothing runs until then
 ```
 
 En una misma máquina, usa una sola versión: dos que lean los archivos de forma distinta vuelven a leer el proyecto entero cada vez que trabaja la otra.
@@ -38,4 +38,4 @@ Solo una persona repone una, en su terminal. También se copia lo que había. Pa
 
 ## Versiones anteriores
 
-Los proyectos de la 0.3.1 funcionan: ejecuta `atipspec install --update` en uno guiado. Los proyectos de las versiones candidatas 0.5.0 funcionan: ejecuta `atipspec init`. Las compilaciones de desarrollo que nunca se publicaron no se leen; si una dejó un índice, se conserva en `.atipspec/tmp/`.
+Los proyectos de la 0.3.1 funcionan: ejecuta `atipspec install --update` en uno guiado. Los proyectos de las versiones candidatas de la 0.5.0 y la 1.0.0 funcionan: ejecuta `atipspec init`. Las compilaciones de desarrollo que nunca se publicaron no se leen; si una dejó un índice, se conserva en `.atipspec/tmp/`.

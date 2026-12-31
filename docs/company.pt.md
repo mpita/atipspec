@@ -53,7 +53,7 @@ Os passos para o GitHub Actions; em qualquer outro pipeline, os mesmos dois coma
 
 ```yaml
 - run: python -m pytest --junitxml .atipspec/tmp/junit.xml
-- run: pipx run atipspec==1.0.0rc2 verify --report .atipspec/tmp/junit.xml
+- run: pipx run atipspec==1.0.0 verify --report .atipspec/tmp/junit.xml
   if: always()
 ```
 

@@ -62,4 +62,4 @@ jobs:
       - name: Install from checkout (non-editable, exercises package data)
         run: python -m pip install .
       - name: Run tests with Windows text mode
-        run: python -m tests.windows_text -v
+        run: python scripts/run_tests.py --jobs 4 --windows-text

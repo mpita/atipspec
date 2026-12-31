@@ -1,6 +1,6 @@
 # Compatibility
 
-From 1.0.0 on, AtipSpec follows [semantic versioning](https://semver.org). Until then, a release candidate can still change.
+From 1.0.0 on, AtipSpec follows [semantic versioning](https://semver.org).
 
 ## What stays the same within 1.x
 
@@ -18,7 +18,7 @@ The index, the internal files under `.atipspec/state/` and `.atipspec/tmp/`, the
 A project works with several 1.x versions at once. What a later one wrote is never taken back by an earlier one. If a file uses something that your version does not know, AtipSpec stops and says so, because going on could mean going on without a rule:
 
 ```text
-AtipSpec: error: .atipspec/workspace.json: The setting future is not known here: it may be of a later AtipSpec than this one (1.0.0rc2). If a teammate uses it, update yours: uv tool install --upgrade atipspec. If not, correct it. Nothing runs until then
+AtipSpec: error: .atipspec/workspace.json: The setting future is not known here: it may be of a later AtipSpec than this one (1.0.0). If a teammate uses it, update yours: uv tool install --upgrade atipspec. If not, correct it. Nothing runs until then
 ```
 
 On one machine, use one version: two that read files in different ways read the whole project again each time the other works.
@@ -38,4 +38,4 @@ Only a person puts one back, in their terminal. What there was is copied too. To
 
 ## Earlier versions
 
-Projects of 0.3.1 work: run `atipspec install --update` in a guided one. Projects of the 0.5.0 release candidates work: run `atipspec init`. Development builds that were never published are not read; if one left an index, it is kept in `.atipspec/tmp/`.
+Projects of 0.3.1 work: run `atipspec install --update` in a guided one. Projects of the release candidates of 0.5.0 and 1.0.0 work: run `atipspec init`. Development builds that were never published are not read; if one left an index, it is kept in `.atipspec/tmp/`.

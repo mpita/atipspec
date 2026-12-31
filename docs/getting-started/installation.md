@@ -11,22 +11,20 @@ You install the program once per machine and set up each project once. After tha
 
 ## Install the program
 
-From [PyPI](https://pypi.org/project/atipspec/1.0.0rc2/):
+From [PyPI](https://pypi.org/project/atipspec/1.0.0/):
 
 ```bash
-uv tool install atipspec==1.0.0rc2
+uv tool install atipspec==1.0.0
 atipspec --version
 ```
-
-It is a release candidate, so ask for it by its number. Without the number you get 0.3.1, the last stable version, which has no daily work.
 
 If your contracts are OpenAPI files in YAML, add the extra that reads them. JSON needs nothing:
 
 ```bash
-uv tool install "atipspec[openapi]==1.0.0rc2"
+uv tool install "atipspec[openapi]==1.0.0"
 ```
 
-`uv tool install` puts `atipspec` on your `PATH`. The assistant's hooks run the command by that name, so the client must see it. If your shell does not find it, run `uv tool update-shell` and open a new terminal. If you prefer a virtual environment, install with `python -m pip install atipspec==1.0.0rc2` and activate it before you start the client.
+`uv tool install` puts `atipspec` on your `PATH`. The assistant's hooks run the command by that name, so the client must see it. If your shell does not find it, run `uv tool update-shell` and open a new terminal. If you prefer a virtual environment, install with `python -m pip install atipspec==1.0.0` and activate it before you start the client.
 
 ## Set up a project
 
@@ -63,10 +61,10 @@ The first time, your assistant asks you to trust the folder and its hooks. Say y
 Install the new version the same way, with its number:
 
 ```bash
-uv tool install --force atipspec==1.0.0rc2
+uv tool install --force atipspec==1.0.0
 ```
 
-Your projects go on working. If one has instructions of the earlier version, your assistant tells you once and asks: say yes, or run `atipspec init` there. It keeps what you wrote and what you edited, and gives the same result in every clone. What each version keeps is in [compatibility](../reference/compatibility.md).
+Your projects go on working. If one has instructions of the earlier version, your assistant tells you once and asks: say yes, or run `atipspec init` there. It keeps what you wrote and what you edited, and gives the same result in every clone. What each version keeps is in [compatibility](../reference/compatibility.md). In a guided project of 0.3.1, run `atipspec install --update` instead.
 
 ## Remove
 
@@ -81,7 +79,7 @@ atipspec init --guided
 ```
 
 ```text
-  spec-driven delivery with a deterministic gate · v1.0.0rc2
+  spec-driven delivery with a deterministic gate · v1.0.0
 ```
 
 It asks for the project name, the language of the documents and your clients.

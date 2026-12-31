@@ -11,22 +11,20 @@ Instalas el programa una vez por máquina y preparas cada proyecto una vez. Desp
 
 ## Instalar el programa
 
-Desde [PyPI](https://pypi.org/project/atipspec/1.0.0rc2/):
+Desde [PyPI](https://pypi.org/project/atipspec/1.0.0/):
 
 ```bash
-uv tool install atipspec==1.0.0rc2
+uv tool install atipspec==1.0.0
 atipspec --version
 ```
-
-Es una versión candidata, así que pídela por su número. Sin el número recibes la 0.3.1, la última estable, que no incluye el trabajo diario.
 
 Si tus contratos son archivos OpenAPI en YAML, añade el extra que los lee. Para JSON no hace falta nada:
 
 ```bash
-uv tool install "atipspec[openapi]==1.0.0rc2"
+uv tool install "atipspec[openapi]==1.0.0"
 ```
 
-`uv tool install` deja `atipspec` en tu `PATH`. Los hooks del asistente ejecutan la orden por ese nombre, así que el cliente debe verla. Si tu terminal no la encuentra, ejecuta `uv tool update-shell` y abre uno nuevo. Si prefieres un entorno virtual, instala con `python -m pip install atipspec==1.0.0rc2` y actívalo antes de abrir el cliente.
+`uv tool install` deja `atipspec` en tu `PATH`. Los hooks del asistente ejecutan la orden por ese nombre, así que el cliente debe verla. Si tu terminal no la encuentra, ejecuta `uv tool update-shell` y abre uno nuevo. Si prefieres un entorno virtual, instala con `python -m pip install atipspec==1.0.0` y actívalo antes de abrir el cliente.
 
 ## Preparar un proyecto
 
@@ -63,10 +61,10 @@ La primera vez, tu asistente te pide confiar en la carpeta y sus hooks. Di que s
 Instala la versión nueva de la misma forma, con su número:
 
 ```bash
-uv tool install --force atipspec==1.0.0rc2
+uv tool install --force atipspec==1.0.0
 ```
 
-Tus proyectos siguen funcionando. Si uno tiene instrucciones de la versión anterior, tu asistente te lo dice una vez y pregunta: di que sí, o ejecuta ahí `atipspec init`. Conserva lo que escribiste y lo que editaste, y da el mismo resultado en todos los clones. Lo que conserva cada versión está en [compatibilidad](../reference/compatibility.md).
+Tus proyectos siguen funcionando. Si uno tiene instrucciones de la versión anterior, tu asistente te lo dice una vez y pregunta: di que sí, o ejecuta ahí `atipspec init`. Conserva lo que escribiste y lo que editaste, y da el mismo resultado en todos los clones. Lo que conserva cada versión está en [compatibilidad](../reference/compatibility.md). En un proyecto guiado de la 0.3.1, ejecuta `atipspec install --update` en su lugar.
 
 ## Quitar
 
@@ -81,7 +79,7 @@ atipspec init --guided
 ```
 
 ```text
-  spec-driven delivery with a deterministic gate · v1.0.0rc2
+  spec-driven delivery with a deterministic gate · v1.0.0
 ```
 
 Pregunta el nombre del proyecto, el idioma de los documentos y tus clientes.

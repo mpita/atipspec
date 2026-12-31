@@ -116,7 +116,7 @@ AtipSpec is reading this project (4120 files to go), and goes on each time you c
 ## Algo é de uma versão posterior { #later }
 
 ```text
-AtipSpec: error: .atipspec/workspace.json: The setting future is not known here: it may be of a later AtipSpec than this one (1.0.0rc2). If a teammate uses it, update yours: uv tool install --upgrade atipspec. If not, correct it. Nothing runs until then
+AtipSpec: error: .atipspec/workspace.json: The setting future is not known here: it may be of a later AtipSpec than this one (1.0.0). If a teammate uses it, update yours: uv tool install --upgrade atipspec. If not, correct it. Nothing runs until then
 ```
 
 Atualize o programa. Veja [compatibilidade](reference/compatibility.md).

@@ -1,6 +1,6 @@
 # Compatibilidade
 
-A partir da 1.0.0, o AtipSpec segue o [versionamento semântico](https://semver.org). Até lá, uma versão candidata ainda pode mudar.
+A partir da 1.0.0, o AtipSpec segue o [versionamento semântico](https://semver.org).
 
 ## O que continua igual dentro da 1.x
 
@@ -18,7 +18,7 @@ O índice, os arquivos internos de `.atipspec/state/` e `.atipspec/tmp/`, os tex
 Um projeto funciona com várias versões 1.x ao mesmo tempo. O que uma posterior escreveu nunca é desfeito por uma anterior. Se um arquivo usa algo que a sua versão não conhece, o AtipSpec para e diz isso, porque continuar poderia ser continuar sem uma regra:
 
 ```text
-AtipSpec: error: .atipspec/workspace.json: The setting future is not known here: it may be of a later AtipSpec than this one (1.0.0rc2). If a teammate uses it, update yours: uv tool install --upgrade atipspec. If not, correct it. Nothing runs until then
+AtipSpec: error: .atipspec/workspace.json: The setting future is not known here: it may be of a later AtipSpec than this one (1.0.0). If a teammate uses it, update yours: uv tool install --upgrade atipspec. If not, correct it. Nothing runs until then
 ```
 
 Numa mesma máquina, use uma só versão: duas que leem os arquivos de formas diferentes leem o projeto inteiro de novo cada vez que a outra trabalha.
@@ -38,4 +38,4 @@ Só uma pessoa põe uma de volta, no terminal dela. O que havia também é copia
 
 ## Versões anteriores
 
-Os projetos da 0.3.1 funcionam: execute `atipspec install --update` num guiado. Os projetos das versões candidatas da 0.5.0 funcionam: execute `atipspec init`. As versões de desenvolvimento que nunca foram publicadas não são lidas; se uma deixou um índice, ele é guardado em `.atipspec/tmp/`.
+Os projetos da 0.3.1 funcionam: execute `atipspec install --update` num guiado. Os projetos das versões candidatas da 0.5.0 e da 1.0.0 funcionam: execute `atipspec init`. As versões de desenvolvimento que nunca foram publicadas não são lidas; se uma deixou um índice, ele é guardado em `.atipspec/tmp/`.

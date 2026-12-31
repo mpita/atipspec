@@ -505,7 +505,7 @@ def _speaks(db, task):
 def _show(task):
     """What the assistant does for a person to decide in the chat: what they have to read, and the question that they answer."""
     question, lang = approvals.pending(task), task["chat"]
-    what, must = chat.kind(question), approvals.must_show(task)
+    what, must = chat.kind(question), approvals.must_tell(task)
 
     def say(text, *given):
         return "\n" + words.say(text, lang, *given)
@@ -1683,13 +1683,13 @@ def _to_agree(db, task, ws=None, *, news=False):
             return (f"\nNobody accepted it yet, and nobody kept who looks at what no test proves ({', '.join(asked['unlooked'])}). Before you show it, keep "
                     'what they said, alone: atipspec looks assistant --with "WHAT", or atipspec looks person. If they did not say it, ask them. It says what to show.')
         if asked.get("must") and not asked.get("beside"):
-            told = digest(canonical(asked["must"]))
+            told = digest(canonical([asked["must"], asked["outside"]] if asked.get("outside") else asked["must"]))
             if task.get("_listed") != told:
                 task["_listed"] = told
                 tracking.persist(db, task)
                 return ("\nNobody accepted it yet: until they do it is a proposal." + " Write no code before." * bool(specs.only(task["changed"]))
                         + " If it is complete, show it now in the chat and end the response. Word for word, as a list and without IDs, tests or files:"
-                        + "".join(f"\n- {chat.visible(clean_text(line, 10**6))}" for line in asked["must"])
+                        + "".join(f"\n- {chat.visible(clean_text(line, 10**6))}" for line in chat.told(asked["must"], asked.get("outside"), task["chat"]))
                         + f"\nAnd what you decided alone. The last line is exactly: {chat.asks('spec', task['chat'])}")
         if lacks := asked.get("missing"):  # to show it now would ask them for a yes that says nothing
             told = digest(lacks.encode())
@@ -1985,12 +1985,11 @@ def _told(db, ws, task, message):
     # A page that they read whole is not shown again while it is the same. What a yes lets be done or written is: an action, or
     # sensitive code, is in the response that they answer, whatever was shown before.
     again_ = what in ("action", "risk") or bool(task["approval"].get("authorizes"))
-    must = approvals.must_show(task)
-    if left := [] if not again_ and task.get("_proposed") == approvals.proposal(task) else message.lacks(must):
+    if left := [] if not again_ and task.get("_proposed") == approvals.proposal(task) else message.lacks(approvals.must_show(task)):
         # All that they have to read, and not only what was left: who is told one line shows that one alone, and they go together.
         return {"asked": False, "fix": _send_back(task, ["show", about], len(left)), "unshown": True,
                 "text": words.say("They were not shown all of this, so a yes would not count. Show these lines together, in one response and word for word:", task["chat"])
-                + "".join(f"\n- {chat.visible(clean_text(line, 10**6))}" for line in must) + "\n" + words.say("End with exactly: {0}", task["chat"], chat.asks(what, task["chat"]))}
+                + "".join(f"\n- {chat.visible(clean_text(line, 10**6))}" for line in approvals.must_tell(task)) + "\n" + words.say("End with exactly: {0}", task["chat"], chat.asks(what, task["chat"]))}
     approvals.told_in_chat(db, ws, task)
     task.pop("_sent_back", None)
     emit(db, "approval.requested", action=task["approval"]["action"], level=task["approval"]["level"], files=task["approval"]["files"][:16], via="chat")

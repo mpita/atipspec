@@ -8,13 +8,15 @@ import ast
 import json
 import os
 import re
+import sqlite3
 import subprocess
 import time
 import unittest
+from contextlib import closing
 from unittest.mock import patch
 from uuid import uuid4
 
-from atipspec.harness import approvals, chat, dashboard, lifecycle
+from atipspec.harness import approvals, chat, dashboard, lifecycle, specs
 from atipspec.project import resource_root
 from tests import test_board as board
 from tests.test_daily_flow import REPORT
@@ -354,6 +356,81 @@ class TheDraft(Chat):
         self.assertEqual(self.ends(f"{shown}\n\n{ASK['spec']}"), "")
         self.says("ok")
         self.assertEqual(self.page(), BEFORE + NEW)
+
+    WITH_MORE_OUT = BEFORE.replace("Appointments.\n", "Appointments.\n- Coupons: another day.\n- Names with more than 20 letters\n")
+
+    def test_what_is_left_out_is_told_to_the_assistant_as_that(self):
+        """It was one more line of the list, and read as something that would be done."""
+        for at in (CLAUDE, CODEX):
+            for wish, name in ((SPANISH, "Queda fuera"), ("I want priority customers in the queue", "Out of scope"), ("Quero que os clientes prioritários passem na frente da fila", "Fica de fora")):
+                with self.subTest(at[1], name=name):
+                    self.setUp()
+                    self.says(wish, at)
+                    self.assertIsNone(self.edit(DRAFT, self.WITH_MORE_OUT + NEW, *at))
+                    for told in (self.ends(f"Listo.\n\n{ASK['spec']}", at), self.agent("finish", session=at[0], name=at[1])[1]):
+                        self.assertIn(f"- {name}: Coupons: another day.\n", told)
+                        self.assertIn(f"- {name}: Names with more than 20 letters\n", told)
+                        self.assertIn(f"- {EVA}\n", told)
+                        self.assertNotIn("Appointments", told)  # that was left out already
+
+    def test_their_yes_counts_however_the_assistant_says_what_is_left_out(self):
+        """Real ones put it under a title of their own. Nobody is sent back for its words, nor when a short message is taken for another language."""
+        page, done, one, two = self.WITH_MORE_OUT + NEW.split("- AC-003")[0], f"- {TITLE}\n- {EVA}", "Coupons: another day.", "Names with more than 20 letters"
+        for at in (CLAUDE, CODEX):
+            for out in (f"- Queda fuera: {one}\n- Queda fuera: {two}", f"\n**Fuera de alcance**\n\n- {two}\n- {one}", f"\n**No incluye:**\n- {one}\n- {two}", f"\n| {one} | queda fuera |\n| {two} | queda fuera |"):
+                with self.subTest(at[1], out=out):
+                    self.setUp()
+                    self.says(SPANISH, at)
+                    self.assertIsNone(self.edit(DRAFT, page, *at))
+                    self.assertEqual(self.ends(f"{done}\n{out}\n\n{ASK['spec']}", at), "")
+                    self.says("algo mas?", at)
+                    self.assertEqual(self.ends(f"No, eso es todo.\n\n{ASK['spec']}", at), "")
+                    self.says("sí", at)
+                    self.assertEqual(self.page(), page)
+                    with closing(sqlite3.connect(self.root / ".atipspec/state.db")) as db:  # what is kept of a yes is what it was
+                        self.assertEqual([body for (body,) in db.execute("SELECT body FROM approvals") if "outside" in body], [])
+
+    def test_what_is_asked_for_with_the_same_words_is_not_left_out(self):
+        def asks(text):
+            return {"text": text, "method": "test", "under": "", "tests": ["a::b"], "code": ["c"]}
+
+        page = {"criteria": {"AC-001": asks("coupons.")}, "rest": ["### REQ-001: Pay", "Out of scope: coupons", "Out of scope: Pay", "Out of scope: gifts", "under AC-001: Out of scope: refunds.", "It says Out of scope: twice."]}
+        self.assertEqual(specs._outside([({}, page), (page, {})]), {"gifts", "refunds."})
+        there = {"criteria": {"AC-001": asks("gifts")}, "rest": ["### REQ-001: gifts", "Out of scope: colours"]}  # it was asked for already, in another page
+        self.assertEqual(specs._outside([({}, page), (there, {**there, "criteria": {**there["criteria"], "AC-002": asks("a receipt")}})]), {"gifts", "refunds."})
+        self.assertEqual(chat.told(["Queda fuera: gifts"], ["Queda fuera: gifts"], "es"), ["Queda fuera: gifts"])
+        self.assertEqual(chat.told(["gifts", "Pay"], ["gifts"], "es"), ["Queda fuera: gifts", "Pay"])
+        self.assertEqual(chat.told(["gifts"], None, "es"), ["gifts"])  # a question that an earlier version left waiting
+
+    def test_a_line_that_begins_with_a_sign_is_shown_when_it_is(self):
+        """Copied as it was given, it was never taken as shown, and no yes counted."""
+        for line in (">10 MB files are refused", "> 10 MB files are refused", ">= 3 in a row", "# 3 is the last one", "1. first of all", "- 5 degrees"):
+            with self.subTest(line):
+                self.assertEqual(chat.lacks(f"Esto es:\n\n- {line}\n- otra\n", [line, "otra"]), [])
+                self.assertEqual(chat.lacks("- otra\n", [line]), [line])
+        self.assertEqual(chat.lacks("- 10 MB files are refused\n", [">10 MB files are refused"]), [">10 MB files are refused"])  # it says another thing
+        for at in (CLAUDE, CODEX):
+            with self.subTest(at[1]):
+                self.setUp()
+                self.says(SPANISH, at)
+                page = BEFORE + "- AC-009: >10 MB files are refused\n  - Test: tests/test_queue.py::Queue::test_order\n  - Code: queue_app.py\n"
+                self.assertIsNone(self.edit(DRAFT, page, *at))
+                self.assertEqual(self.ends(f"Propongo esto:\n\n- >10 MB files are refused\n\n{ASK['spec']}", at), "")
+                self.says("sí", at)
+                self.assertEqual(self.page(), page)
+
+    def test_what_is_wanted_after_all_is_given_again(self):
+        for at in (CLAUDE, CODEX):
+            with self.subTest(at[1]):
+                self.setUp()
+                self.says(SPANISH, at)
+                self.edit(DRAFT, BEFORE.replace("Appointments.\n", "Appointments.\n- Coupons\n"), *at)
+                self.assertIn("Queda fuera: Coupons", self.ends(f"Listo.\n\n{ASK['spec']}", at))
+                self.says("Los cupones también", at)
+                self.edit(DRAFT, BEFORE + "- AC-009: Coupons\n  - Test: tests/test_queue.py::Queue::test_order\n  - Code: queue_app.py\n", *at)
+                told = self.ends(f"Listo.\n\n{ASK['spec']}", at)
+                self.assertIn("- Coupons\n", told)
+                self.assertNotIn("Queda fuera", told)
 
     def test_a_link_is_no_matter_for_them(self):
         self.proposed()

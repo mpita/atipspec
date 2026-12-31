@@ -1,5 +1,26 @@
 # Release history
 
+## 1.0.0 — You talk, and you decide
+
+The first stable version with daily work. You say what you want to Claude Code or Codex; AtipSpec records what you agreed, asks before what is risky, in the chat, and checks the tests before
+the work ends. From here on it follows [semantic versioning](docs/reference/compatibility.md): what is said there stays the same within 1.x.
+
+**To update:** from a candidate, install it and run `atipspec init` in each project. From 0.3.1, `atipspec install --update` in each guided project: guided delivery goes on, and `atipspec init --workspace` adds daily work to it.
+From 0.3.1, `atipspec verify` without a delivery prints a summary now: add `--json` for the record.
+
+**If you come from 0.3.1**, what is new is in the candidates below: [daily work](#050rc1--daily-work-with-your-assistant), [who decides and what is tested](#100rc1--ready-to-evolve), and
+[decisions in the chat](#100rc2--one-question-for-each-decision).
+
+**What to know before you rely on it.** It was used many times with the real Claude Code and Codex, on copies of one small project, and not yet in anybody's daily work. It avoids accidents and keeps a record; it is no security
+boundary. What it does not see is in the [limits](docs/limits.md).
+
+Since 1.0.0rc2:
+
+- **What a specification leaves out is given to the assistant as that.** It was in the same list as what will be done, without a word: “Coupons.” could read as one more thing that you were accepting. Now it is “Out of scope: Coupons.”, in your
+  language. What your yes needs does not change.
+- **A yes counts for a line that begins with “>”**, as “>10 MB files are refused”. It was never taken as shown when it was, and “10 MB” was.
+- **A short message in Spanish without its accents (“algo mas?”) is no longer taken for Portuguese**: the proposal was shown again in that language.
+
 ## 1.0.0rc2 — One question for each decision
 
 What the first real use of 1.0.0rc1 with Claude Code showed. A person asked for a feature, and answered nine times where three were enough;

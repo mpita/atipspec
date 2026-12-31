@@ -240,7 +240,7 @@ def request(task, *, action, level, files, reason, via="cli", call=None, review=
         "question": asked,
         **({"command": command, "only": call} if command else {}),
         **{k: v for k in KEPT if (v := (risk or {}).get(k)) or v == {}},
-        **({"must": risk["must"]} if (risk or {}).get("must") else {}),
+        **{k: risk[k] for k in ("must", "outside") if (risk or {}).get(k)},
         "via": via,
         "call": call,
         "requested": timestamp(),
@@ -248,6 +248,11 @@ def request(task, *, action, level, files, reason, via="cli", call=None, review=
     if task.get("chat") and chat.kind(task["approval"]):
         task["approval"]["via"] = "chat"
     return task["approval"]
+
+
+def must_tell(task):
+    """The same as `must_show`, as the assistant is given it."""
+    return chat.told(must_show(task), task["approval"].get("outside"), task.get("chat") or task.get("speaks"))
 
 
 def must_show(task):

@@ -233,7 +233,8 @@ class InTheirLanguage(unittest.TestCase):
 
     def test_short_requests_say_their_language(self):
         for text, lang in (("Quita ese archivo", "es"), ("Quita la hoja vieja", "es"), ("Sube la rama", "es"), ("Sigue con el límite", "es"), ("Actualiza la versión", "es"), ("Tira esse arquivo", "pt"),
-                           ("Atualiza a tela", "pt"), ("Apaga isso", "pt"), ("Remove that file", "en"), ("Fix it", "en"), ("Vuelve a la cola", "es"), ("Add a box", "en"), ("Apaga el aviso", "es"), ("Parte old.css en dos", "es"), ("Delete a file, e.g. a.txt", "en"), ("Fix el login", "es"), ("Quiero un file de configuración", "es"), ("Dashboard", None), ("ok", None), ("function", None)):
+                           ("Atualiza a tela", "pt"), ("Apaga isso", "pt"), ("Remove that file", "en"), ("Fix it", "en"), ("Vuelve a la cola", "es"), ("Add a box", "en"), ("Apaga el aviso", "es"), ("Parte old.css en dos", "es"), ("Delete a file, e.g. a.txt", "en"), ("Fix el login", "es"), ("Quiero un file de configuración", "es"), ("Dashboard", None), ("ok", None), ("function", None),
+                           ("algo mas?", None), ("mas rapido", None), ("y tambien el titulo", "es"), ("mas isso não", "pt"), ("mas quero outra coisa", "pt")):
             with self.subTest(text):
                 self.assertEqual(chat.language(text), lang)
 
