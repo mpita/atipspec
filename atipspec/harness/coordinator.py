@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from collections import Counter
 from contextlib import suppress
@@ -11,10 +12,10 @@ from uuid import uuid4
 from ..errors import AtipSpecError
 from ..roles import ROLES
 from ..trust import canonical, digest, read_regular, timestamp
-from . import access, approvals, naming, quality, records, specs, tracking
+from . import access, approvals, chat, looked, naming, quality, records, specs, tracking
 from .clients import CLIENTS, describe
 from .context import context, summary
-from .policy import DECLARED, PROCEED, assessment, workflow
+from .policy import DECLARED, PROCEED, assessment, guarded, left, workflow
 from .store import agents, bounded, clean_text, conflicts, emit, event_scope, get, put, title
 from .workspace import MANIFEST, RANKS, Workspace, decode, identifier, local, require, strings
 
@@ -42,13 +43,20 @@ def coordinate(
     start=None,
     observed=False,
     asking=True,
+    goes=(),
+    ended=False,
+    taken=(),
     **retrieval,
 ):
     """``start``: the execution record of the work in progress, to judge what its files hold now. ``asking``: a person.
+    ``taken``: those that this work has already. One that no index has was looked at when it came in, and does not stop the others.
+    ``goes``: of the files, those that the action deletes. A yes to it is about them, and says nothing of the others.
+    ``ended``: it ran already, so what is gone and was let go is settled.
     ``retrieval``: how to look for its context, see context()."""
     task = {"goal": goal, "action": action, "files": sorted(set(files)), "factors": sorted(set(factors))}
     require(observed or authorized_task is not None or len(task["files"]) <= DECLARED, f"Use at most {DECLARED} scoped paths")
     risk = assessment(db, ws, task, start)
+    risk["unindexed"] = [ref for ref in risk["unindexed"] if ref not in taken]
     # `approvals: all`: one decision of a person per task, whatever its risk.
     # To write its specification is to write the question.
     writing = action == "edit" and specs.only(task["files"])
@@ -58,8 +66,26 @@ def coordinate(
         risk["whole"] = True
     # A person's decision on this task, action and files unblocks the work.
     granted = authorized_task is not None and risk["level"] in ("HIGH", "CRITICAL") and approvals.valid(
-        db, authorized_task, action, task["files"], call=call, unknown=unknown, wrote=wrote, content=risk["content"],
+        db, authorized_task, action, sorted(goes) or task["files"], call=call, unknown=unknown, wrote=wrote, content=risk["content"],
         acting=True, snapshot=snapshot)
+    if action == "delete" and goes:
+        # Their yes to a deletion is to those files as they were, and once: one that changed, or that went already with it, is asked again.
+        risk["held"] = {ref: holds(ws, ref) for ref in sorted(goes)}
+        seen, (done, back) = json.loads((granted or {}).get("body") or "{}").get("held") or {}, ((authorized_task or {}).get(key) or () for key in ("authorized_deletions", "_back"))
+        if granted and any((ref in done or ref in back or ref in seen and seen[ref] != its) and not (ended and its is None and ref in done) for ref, its in risk["held"].items()):
+            granted = None
+    if not granted and action == "edit" and task["files"] and risk["level"] == "CRITICAL" and risk["without_rules"] != "CRITICAL":
+        # Only a rule of the project asks before: for the files that it is about, and not for the others of this work.
+        guard = guarded(db, ws, task["files"], start)
+        if guard and not left(authorized_task, guard, written=True):
+            its = [authorized_task["_authorized"][ref] for ref in guard]
+            granted = {"id": its[-1]["approval"], "approver": its[-1]["by"]}
+    if not granted and action == "edit" and risk["level"] == "CRITICAL" and taken and authorized_task is not None:
+        # What a person let change stays answered: another file of the work is judged by what it is.
+        settled = [ref for ref in task["files"] if ref in taken and approvals.valid(db, authorized_task, action, [ref], acting=True)]
+        rest = [ref for ref in task["files"] if ref not in settled]
+        if settled and rest and assessment(db, ws, {**task, "files": rest}, start)["level"] != "CRITICAL":
+            granted = approvals.valid(db, authorized_task, action, settled, acting=True)
     if granted:
         emit(db, "approval.used", approval=granted["id"], approver=granted["approver"])
     packet = context(
@@ -134,6 +160,15 @@ def loose_changes(db, ws, call, current):
     base["config"] = base["before"].pop(CONFIG, None) or digest(canonical(ws.config))
     changed = set(tracking.difference(base["before"], current))
     return base, changed - unrelated_changes(db, nobody, current, ws) if changed else changed
+
+
+def rewritten(db, refs):
+    """This program wrote these files: the commands that still run did not, and what each one is compared with says it."""
+    current = tracking.footprint(db)
+    for key in {f"{LOOSE}:{c['base']}" for c in get(db, LOOSE, [])}:
+        if held := get(db, key):
+            before = {**{ref: sha for ref, sha in held["before"].items() if ref not in refs}, **{ref: current[ref] for ref in refs if ref in current}}
+            put(db, key, {**held, "before": before})
 
 
 def answered(db, ws, agreed):
@@ -225,10 +260,49 @@ def test_baseline(ws, files, left):
             **{p: shape for p, shape in left["tests"].items() if p not in now or quality.weakening(p, shape, now[p])}}
 
 
+def holds(ws, ref):
+    """What a file holds now, or None when it is not there."""
+    with suppress(OSError, AtipSpecError):
+        return digest(read_regular(local(ws.repository(ref.split(":")[1]), ref.split(":", 2)[2])))
+    return None
+
+
+def went(task, gone):
+    task["authorized_deletions"] = sorted({*(task.get("authorized_deletions") or ()), *gone})
+    task["specified"] = {**(task.get("specified") or {}), **{p: specs.GONE for p in gone if specs.SPEC.fullmatch(p)}}
+
+
+def settle_deletions(db, ws, task):
+    """What a person let go is let go however it is deleted: they are asked about a patch, and the assistant runs `rm`. It counts if it
+    was as they read it the last time that this looked, before and after each call, and it is there no more. Once: when it comes back,
+    that yes was used (``_back``), and to delete it is asked again."""
+    read = {}
+    for row in approvals.granted(db, task["id"], f"{task['provider']}:{task['session']}"):
+        for ref, its in (json.loads(row["body"] or "{}").get("held") or {}).items() if row["action"] == "delete" else ():
+            read.setdefault(ref, set()).add(its)
+    now = {ref: holds(ws, ref) for ref in read}
+    if gone := {ref for ref in task.get("_let") or () if ref in now and now[ref] is None}:
+        went(task, gone)
+    if back := {ref for ref in task.get("authorized_deletions") or () if now.get(ref)}:
+        task["authorized_deletions"] = [ref for ref in task["authorized_deletions"] if ref not in back]
+        task["specified"] = {ref: its for ref, its in (task.get("specified") or {}).items() if ref not in back or its != specs.GONE}
+        task["_back"] = sorted({*(task.get("_back") or ()), *back})
+    task["_let"] = sorted(ref for ref, its in now.items() if its and its in read[ref] and ref not in (task.get("_back") or ()))
+
+
+FOLLOWED = ("AtipSpec follows this session by itself: there is nothing to begin, and a task begun by hand would be another one, with a risk that you say. "
+            "Go on with the work. For something that needs a specification, write its draft in .atipspec/drafts/: it says what comes next.")
+
+
 def begin(db, ws, *, session=None, criteria=(), automatic=False, **options):
     """Start an explicit edit or a hook session whose file scope emerges on first use. What changed while a call ran
     without a task counts as changed by now: see unsettled."""
     require(automatic or options.get("files"), "A coordinated edit needs explicit file scope")
+    if not automatic:
+        # A session that its hooks follow has its task already: one that its assistant begins by hand would be another, with a risk that it says.
+        for variable, client in tracking.SESSION_VARIABLES:
+            if (own := os.environ.get(variable)) and db.execute("SELECT 1 FROM turns WHERE status='open' AND provider=? AND session=?", (client, tracking.session_id(own))).fetchone():
+                raise AtipSpecError(FOLLOWED)
     require(
         isinstance(criteria, (list, tuple)) and strings(list(criteria)) and len(criteria) <= 100,
         "Expected at most 100 named acceptance tests",
@@ -369,8 +443,10 @@ def unrelated_changes(db, task, after, ws):
     return independent
 
 
-def finish(db, ws, key, reports=(), unchecked=False, untested=None):
-    """``unchecked``: it ends although nobody checked what only a person can see, and it says so. ``untested``: why, if it
+def finish(db, ws, key, reports=(), unchecked=False, untested=None, checked=None, evidence=()):
+    """``unchecked``: it ends although nobody checked what no test can, and it says so. ``checked``: how the assistant says that
+    it checked it, and ``evidence`` the files that show it: that ends it if a person left it to the assistant, and else is for the
+    person who accepts it. ``untested``: why, if it
     has no tests to run, a person is asked to accept that it ends without them."""
     task = tracking.load_task(db, key, optional=True)
     if task is None:
@@ -378,15 +454,19 @@ def finish(db, ws, key, reports=(), unchecked=False, untested=None):
         raise AtipSpecError(f"A resume replaced this execution. Verify with: atipspec finish {moved['execution']}"
                             if moved else "Task state unavailable. Resume its checkpoint first.")
     require(task["execution"], "This task never started, so there is nothing to verify")
+    if task["status"] == "completed" and checked:
+        return {"result": "looked", "criteria": looked.again(db, ws, task, clean_text(checked, 600), evidence), "execution": {"id": task["execution"], "task_id": task["id"]}}
     start = records.started(ws, task, db)
     require(task["status"] not in tracking.TERMINAL, f"Task already {task['status']}")
     require(not tracking.paused(task), "Resume this checkpoint before verifying")
     from .lifecycle import withdraw
 
     task["_unchecked"] = bool(unchecked)
+    task["looks"] = specs.standing(db)
     withdraw(db, ws, task)  # the person did not let a call run, and the work goes on to its end without it
+    settle_deletions(db, ws, task)  # a line may delete it and end the work
     with tracking.scope(task):
-        return _finish(db, ws, start, task, reports, untested)
+        return _finish(db, ws, start, task, reports, untested, checked, evidence)
 
 
 def _proof(db, ws, receipt, task, relevant, after, unattributed):
@@ -411,7 +491,7 @@ def _proof(db, ws, receipt, task, relevant, after, unattributed):
         f". It also covers what changed and nobody knows who did: {', '.join(others[:4])}{' and more' if len(others) > 4 else ''}" if others else "")
 
 
-def _finish(db, ws, start, task, reports, untested=None):
+def _finish(db, ws, start, task, reports, untested=None, checked=None, evidence=()):
     tracking.adopt_revisions(db, ws, task, start["before"])
     after = tracking.footprint(db)
     changed = tracking.difference(start["before"], after)
@@ -420,6 +500,10 @@ def _finish(db, ws, start, task, reports, untested=None):
     mine = claim_changes(db, task, unexplained, after) if task.get("automatic") else ()
     tracking.settle_effects(db, task, after, mine)
     found = specs.follow(db, ws, task, start, after)  # with what others left of its specifications
+    if checked:
+        specs.say_checked(task, found, after, checked, looked.kept(ws, specs.proof(ws, task, after, evidence, reports)))
+    specs.looked_for_them(task, found, after)
+    specs.save(ws, task, ending=True)
     changed = tracking.difference(start["before"], after)
     unexplained -= set(task["files"])
     # What a person accepted in another task while this one was open is not asked again, while it is the same.
@@ -442,8 +526,10 @@ def _finish(db, ws, start, task, reports, untested=None):
             risk[field] += external[field]
         risk["content"].update(external["content"])
         risk["layers"] += external["layers"]  # what a rule says of that file holds as well
+        risk["matched"] = [*risk["matched"], *external["matched"]]
+        risk["without_rules"] = max(risk["without_rules"], external["without_rules"], key=RANKS.index)
     config = digest(canonical(ws.config))
-    if set(relevant) <= set(unexplained) and not unexpected and _undone(db, task, start, config) and not any(
+    if set(relevant) <= set(unexplained) and not unexpected and not specs.proposes(ws, task) and _undone(db, task, start, config) and not any(
             path not in after or path in risk["content"] for path in unexplained):
         return _discard(db, task)
     emit(db, "risk.evaluated", action="edit", level=risk["level"], phase="verify")
@@ -451,11 +537,14 @@ def _finish(db, ws, start, task, reports, untested=None):
     new = [link for link in get(db, "links", []) if link not in start.get("links", [link])]
     risk["consumers"] += [f"Unverified: {n}" for n in new[:5]] + [f"Unverified: {len(new)} in all"] * (len(new) > 5)
     risk.update(specs.question(db, ws, task, found))
+    from .policy import authorized_before
+
     tracking.transition(db, task, "verify")
     # HIGH or CRITICAL work, or work that drops existing test expectations, is closed only after
     # a person approved it for these files (before acting, or now at verification).
     if ws.config.get("approvals") == "all" and not approvals.agreed(db, task):
         risk["whole"] = True
+    risk["authorized_before"] = authorized_before(db, ws, task, risk, relevant, start)  # never where they decide on every task
     granted = approvals.valid(db, {**task, "risk": risk["level"]}, "integrate", task["files"], now=after)  # not that of an action that was only asked
     if not granted and not risk.get("whole") and not unexplained and (gone := approvals.deleting(db, task, relevant, after)):
         # That deletion is all there is: at the end it would be the same question, with nothing left to review.
@@ -479,6 +568,9 @@ def _finish(db, ws, start, task, reports, untested=None):
         said["workspace configuration"] = (f"configuration {config[:12]}", "Workspace policy or registry changed")
     if reason := tracking.charge(db, ws, task, retry=bool(task["evidence"])):
         said["budget"] = (reason, f"{reason}. The person can raise it in .atipspec/workspace.json, or accept that this work ends over it")
+    if left := sorted(ref for ref, sha in (task.get("_unwanted") or {}).items() if ref in changed and after.get(ref) == sha):
+        detail = f"They did not want what this was changed for, and it is still there: {', '.join(ref.split(':', 2)[2] for ref in left)}. Undo it, or they accept it as it is"
+        said["refused change"] = (detail, detail)
     for name, (item, detail) in said.items():
         settled = risk.get("approved_by") and item in risk["approved_review"]
         outcomes.append(quality.entry(name, "ACCEPTED" if settled else "BLOCKED", detail, items=[item]))
@@ -494,7 +586,7 @@ def _finish(db, ws, start, task, reports, untested=None):
         question = task["approval"] = None
     if question:
         outcomes.append(quality.entry("decision", "BLOCKED", f"A person has not answered yet: {question['reason']}. "
-                                      f"Ask them: atipspec approve {task['id'][:12]}"))
+                                      f"Ask them: {tracking.ask_with(task)}"))
         failures.append(outcomes[-1]["detail"])
     asked = tracking.requests(db, task, waiting=False)
     # The work this receipt proves: what was asked, who did it, what is only inferred or unknown,
@@ -518,6 +610,8 @@ def _finish(db, ws, start, task, reports, untested=None):
         "inferred_changes": [p for p in task.get("inferred_changes") or [] if p in relevant],
         "unattributed_changes": unattributed,
         "approval": {k: granted[k] for k in ("id", "approver", "action")} if granted else None,
+        # What a person authorized before it was written. It is no acceptance of how it ended: that was checked.
+        **({"authorized_before": risk["authorized_before"]} if risk["authorized_before"] else {}),
         # What a person accepted without a proof. It is never among what passed.
         **({"exceptions": [{"check": "behavioral tests", **risk["untested"]}]} if risk.get("untested") and any(
             c["name"] == "behavioral tests" and c["status"] == "ACCEPTED" for c in outcomes) else {}),
@@ -555,8 +649,10 @@ def _finish(db, ws, start, task, reports, untested=None):
         # Only a person's review is missing: no decision yet, or the change went beyond the one
         # they took (new removed expectations). Ask with what is new.
         open_checks = sorted((c for c in receipt["quality"] if c.get("required") and c["status"] not in tracking.SETTLED), key=lambda c: len(c["detail"]))
+        by_hand = {} if task["_unchecked"] or risk.get("spec") else specs.by_hand(task, found, after)
+        rest = [c for c in open_checks if not _by_hand(c)]
         # What the agent can also undo stops nothing: the person accepts it, or the work goes on.
-        optional = not risk.get("spec") and (bool(untested) or any(c["name"] in ACCEPTABLE for c in open_checks))
+        optional = not risk.get("spec") and (bool(untested) or any(c["name"] in ACCEPTABLE for c in rest) or bool(by_hand) and not rest)
         status = task["status"] = status if optional else "waiting_approval"
         # Everything reviewable, settled before or not: this decision replaces the earlier one.
         unreviewed = [item for c in receipt["quality"] if c["name"] == "security review" for item in c.get("items", [])]
@@ -566,9 +662,17 @@ def _finish(db, ws, start, task, reports, untested=None):
         else:
             approvals.request(task, action="integrate", level=risk["level"], files=task["files"],
                               # Named before what each one says: a long one hides none of the others.
-                              reason=f"{', '.join(c['name'] for c in open_checks)}: " * (len(open_checks) > 1) + "; ".join(c["detail"] for c in open_checks),
+                              reason="; and ".join([
+                                  *([f"{', '.join(c['name'] for c in rest)}: " * (len(rest) > 1) + "; ".join(c["detail"] for c in rest)] if rest else []),
+                                  *([f"no test can check {', '.join(ac for its in by_hand.values() for ac in its)}"] if by_hand else [])]),
                               review=review,
-                              risk={**risk, "open": [c for c in open_checks if not c.get("untested")], "unreviewed": unreviewed,
+                              risk={**risk, "open": [c for c in rest if not c.get("untested")], "unreviewed": unreviewed,
+                                    **({"seen": {ref: {ac: one["mark"] for ac, one in its.items()} for ref, its in by_hand.items()},
+                                        "how": {ref: {ac: one["how"] for ac, one in its.items()} for ref, its in by_hand.items()},
+                                        "specification": specs.to_accept(by_hand)} if by_hand else {}),
+                                    # Who said that they look at it is asked whether they did, and not to accept what nobody saw.
+                                    **({"own": True} if by_hand and not rest and task.get("chat") and (task["looks"] or {}).get("by") == "person" and not any(
+                                        one["how"] for its in by_hand.values() for one in its.values()) else {}),
                                     "tests": _proof(db, ws, receipt, task, relevant, after, unattributed),
                                     **({"untested": {"reason": untested}} if untested else {}),
                                     "accepts": {p: after.get(p) for p in relevant}})
@@ -580,6 +684,12 @@ def _finish(db, ws, start, task, reports, untested=None):
         task["_unresolved"] = {}
         if "specs" in start:  # an earlier version did not ask what its specifications need
             task["_left"] = {**(task.get("_left") or {}), **{ref: specs.noted(db, ref, specs.shape(ws, ref)) for ref in specs._own(task)[0]}}
+        looked.finished(db, ws, task, after)
+        earlier, unseen = looked.outdated(db, ws, after, relevant)
+        if (earlier or unseen) and checked and evidence:  # they looked at the page again, with this change in it
+            looked.again(db, ws, task, clean_text(checked, 600), evidence, only=[*earlier, *unseen])
+            earlier, unseen = [], []
+        receipt["looked_before"], receipt["never_looked"] = earlier, unseen
         # Verified and closed in one explicit step: every mandatory check passed.
         tracking.transition(db, task, "verified")
         emit(db, "task.verified", evidence=receipt["id"], assurance=task["assurance"])
@@ -588,8 +698,18 @@ def _finish(db, ws, start, task, reports, untested=None):
     # The recorded state, so the receipt suggests the same next step as the task.
     receipt["task_state"] = {k: task.get(k) for k in ("status", "rejected", "exceeded")}
     receipt["task_state"].update({"note": task["_note"]} if task.get("_note") else {})
-    receipt["task_state"]["stage"] = specs.stage(task)
-    receipt["task_state"]["approval"] = {k: (task.get("approval") or {}).get(k) for k in ("status", "optional")}
+    receipt["task_state"].update(stage=specs.stage(task), ask_with=tracking.ask_with(task))
+    receipt["task_state"].update({k: task[k] for k in ("chat", "_delegated") if task.get(k)})
+    receipt["task_state"]["approval"] = {k: (task.get("approval") or {}).get(k) for k in ("status", "optional", "via", "told", "spec", "accepts", "untested", "own", "no_tdd")
+                                         if k in ("status", "optional") or k in (task.get("approval") or {})}
+    receipt["task_state"]["approval"].update({k: (task.get("approval") or {}).get(k) for k in ("seen", "how", "reason")})
+    receipt["task_state"]["looks"] = task["looks"]
+    if task.get("chat") and chat.kind(approvals.pending(task)):  # what they have to read, so that the first time it is all there
+        receipt["task_state"]["must"] = approvals.must_show(task)
+    elif task.get("chat") and (task.get("looks") or {}).get("by") == "person":  # and what is theirs to look at, as it will be asked
+        agreed = task.get("_agreed") or {}
+        receipt["task_state"]["must"] = [text for c in task.get("checks") or [] if c["name"] == "criterion" and c["status"] == "UNKNOWN" and c.get("spec")
+                                         if (text := agreed.get(c["spec"], {}).get("criteria", {}).get(str(c["detail"]).split(" ")[0], {}).get("text"))]
     return receipt
 
 
@@ -634,9 +754,14 @@ def _still_failing(task, receipt, outcomes):
     return [*kept, *failing][-20:]
 
 
-ACCEPTABLE = {"scope", "deletion", "reference revisions", "dependencies", "test strength", "workspace configuration", "budget",
+ACCEPTABLE = {"scope", "refused change", "deletion", "reference revisions", "dependencies", "test strength", "workspace configuration", "budget",
               "verification coverage", "static analysis"}
 REVIEWABLE = {"risk", "test expectations", "authorship", "guided rules", "security review"} | ACCEPTABLE
+
+
+def _by_hand(check):
+    """Whether this check is what no test proves and waits for a person."""
+    return check["name"] == "criterion" and check["status"] == "UNKNOWN" and specs.TO_CHECK in check["detail"]
 
 
 def _only_review(receipt, untested=None, settings=False):
@@ -649,8 +774,9 @@ def _only_review(receipt, untested=None, settings=False):
         if not any(c.get("untested") for c in open_):
             return False
         open_ = [c for c in open_ if not c.get("untested")]
+    by_hand, open_ = any(map(_by_hand, open_)), [c for c in open_ if not _by_hand(c)]
     # A failed rule, a review that the work needs or a forbidden change is not answered with a yes.
-    return bool(open_ or untested) and all(c["name"] in REVIEWABLE and (c.get("items") or c["name"] == "risk") and (
+    return bool(open_ or untested or by_hand) and all(c["name"] in REVIEWABLE and (c.get("items") or c["name"] == "risk") and (
         c["status"] != "FAILED" or c["name"] == "scope") for c in open_)
 
 

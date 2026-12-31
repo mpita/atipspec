@@ -39,12 +39,17 @@ function svg(tag, attrs, ...children) {
 }
 
 // ---------------------------------------------------------------- vocabulary
+// The board and the detail of a task speak the language in which the person writes. What is technical stays as it is recorded.
+function tr(text, ...given) {
+  const said = state.data?.words?.[text] || text;
+  return given.reduce((all, value, n) => all.replaceAll(`{${n}}`, () => String(value)), String(said));
+}
 const TONE = {
-  completed: "ok", verified: "ok", passed: "ok", PASSED: "ok", present: "ok", current: "ok", granted: "ok", approved: "ok", SUPPORTED: "ok", OK: "ok",
+  completed: "ok", verified: "ok", passed: "ok", PASSED: "ok", REVIEWED: "ok", present: "ok", current: "ok", granted: "ok", approved: "ok", SUPPORTED: "ok", OK: "ok",
   changes_requested: "warn", redirected: "warn", scope_changed: "warn", rejected: "bad", revoked: "idle",
   in_progress: "info", created: "info", ready: "info", active: "info", tested: "ok", reported: "ok",
   waiting_input: "warn", implemented: "warn", verification_pending: "warn", waiting_approval: "warn",
-  interrupted: "warn", partial: "warn", UNKNOWN: "warn", SKIPPED: "warn", pending: "warn", WARN: "warn", ACCEPTED: "warn",
+  interrupted: "warn", "to be agreed": "warn", partial: "warn", UNKNOWN: "warn", SKIPPED: "warn", pending: "warn", WARN: "warn", ACCEPTED: "warn",
   structural: "warn", NOT_CONFIGURED: "warn",
   blocked: "bad", failed: "bad", FAILED: "bad", BLOCKED: "bad", absent: "bad", denied: "bad", ERROR: "bad",
   expired: "idle", cancelled: "idle", disconnected: "idle", unknown: "idle", unregistered: "idle",
@@ -52,10 +57,12 @@ const TONE = {
 };
 const LABEL = {
   in_progress: "in progress", waiting_input: "waiting for input", waiting_approval: "needs approval",
-  verification_pending: "verification pending", implemented: "implemented, unverified",
+  verification_pending: "not checked yet", implemented: "done, not checked yet",
 };
+// A page that nobody has agreed is nothing done, whatever the session is doing.
+function statusOf(t) { return t.approval?.status === "pending" && t.approval.seen ? "waiting_approval" : t.unagreed && ["implemented", "waiting_input"].includes(t.status) ? "to be agreed" : t.status; }
 // What the last check says of a criterion, for somebody who does not know AtipSpec.
-const PROVEN = { PASSED: "verified by a test", ACCEPTED: "checked by a person", FAILED: "failed", BLOCKED: "not proven", UNKNOWN: "not verified", SKIPPED: "left unchecked" };
+const PROVEN = { PASSED: "verified by a test", ACCEPTED: "accepted by a person", REVIEWED: "checked by the assistant", FAILED: "failed", BLOCKED: "not proven", UNKNOWN: "not verified", SKIPPED: "left unchecked" };
 const CLIENT = { claude: "Claude Code", codex: "Codex" };
 const OPEN = ["created", "ready", "in_progress", "waiting_input", "waiting_approval", "blocked", "implemented",
   "verification_pending", "verified", "failed", "interrupted"];
@@ -65,18 +72,15 @@ const HIGH = ["HIGH", "CRITICAL", "FORBIDDEN"];
 
 function badge(value, title) {
   const text = value === null || value === undefined ? "—" : String(value);
-  return el("span", { class: "badge " + (TONE[text] || ""), text: LABEL[text] || text, title });
+  return el("span", { class: "badge " + (TONE[text] || ""), text: tr(LABEL[text] || text), title });
 }
 function conf(value) { return el("span", { class: "conf " + (value || "UNKNOWN"), text: value || "UNKNOWN" }); }
 function short(id, n = 10) { return id ? String(id).slice(0, n) : "—"; }
 function ago(stamp) {
   const at = Date.parse(stamp || "");
-  if (!Number.isFinite(at)) return "unknown";
+  if (!Number.isFinite(at)) return tr("unknown");
   const s = Math.max(0, Math.round((Date.now() - at) / 1000));
-  if (s < 60) return s + "s ago";
-  if (s < 3600) return Math.round(s / 60) + "m ago";
-  if (s < 86400) return Math.round(s / 3600) + "h ago";
-  return Math.round(s / 86400) + "d ago";
+  return tr("{0} ago", s < 60 ? s + "s" : s < 3600 ? Math.round(s / 60) + "m" : s < 86400 ? Math.round(s / 3600) + "h" : Math.round(s / 86400) + "d");
 }
 function duration(from, to) {
   const a = Date.parse(from || ""), b = to ? Date.parse(to) : Date.now();
@@ -112,7 +116,7 @@ function table(headers, rows, { onSelect, selected, emptyText } = {}) {
 }
 function command(text) {
   return el("span", { class: "toolbar" }, el("code", { class: "cmd", text }),
-    el("button", { type: "button", class: "link", text: "Copy", "aria-label": "Copy: " + text, on: { click: () => navigator.clipboard?.writeText(text) } }));
+    el("button", { type: "button", class: "link", text: tr("Copy"), "aria-label": tr("Copy") + ": " + text, on: { click: () => navigator.clipboard?.writeText(text) } }));
 }
 function facts(pairs) { return el("dl", { class: "facts" }, pairs.filter(Boolean).map(([k, v]) => [el("dt", { text: k }), el("dd", {}, v ?? "—")])); }
 function meter(value, max, tone) {
@@ -155,7 +159,13 @@ function sessionState(agent) {
 }
 // The server gives the sentence and, apart, the command of the person: nothing is cut or built here.
 function step(next) {
-  return el("div", { class: "why wrap" }, next.text, next.command ? [" ", command(next.command)] : null);
+  return el("div", { class: "why wrap" }, tr(next.text), next.command ? [" ", command(next.command)] : null);
+}
+// What waits for a person, in a sentence, and where they answer it. A command only where there is no other way.
+const ANSWER = { chat: "Answer in the chat.", client: "Answer in your assistant.", terminal: "Answer in a terminal:" };
+function decision(next, where, asks) {
+  return [el("div", { class: "why wrap", text: asks || tr(next.text) }),
+    el("div", { class: "why wrap" }, tr(ANSWER[where] || ANSWER.chat), where === "terminal" && next.command ? [" ", command(next.command)] : null)];
 }
 function openTask(id) { state.task = id; go("flow"); }
 
@@ -180,77 +190,82 @@ function card(t, next, where, running, waiting) {
   return el("li", {}, el("button", { type: "button", class: "card", "data-key": "card-" + t.id, on: { click: e => showTask(t.id, e.currentTarget.dataset.key) } },
     el("span", { class: "request", text: t.title, title: t.goal }),
     el("span", { class: "meta", text: [where, CLIENT[t.provider] || t.provider].filter(Boolean).join(" · ") }),
-    waiting ? el("span", { class: "badge warn", text: "! Waiting for you" }) : null,
-    STOPPED[t.status] ? el("span", { class: "badge bad", text: STOPPED[t.status] }) : null,
-    running ? el("span", { class: "badge info running", text: "● Running" }) : null,
-    HIGH.includes(t.risk) ? el("span", { class: "badge bad", text: t.risk[0] + t.risk.slice(1).toLowerCase() + " risk" }) : null,
-    el("span", { class: "next", text: next[0]?.text || "Nothing left to do" })));
+    waiting ? el("span", { class: "badge warn", text: tr("! Waiting for you") }) : null,
+    STOPPED[t.status] ? el("span", { class: "badge bad", text: tr(STOPPED[t.status]) }) : null,
+    running ? el("span", { class: "badge info running", text: tr("● Running") }) : null,
+    // A risk is a warning while somebody has to decide on it. Then it is part of what happened: the page of the task keeps it.
+    HIGH.includes(t.risk) && t.approval?.status === "pending" ? el("span", { class: "badge bad", text: tr(t.risk[0] + t.risk.slice(1).toLowerCase() + " risk") }) : null,
+    el("span", { class: "next", text: tr(next[0]?.text || "Nothing left to do") })));
 }
 
 function board() {
-  const d = state.data, { columns, next, where, waiting, running, notes, blocks } = d.board;
+  const d = state.data, { columns, next, where, waiting, running, notes, blocks, answer = {}, asks = {} } = d.board;
   const byId = new Map(d.tasks.map(t => [t.id, t])), total = waiting.length + notes.length;
-  const attention = el("section", { class: "panel waiting", "aria-label": "Waiting for you" },
-    el("div", { class: "panel-head" }, el("h2", { text: `Waiting for you (${total})` })),
+  const attention = el("section", { class: "panel waiting", "aria-label": tr("Waiting for you") },
+    el("div", { class: "panel-head" }, el("h2", { text: tr("Waiting for you ({0})", total) })),
     total ? el("ul", { class: "attention" }, waiting.map(id => byId.get(id)).map(t => el("li", {},
-      badge(t.status),
+      badge(statusOf(t)),
       el("div", {}, el("button", { class: "link goal", type: "button", "data-key": "wait-" + t.id, text: t.title, on: { click: e => showTask(t.id, e.currentTarget.dataset.key) } }),
-        el("div", { class: "why wrap", text: t.approval?.status === "pending" ? t.approval.reason : t.reason }),
-        step(next[t.id][0])))),
+        decision(next[t.id][0], answer[t.id], asks[t.id])))),
       notes.map(n => el("li", {}, badge(n.status), el("div", {}, el("b", { text: n.kind }), el("div", { class: "why wrap", text: n.text })))))
-      : el("div", { class: "empty", text: "Nothing is waiting for you." }));
-  const blocked = blocks.length ? panel("Blocks finish", el("ul", { class: "detail" }, blocks.map(text => el("li", { class: "wrap", text })))) : null;
-  if (!columns.some(c => c.count)) return [total ? attention : null, blocked, panel("Tasks", !d.snapshot ? empty("Not indexed yet", "Run atipspec index") : empty("No tasks yet",
-    "Ask Claude Code or Codex for a change in this folder: the task appears here with its first edit. Not connected yet? Run atipspec init."))].filter(Boolean);
+      : el("div", { class: "empty", text: tr("Nothing is waiting for you.") }));
+  const blocked = blocks.length ? panel(tr("Blocks finish"), el("ul", { class: "detail" }, blocks.map(text => el("li", { class: "wrap", text })))) : null;
+  if (!columns.some(c => c.count)) return [total ? attention : null, blocked, panel(tr("Tasks"), !d.snapshot ? empty("Not indexed yet", "Run atipspec index") : empty(tr("No tasks yet"),
+    tr("Ask Claude Code or Codex for a change in this folder: the task appears here with its first edit. Not connected yet? Run atipspec init.")))].filter(Boolean);
   return [
     attention,
     blocked,
-    el("p", { class: "running-count", text: `${running.length} task${running.length === 1 ? "" : "s"} running now` }),
-    el("div", { class: "board" }, columns.map(c => el("section", { class: "column", "aria-label": `${STAGES[c.stage]}: ${c.count}` },
-      el("h2", {}, el("span", { class: "stage-name", text: STAGES[c.stage] }), " ", el("span", { class: "count", text: c.count })),
+    el("p", { class: "running-count", text: tr("{0} running now · {1} waiting for you", running.length, waiting.length) }),
+    el("div", { class: "board" }, columns.map(c => el("section", { class: "column", "aria-label": `${tr(STAGES[c.stage])}: ${c.count}` },
+      el("h2", {}, el("span", { class: "stage-name", text: tr(STAGES[c.stage]) }), " ", el("span", { class: "count", text: c.count })),
       el("ul", {}, c.tasks.map(id => card(byId.get(id), next[id], where[id], running.includes(id), waiting.includes(id)))),
-      c.count > c.tasks.length ? el("p", { class: "muted", text: `and ${c.count - c.tasks.length} older` }) : null))),
+      c.count > c.tasks.length ? el("p", { class: "muted", text: tr("and {0} older", c.count - c.tasks.length) }) : null))),
   ].filter(Boolean);
 }
 
 async function showTask(id, opener) {
   state.opened = opener || "card-" + id;
   const body = $("#drawer-body");
-  $("#drawer-title").textContent = (state.data?.tasks || []).find(t => t.id === id)?.title || "Task";
-  body.replaceChildren(empty("Loading the task…", ""));
+  $("#drawer-title").textContent = (state.data?.tasks || []).find(t => t.id === id)?.title || tr("Task");
+  body.replaceChildren(empty(tr("Loading the task…"), ""));
   $("#drawer").showModal();
   const t = await loadDetail(id);
-  if (t.error) { body.replaceChildren(empty("This task could not be read", t.error)); return; }
-  const section = (title, rows, none) => el("section", {}, el("h3", { text: title }),
-    rows.length ? el("ul", { class: "detail" }, rows.map(row => el("li", { class: "wrap" }, row))) : el("p", { class: "muted", text: none }));
+  if (t.error) { body.replaceChildren(empty(tr("This task could not be read"), t.error)); return; }
+  const section = (title, rows, none) => el("section", {}, el("h3", { text: tr(title) }),
+    rows.length ? el("ul", { class: "detail" }, rows.map(row => el("li", { class: "wrap" }, row))) : el("p", { class: "muted", text: tr(none) }));
   const checks = t.checks || [];
-  const accepted = checks.filter(c => c.status === "ACCEPTED");
+  const accepted = checks.filter(c => c.status === "ACCEPTED"), looked = checks.filter(c => c.status === "REVIEWED");
   const check = c => [badge(c.status), ` ${c.name}: ${c.detail || ""}`];
+  const criterion = c => [el("span", { class: "badge " + (c.result === "ACCEPTED" ? (c.unchecked ? TONE.UNKNOWN || "" : "ok") : TONE[c.result] || ""),
+    text: tr(c.result === "ACCEPTED" ? (c.unchecked ? "accepted without checking" : c.accepted ? "accepted by a person" : "checked by a person") : PROVEN[c.result] || "not checked yet") }), ` ${c.spec} ${c.id} ${c.text}`,
+    // In another language than English, what the assistant said of it: the rest is in the technical details.
+    (state.data?.language || "en") !== "en" ? c.how && el("div", { class: "muted", text: tr("As the assistant says: {0}", c.how) }) : c.note ? el("div", { class: "muted", text: c.note }) : null,
+    c.id && !(c.method === "manual" && ["ACCEPTED", "REVIEWED"].includes(c.result)) && el("div", { class: "muted", text: c.proof.length ? tr("Test: {0}", c.proof.join(", ")) : tr(c.method === "manual" ? "No test: somebody looks at it" : "Names no test") })];
   const kinds = [...new Set([...t.reviews_needed, ...Object.keys(t.reviews || {})])];
   const s = t.summary, ended = ["completed", "cancelled"].includes(t.status);
   $("#drawer-title").textContent = t.title;
   body.replaceChildren(...[
-    facts([["Objective", s.objective], ["Agent", s.agent + (!ended && s.seen ? ", last seen " + ago(s.seen) : "")],
-      ["Stage", STAGES[t.stage] || "Cancelled"], ["Status", badge(t.status)]]),
+    facts([[tr("Objective"), s.objective], [tr("Agent"), s.agent + (!ended && s.seen ? ", " + tr("last seen {0}", ago(s.seen)) : "")],
+      [tr("Stage"), tr(STAGES[t.stage] || "Cancelled")], [tr("Status"), badge(statusOf(t))]]),
     section(t.next.some(n => n.command) ? "Needs you" : "Next step", t.next.map(step), "Nothing left to do."),
-    t.approval?.status === "pending" && t.approval.brief ? el("pre", { class: "brief", text: t.approval.question || t.approval.brief }) : null,
+    t.approval?.status === "pending" && t.approval.brief ? el("pre", { class: "brief", text: t.asked || t.approval.question || t.approval.brief }) : null,
     section("Done", s.done, "Nothing yet."),
     section("Left", s.left, ended ? "Nothing." : "Nobody has said what is left."),
     section("Risks", s.risks, "None known."),
-    section("Criteria", t.criteria.map(c => [el("span", { class: "badge " + (c.result === "ACCEPTED" ? "ok" : TONE[c.result] || ""), text: PROVEN[c.result] || "not checked yet" }), ` ${c.spec} ${c.id} ${c.text}`,
-      c.note ? el("div", { class: "muted", text: c.note }) : null,
-      c.id && !(c.method === "manual" && c.result === "ACCEPTED") && el("div", { class: "muted", text: c.proof.length ? "Test: " + c.proof.join(", ") : c.method === "manual" ? "For a person to check" : "Names no test" })]),
-      "This task changed no specification."),
+    section("Criteria", t.criteria.filter(c => c.own).map(criterion), "This task changed no criterion."),
+    t.criteria.some(c => !c.own) ? el("details", {}, el("summary", { text: tr("Already in the page before this task ({0})", t.criteria.filter(c => !c.own).length) }),
+      el("ul", { class: "detail" }, t.criteria.filter(c => !c.own).map(c => el("li", { class: "wrap", text: `${c.spec} ${c.id} ${c.text}` })))) : null,
     section("Reviews", kinds.map(kind => {
       const r = (t.reviews || {})[kind];
-      return `${kind}: ${r ? r.result + (r.stale ? " (the work changed since)" : "") : "not reviewed"}` + (r?.findings?.length ? " · " + r.findings.join("; ") : "");
+      return (r ? `${tr(kind)}: ${tr(r.result)}${r.stale ? " " + tr("(the work changed since)") : ""}` : tr("{0}: not reviewed", tr(kind))) + (r?.findings?.length ? " · " + r.findings.join("; ") : "");
     }), "None needed or recorded."),
-    el("details", { class: "technical" }, el("summary", { text: "Technical details" }),
+    el("details", { class: "technical" }, el("summary", { text: tr("Technical details") }),
       facts([["Task", el("code", { text: t.id })], ["Request as recorded", t.goal], ["Session", el("code", { text: `${t.provider}:${t.session}` })],
         ["Evidence", t.evidence ? el("code", { text: t.evidence }) : "None"], ["Everything", el("code", { text: `atipspec task show ${short(t.id, 12)} --json` })]]),
       section("Checks passed", checks.filter(c => c.status === "PASSED").map(check), "None."),
       accepted.length ? section("Accepted by a person", accepted.map(check), "") : null,
-      section("Not verified", checks.filter(c => !["PASSED", "ACCEPTED"].includes(c.status)).map(check),
+      looked.length ? section("Checked by the assistant", looked.map(check), "") : null,
+      section("Not verified", checks.filter(c => !["PASSED", "ACCEPTED", "REVIEWED"].includes(c.status)).map(check),
         accepted.length ? "Nothing else." : checks.length ? "Every check passed." : "No check has run yet."),
       el("button", { type: "button", class: "link", text: "Open the execution flow", on: { click: () => { $("#drawer").close(); openTask(t.id); } } })),
   ].filter(Boolean));
@@ -259,7 +274,7 @@ async function showTask(id, opener) {
 function overview() {
   const d = state.data, all = d.tasks || [];
   const open = all.filter(t => OPEN.includes(t.status));
-  const approvals = all.filter(t => t.status === "waiting_approval");
+  const approvals = all.filter(t => d.board.waiting.includes(t.id));
   const unverified = all.filter(t => ["implemented", "verification_pending"].includes(t.status));
   const sessions = (d.agents || []).filter(a => sessionState(a) === "active");
   const completed = all.filter(t => t.status === "completed");
@@ -353,7 +368,7 @@ function flow() {
   const t = selectedTask(items);
   if (!t) return [panel("Tasks", empty("No tasks yet", "A task starts with the first edit a connected client makes, or with atipspec begin."))];
   const host = detailOf(t, detail => flowDetail(t, detail));
-  return [el("div", { class: "toolbar" }, taskPicker(items, render), badge(t.status), badge(t.risk), el("span", { class: "muted", text: `${t.mode} · ${t.provider}:${short(t.session, 12)} · ${t.turns || 0} turns` })),
+  return [el("div", { class: "toolbar" }, taskPicker(items, render), badge(statusOf(t)), badge(t.risk), el("span", { class: "muted", text: `${t.mode} · ${t.provider}:${short(t.session, 12)} · ${t.turns || 0} turns` })),
     host, panel("Concurrent work", gantt(items.slice(0, 30)), { hint: "Tasks overlapping in time; each row runs from creation to its last update." })];
 }
 
@@ -653,9 +668,9 @@ function quality() {
   for (const t of verified) for (const c of t.checks) counts[c.status] = (counts[c.status] || 0) + 1;
   const total = Object.values(counts).reduce((a, b) => a + b, 0);
   const completed = all.filter(t => t.status === "completed");
-  const distribution = el("div", { class: "bars" }, ["PASSED", "ACCEPTED", "FAILED", "BLOCKED", "SKIPPED", "UNKNOWN"].map(s => el("div", { class: "bar-row" },
+  const distribution = el("div", { class: "bars" }, ["PASSED", "ACCEPTED", "REVIEWED", "FAILED", "BLOCKED", "SKIPPED", "UNKNOWN"].map(s => el("div", { class: "bar-row" },
     badge(s), meter(counts[s] || 0, total || 1, TONE[s] === "ok" ? "ok" : TONE[s] === "bad" ? "bad" : "warn"), el("span", { class: "muted", text: `${counts[s] || 0} checks` }))));
-  const matrix = table(["Task", "Status", ...names], verified.slice(0, 40).map(t => ({ key: t.id, cells: [short(t.id), badge(t.status),
+  const matrix = table(["Task", "Status", ...names], verified.slice(0, 40).map(t => ({ key: t.id, cells: [short(t.id), badge(statusOf(t)),
     ...names.map(n => { const c = t.checks.find(x => x.name === n); return c ? el("span", { title: c.detail }, badge(c.status)) : el("span", { class: "faint", text: "·" }); })] })),
     { onSelect: openTask, emptyText: "No verification has run yet. Use atipspec finish with real test reports." });
   return [
@@ -716,7 +731,7 @@ function usage() {
       panel("Local resources", facts([["Index database", bytes(d.database_bytes)], ["State database", bytes(d.state_bytes)], ["Events retained", `${fmt(state.history.length)} (sequence ${fmt(d.sequence)})`],
         ["Files indexed", fmt(d.files)], ["Relations", fmt(d.relations)]]))),
     panel("Per task", table(["Task", "Client", "Phase", "Last signal", "Status", "Tools", "Retries", "Delegations", "Context (est.)", "Tokens (measured)", "Duration"],
-      (d.tasks || []).slice(0, 60).map(t => ({ key: t.id, cells: [short(t.id), t.provider, t.phase, ago(t.updated), badge(t.status), { num: true, node: fmt(t.usage?.tools) }, { num: true, node: fmt(t.usage?.retries) }, { num: true, node: fmt(t.usage?.delegations) },
+      (d.tasks || []).slice(0, 60).map(t => ({ key: t.id, cells: [short(t.id), t.provider, t.phase, ago(t.updated), badge(statusOf(t)), { num: true, node: fmt(t.usage?.tools) }, { num: true, node: fmt(t.usage?.retries) }, { num: true, node: fmt(t.usage?.delegations) },
         { num: true, node: fmt(t.usage?.estimated_tokens) }, { num: true, node: t.usage?.tokens === null || t.usage?.tokens === undefined ? "—" : fmt(t.usage.tokens) }, duration(t.created, WORKING.includes(t.status) ? null : t.updated)] })),
       { onSelect: openTask, emptyText: "No tasks" }), { flush: true }),
   ];
@@ -758,22 +773,27 @@ function nav() {
   const d = state.data || {}, all = d.tasks || [];
   const counts = {
     board: d.board && d.board.waiting.length + d.board.notes.length,
-    reviews: all.filter(t => t.status === "waiting_approval").length,
+    reviews: d.board?.waiting.length,
     quality: all.filter(t => ["implemented", "verification_pending", "failed"].includes(t.status)).length,
     activity: (d.agents || []).filter(a => sessionState(a) === "active").length,
   };
   const [first, ...rest] = Object.entries(VIEWS).map(([key, view]) => el("a", { href: "#" + key, "data-key": "nav-" + key, "aria-current": key === state.view ? "page" : null },
     svg("svg", { viewBox: "0 0 24 24", width: 16, height: 16, "aria-hidden": "true" }, svg("path", { d: view.icon, fill: "none", stroke: "currentColor", "stroke-width": 1.8, "stroke-linejoin": "round", "stroke-linecap": "round" })),
-    el("span", { class: "label", text: view.title }),
+    el("span", { class: "label", text: tr(view.title) }),
     counts[key] ? el("span", { class: "count" + (key === "reviews" || key === "board" ? " alert" : ""), text: counts[key] }) : null));
   $("#nav").replaceChildren(first, el("details", { open: state.advanced || state.view !== "board" },
-    el("summary", { text: "Advanced", "data-key": "nav-advanced", on: { click: e => { state.advanced = !e.currentTarget.parentNode.open; } } }), rest));
+    el("summary", { text: tr("Advanced"), "data-key": "nav-advanced", on: { click: e => { state.advanced = !e.currentTarget.parentNode.open; } } }), rest));
 }
 function render() {
   const view = VIEWS[state.view] || VIEWS.board;
   const active = document.activeElement?.dataset?.key;
-  $("#title").textContent = view.title;
-  $("#subtitle").textContent = view.subtitle;
+  document.documentElement.lang = state.data?.language || "en";
+  const live = $("#connection"), foot = $(".footnote");
+  if (live?.className === "pill live") live.textContent = tr("Live");
+  if (foot) foot.hidden = state.view === "board"; // the index and the events are for the technical views
+  $("#close").textContent = tr("Close");
+  $("#title").textContent = tr(view.title);
+  $("#subtitle").textContent = tr(view.subtitle);
   $("#filter").hidden = !view.filter;
   nav();
   if (!state.data) { $("#content").replaceChildren(empty("Waiting for the engine", "The page connects to the local event stream of this workspace.")); return; }
@@ -787,7 +807,7 @@ function render() {
 function connect() {
   const stream = new EventSource("/events");
   const label = $("#connection");
-  stream.onopen = () => { if (label.className === "pill lost") warn(""); label.className = "pill live"; label.textContent = "Live"; };
+  stream.onopen = () => { if (label.className === "pill lost") warn(""); label.className = "pill live"; label.textContent = tr("Live"); };
   stream.onerror = () => {
     warn("The local server is not answering: what you see may be out of date. If it was restarted, open the new address it printed.");
     label.className = "pill lost";

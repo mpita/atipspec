@@ -263,7 +263,6 @@ class Languages(Clients):
         cases = {
             "over 1 MB": (huge, huge.replace("== 3", "== 4")),
             "over 1 MB and new": (None, huge),
-            "over 1 MB and deleted": (huge, None),
         }
         for name, (before, after) in cases.items():
             with self.subTest(name):
@@ -272,6 +271,10 @@ class Languages(Clients):
                 self.assertEqual((check["status"], check["required"]), ("SKIPPED", False), check)
                 self.assertIn("tests/test_huge.py", check["detail"])
                 self.assertNotIn("test_small", check["detail"])
+        # What it held is not known, and that it is gone is.
+        deleted = self.strength({"tests/test_small.py": small, "tests/test_huge.py": huge}, {"tests/test_small.py": small + "\n", "tests/test_huge.py": None})
+        self.assertEqual((deleted["status"], deleted["required"]), ("BLOCKED", True), deleted)
+        self.assertEqual(deleted["detail"], "Possible weakening: file:root:tests/test_huge.py: test file deleted")
         weaker = self.strength({"tests/test_small.py": small, "tests/test_huge.py": huge},
                                {"tests/test_small.py": "def test_small():\n    pass\n", "tests/test_huge.py": huge.replace("== 3", "== 4")})
         self.assertEqual(weaker["status"], "BLOCKED", weaker)

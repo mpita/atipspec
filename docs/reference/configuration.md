@@ -101,6 +101,18 @@ Such a rule is about how a work ends, so it takes no `action` such as `deploy`.
 {"rules": [{"path": "src/payments/**", "level": "HIGH", "allow_untested": false}]}
 ```
 
+The level says when a person decides:
+
+| `level` | When |
+| --- | --- |
+| `HIGH` | at the end: the change is written, and they accept it with its tests |
+| `CRITICAL` | [before it is written](../decide/approve.md#before). At the end too, when something is left for them to decide |
+| `FORBIDDEN` | never: no client writes it |
+
+`factor` is what a change is about, wherever it is: `authentication`, `authorization`, `security`, `migration`, `infrastructure`, `dependencies` or `architecture`. A rule only raises what is asked; it lowers nothing.
+
+`evidence_days` says how long the pictures and reports of [what no test proves](../quality/tests.md#kept) are kept: 90 by default. A person can only ask for fewer, in `.atipspec/local.json`: `{"preferences": {"evidence_days": 30}}`.
+
 A value, a setting or a rule that this version does not know is an error: see [compatibility](compatibility.md). All of this
 belongs to the team configuration: `.atipspec/local.json` cannot change it.
 

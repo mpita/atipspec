@@ -291,8 +291,8 @@ class WhatACommandDoes(Projects):
                 self.assertEqual((self.files(), self.tasks()[0]["goal"]), ([["limits.cfg"]], "Tidy it"))
                 receipt = self.command("finish", key=self.tasks()[0]["id"])
                 self.assertEqual(
-                    (receipt["result"], receipt["execution"]["risk"]), ("failed", "MODERATE")
-                )  # it asks for a report
+                    (receipt["result"], receipt["execution"]["risk"]), ("failed", "LOW")
+                )  # it asks for a report, whatever the risk of what it changed
 
     def test_one_that_never_ended_is_answered_for_by_the_next_edit(self):
         self.opened()

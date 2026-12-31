@@ -22,7 +22,7 @@ from ..accept import contract_level
 from ..errors import AtipSpecError
 from ..legacy import CONFIG
 from ..project import resource_root
-from . import approvals, naming, specs, tracking
+from . import approvals, looked, naming, specs, tracking, words
 from .graph import search, walk
 from .monitor import read_view
 from .records import unseal
@@ -90,6 +90,37 @@ def _repo(ws, name):  # its folder: "root" says nothing to a person
     return (ws.root / ws.repos.get(name, {}).get("path", name)).resolve().name
 
 
+UNCHECKED, BEFORE = "Finished, with something left unchecked", "Finished. It was looked at before the last change"
+UNSEEN = "Finished. Accepted without checking"
+
+
+def _ended(task, earlier=(), since=()):
+    """What a work that ended still lacks: it is not all verified because nobody works on it. ``since``: what somebody looked at
+    after it ended, and is as it was then."""
+    if task.get("status") != "completed":
+        return []
+    checks = [((c.get("spec"), str(c.get("detail")).split(" ")[0]), c) for c in task.get("checks") or [] if c["name"] == "criterion"]
+    if any(c["status"] not in ("PASSED", "REVIEWED", "ACCEPTED") and ac not in since for ac, c in checks):
+        return [{"text": UNCHECKED, "command": None}]
+    by = {ac: specs.settled_by(c) for ac, c in checks if c["status"] in ("REVIEWED", "ACCEPTED")}
+    if any(who == "unchecked" and ac not in since for ac, who in by.items()):  # nobody looked: it is never told as looked at
+        return [{"text": UNSEEN, "command": None}]
+    return [{"text": BEFORE, "command": None}] if by.keys() & set(earlier) else []
+
+
+def _looked(db, ws, refs=None):
+    """The criteria that somebody looked at, by what was said of each one last: (those that changed since, those that did not).
+    Each one is of its page: another page has others with the same number."""
+    known = [((ref, ac), one["earlier"]) for ref, its in looked.held(db, ws, tracking.footprint(db), refs).items() for ac, one in its.items() if looked.seen(one)]
+    return {one for one, earlier in known if earlier}, {one for one, earlier in known if not earlier}
+
+
+def _only_acts(task):
+    """Whether what was asked is an action that waits for a permission, and no work: it changed nothing and specifies nothing."""
+    question = task.get("approval") or {}
+    return bool(question.get("status") == "pending" and question.get("command")) and not (task.get("changed") or task.get("files") or task.get("specs"))
+
+
 def _next(task):
     """The next step of a task for who looks at the page (a sentence and, apart, the command that is theirs to run) and
     whether nothing goes on without them. A task that cannot be read says so and takes nothing else away."""
@@ -99,6 +130,21 @@ def _next(task):
         return [{"text": s.say, "command": s.run} for s in found], any(s.waits for s in found)
     except Exception:  # noqa: BLE001 - whatever is wrong in its record
         return [{"text": UNREADABLE, "command": None}], False
+
+
+def _where(task):
+    question = task.get("approval") or {}
+    if question.get("status") != "pending":
+        return "chat" if task.get("chat") else "terminal" if _next(task)[0][0].get("command") else "chat"
+    return "chat" if question.get("via") == "chat" else "client" if question.get("via") == "client-prompt" or question.get("chat") else "terminal"
+
+
+def _asks(task, lang):
+    question = task.get("approval") or {}
+    if question.get("status") != "pending" or question.get("via") == "chat":
+        return None
+    first = words.question(approvals.question(question).split("\n")[0], lang)
+    return clean_text(first.replace(" " + words.say(approvals.CORRECT, lang), ""), 300)
 
 
 def _decided(db, ws, decision):
@@ -116,8 +162,9 @@ def _decided(db, ws, decision):
 def _board(db, ws, view):
     """The next step of each task, its stage, what waits for a person and what a live session works on."""
     staged = [t for t in view["tasks"] if t["stage"]]  # a cancelled one has none
-    steps = {t["id"]: _next(t) for t in staged}
-    waiting = [key for key, (_, waits) in steps.items() if waits]
+    earlier, since = _looked(db, ws)
+    steps = {t["id"]: (_ended(t, earlier, since), False) if t["status"] in tracking.TERMINAL else _next(t) for t in staged}
+    waiting, by_id_ = [key for key, (_, waits) in steps.items() if waits], {t["id"]: t for t in staged}
     # A session works while its turn is open, or once it changes something again after it ended one.
     by_id, live = {t["id"]: t for t in staged}, {}
     for agent in db.execute("""SELECT task_id,updated,(julianday(updated)-2440587.5)*86400 AS at,EXISTS(SELECT 1 FROM turns WHERE
@@ -128,7 +175,7 @@ def _board(db, ws, view):
             live[task["id"]] = agent["at"]  # the newest last
     running = [t["id"] for t in staged if t["id"] in live and t["id"] not in waiting
                and t["status"] not in tracking.TERMINAL and not tracking.paused(t)]
-    found = {stage: [t["id"] for t in staged if t["stage"] == stage] for stage in specs.STAGES}
+    found = {stage: [t["id"] for t in staged if t["stage"] == stage and not _only_acts(t)] for stage in specs.STAGES}
     conflicts = [i for i in view["issues"] if re.search(r": (conflicting |observed behavior differs|supersedes )", i)]
     return {
         "next": {key: found for key, (found, _) in steps.items()},
@@ -141,14 +188,21 @@ def _board(db, ws, view):
         "blocks": [clean_text(i, 300) for i in view["issues"] if i not in conflicts],
         "columns": [{"stage": k, "count": len(v), "tasks": v[:5] if k == "done" else v} for k, v in found.items()],
         "waiting": waiting,
+        # Where a person answers what waits for them. In a terminal it takes a command, and nowhere else.
+        "answer": {key: _where(by_id_[key]) for key in waiting},
+        # What they decide, in the words of its question. In the chat they have just read it: there the next step says it.
+        "asks": {key: _asks(by_id_[key], get(db, "language", "en")) for key in waiting},
         "running": running,
         # When the first of those sessions stops counting as alive: no event says so.
         "expires": min((live[key] + view["idle_seconds"] for key in running), default=None),
     }
 
 
-def _criteria(ws, task, seen=()):
-    """The criteria of the specifications of a task, the tests that prove each one and what the last check said."""
+def _criteria(ws, task, kept=None, db=None):
+    """The criteria of the specifications of a task, the tests that prove each one and what the last check said. ``kept``: the
+    task as it is recorded, that says what was in each page before: ``own`` are the criteria that this work added or changed."""
+    kept = kept or {}
+    seen, held = kept.get("_seen") or {}, looked.held(db, ws, tracking.footprint(db), set(task.get("specs") or {})) if db else {}
     found, checks = [], task.get("checks") or []
     # The CLI adds no row for a test not seen failing: "test first" says which.
     unseen = [pair for c in checks for pair in c.get("unseen") or []]
@@ -159,58 +213,87 @@ def _criteria(ws, task, seen=()):
         criteria, other = shape.get("criteria", {}), specs._mark(shape) != (task.get("written") or task["specs"]).get(ref)
         if not criteria:
             found.append({"spec": name, "id": "", "text": "No criteria to show: it was deleted or retired, or it cannot be read",
-                          "method": "", "proof": [], "result": "UNKNOWN", "note": ""})
+                          "method": "", "proof": [], "result": "UNKNOWN", "note": "", "own": True})
+        before = specs._terms(((kept.get("_specs") or {}).get(ref) or {}).get("spec") or {})
+        now = specs._terms(shape)
         for key, criterion in criteria.items():
             named = re.compile(re.escape(key) + r"(?![\w-])")
             check = {"detail": "The specification changed since this check"} if other and checks else next((c for c in checks if c["name"] == "criterion" and c.get("spec") == ref and named.match(c.get("detail") or "")),
                          {"status": "UNKNOWN", "detail": f"{key} passes, but was not seen failing first"} if [ref, key] in unseen else {})
-            if "status" not in check and not (seen or {}).get(ref, {}).get(key, {}).get("stale", True):
-                check = {"status": "ACCEPTED", "detail": f"{key} was checked by a person"}  # the next check records it
+            if "status" not in check and not (had := seen.get(ref, {}).get(key, {"stale": True})).get("stale"):
+                check = {"status": "REVIEWED" if had.get("by") == "assistant" else "ACCEPTED", "by": specs.said_by(had), "detail": specs._of(key, had, criterion["text"], had.get("how"))}  # the next check records it
+            said, last = str(check.get("detail") or ""), held.get(ref, {}).get(key)
+            later = bool(last) and looked.seen(last) and not last["earlier"]  # somebody looked at it after that, and it is as it was then
             found.append({"spec": name, "id": key, "text": clean_text(criterion["text"], 300), "method": criterion["method"],
                           "proof": [clean_text(t, 200) for t in criterion["tests"]], "result": check.get("status"),
-                          "note": "" if check.get("status") in ("PASSED", "ACCEPTED") else clean_text(check.get("detail") or "", 300)})
+                          "note": "" if check.get("status") == "PASSED" else clean_text(said.partition(" ")[2] if check.get("status") in ("ACCEPTED", "REVIEWED") else said, 300),
+                          "how": clean_text((seen.get(ref, {}).get(key) or {}).get("how") or "", 300) if check.get("status") in ("ACCEPTED", "REVIEWED") else "",
+                          "accepted": check.get("status") == "ACCEPTED" and specs.settled_by(check) in ("accepted", "unchecked"),
+                          "unchecked": check.get("status") == "ACCEPTED" and specs.settled_by(check) == "unchecked" and not later, "own": before.get(key) != now.get(key),
+                          **({"looked": {**{k: had[k] for k in ("by", "at", "earlier")}, "seen": looked.seen(had)}} if (had := held.get(ref, {}).get(key)) else {})})
     return found
 
 
 def _task(db, ws, key):
     task = tracking.show(db, key)
-    task.update(next=_next(task)[0], criteria=_criteria(ws, task, tracking.required_task(db, task["id"]).get("_seen") or {}),
+    task.update(next=_ended(task, *_looked(db, ws, set(task.get("specs") or {}))) if task["status"] in tracking.TERMINAL else _next(task)[0], criteria=_criteria(ws, task, tracking.required_task(db, task["id"]), db),
                 reviews_needed=specs.reviews(task))
     task["summary"] = _summary(db, ws, task)
+    if (question := task.get("approval") or {}).get("status") == "pending":
+        task["asked"] = words.question(approvals.question(question), get(db, "language", "en"))
     task["turn_log"] = tracking.turn_log(db, task["id"])
     task["events"] = events(db, after=0, limit=10000, task_id=task["id"])[-400:]
     return task
 
 
 CLIENT = {"claude": "Claude Code", "codex": "Codex"}
-CHECKED = {"PASSED": "verified by a test", "ACCEPTED": "checked by a person", "SKIPPED": "left unchecked"}
+CHECKED = {"PASSED": "verified by a test", "REVIEWED": "checked by the assistant", "ACCEPTED": "checked by a person", "SKIPPED": "left unchecked"}
 
 
 def _summary(db, ws, task):
     """What somebody who opens a task wants to know first, in sentences: what was asked, who works on it, what is done,
     what is left and what may go wrong. The rest of the page says where each thing comes from."""
-    criteria, ended = [c for c in task["criteria"] if c["id"]], task["status"] in tracking.TERMINAL
-    by = {state: [c["id"] for c in criteria if c["result"] == state] for state in CHECKED}
+    every, ended = [c for c in task["criteria"] if c["id"]], task["status"] in tracking.TERMINAL
+    criteria = [c for c in every if c["own"]]  # the rest of the page was there before, and is no work of this task
+    unseen = [c["id"] for c in criteria if c.get("unchecked")]  # a person took it as it was and nobody looked: it is told as that
+    by = {state: [c["id"] for c in criteria if c["result"] == state and not c.get("accepted")] for state in CHECKED}
+    told = [c["id"] for c in criteria if c.get("accepted") and not c.get("unchecked")]
     changed = [p.partition(":")[2].removeprefix("root:") for p in task.get("changed") or []]
     reviewed = [kind for kind, r in (task.get("reviews") or {}).items() if r["result"] == "passed" and not r.get("stale")]
-    done = [f"{len(found)} of {len(criteria)} criteria {CHECKED[state]}: {', '.join(found[:12])}{' and more' if len(found) > 12 else ''}"
+    lang = get(db, "language", "en")
+
+    def say(text, *given):
+        return words.say(text, lang, *given)
+
+    def some(names, most):
+        return ", ".join(names[:most]) + "…" * (len(names) > most)
+
+    done = [say("{0} of {1} criteria {2}: {3}", len(found), len(criteria), say(CHECKED[state]), some(found, 12))
             for state, found in by.items() if found and state != "SKIPPED"]
-    done += [f"{len(changed)} file{'s' * (len(changed) != 1)} changed: {', '.join(changed[:6])}{' and more' if len(changed) > 6 else ''}"] if changed else []
-    done += [f"The agent says that another agent reviewed {'its security' if kind == 'security' else 'it'}" for kind in reviewed]
+    done += [say("{0} of {1} criteria {2}: {3}", len(told), len(criteria), say("accepted by a person"), some(told, 12))] if told else []
+    done += [say("1 file changed: {0}", changed[0]) if len(changed) == 1 else say("{0} files changed: {1}", len(changed), some(changed, 6))] if changed else []
+    own = specs.alone(task)  # it is told as what it was: nobody else read it
+    done += [say(("The agent reviewed {0} itself: no new agent read it" if kind in own else "The agent says that another agent reviewed {0}").format(
+        "its security" if kind == "security" else "it")) for kind in reviewed]
+    done += [say("Authorized before it was written: {0}", ", ".join(c["authorized"])) for c in task.get("checks") or [] if c.get("authorized")]
     left = [] if ended else [clean_text(p, 600) for p in task.get("pending") or []] if task.get("pending_declared") else []
     open_ = [c["id"] for c in criteria if c["result"] not in CHECKED]
-    left += [f"{len(open_)} criteria not verified: {', '.join(open_[:12])}{' and more' if len(open_) > 12 else ''}"] if open_ else []
-    left += [f"Left unchecked: {', '.join(by['SKIPPED'])}"] if by["SKIPPED"] else []
-    left += [] if ended else [f"{'Security review' if kind == 'security' else 'Review'} by another agent"
+    left += [say("Accepted without checking: {0}", some(unseen, 12))] if unseen else []
+    left += [say("{0} criteria not verified: {1}", len(open_), some(open_, 12))] if open_ else []
+    left += [say("Left unchecked: {0}", ", ".join(by["SKIPPED"]))] if by["SKIPPED"] else []
+    earlier = [c["id"] for c in criteria if (c.get("looked") or {}).get("earlier") and c["looked"].get("seen")]
+    left += [say(specs.UNLOOKED)] if any(c["name"] == "look" for c in task.get("checks") or []) else []
+    left += [say("Looked at before the last change: {0}", some(earlier, 12))] if earlier else []
+    left += [] if ended else [say(f"{'Security review' if kind == 'security' else 'Review'} by another agent")
                               for kind in task["reviews_needed"] if kind not in reviewed]
     level, signs = task.get("risk"), {*(task.get("factors") or []), *(task.get("sensitive") or [])}
-    said = [means for sign, means in approvals.SAYS.items() if sign in signs]
-    risks = [f"{str(level).capitalize()} risk" + (f": it {', and '.join(said)}" if said else "")]
+    said = [say(means) for sign, means in approvals.SAYS.items() if sign in signs]
+    risks = [say(f"{str(level).capitalize()} risk") + (f": {say(', and ').join(said)}" if said else "")] if said or level in ("HIGH", "CRITICAL", "FORBIDDEN") else []
     for ref in task.get("specs") or {}:
         if page := specs.shape(ws, ref).get("page", {}).get("risks"):
             risks.append(clean_text(" ".join(page.split()), 600))
     row = db.execute("SELECT status,updated FROM agents WHERE provider=? AND session=?", (task.get("provider"), task.get("session"))).fetchone()
-    return {"objective": naming.objective(task), "agent": CLIENT.get(task.get("provider"), task.get("provider") or "Nobody"),
+    return {"objective": naming.objective(task), "agent": CLIENT.get(task.get("provider"), task.get("provider") or say("Nobody")),
             "seen": row["updated"] if row else None, "done": done, "left": left, "risks": risks}
 
 
@@ -265,6 +348,8 @@ def query(root, path, params):
                 view["tasks"] += map(listed, db.execute("""SELECT * FROM (SELECT * FROM tasks ORDER BY updated
                     DESC LIMIT -1 OFFSET ?) WHERE status NOT IN ('completed','cancelled')""", (len(view["tasks"]),)))
                 view["board"] = _board(db, ws, view)
+                view["language"] = get(db, "language", "en")
+                view["words"] = words.of(view["language"])
                 view["domains"] = records(
                     db, "SELECT id,title FROM nodes WHERE kind='domain' AND state='current' ORDER BY title LIMIT 200")
             return view

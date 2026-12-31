@@ -23,7 +23,7 @@ El riesgo dice quién decide. Lo que hay que probar [depende de lo que cambia](.
 
 ## Una especificación
 
-Además del riesgo, acuerdas una vez cada especificación nueva o cambiada. [Cómo](../work/specification.md).
+Además del riesgo, aceptas una vez cada especificación nueva o cambiada, en el chat. No tiene riesgo: todavía no se ha cambiado nada. [Ver cómo](../work/specification.md).
 
 ## Órdenes
 

@@ -46,6 +46,10 @@ Checked  criterion x2, JUnit
 
 The assistant fixes these. If the line says a person decides, decide in the chat or with `atipspec approve`.
 
+## «Write them with your editor» { #editor }
+
+A rule of the project asks you before some code is written, and that command did not say which files it writes. The assistant does it with its editor, and you are asked only if one of them is sensitive. See [authorize sensitive code](decide/approve.md#before).
+
 ## Changes nobody can explain
 
 A file was deleted while the task was open, or changed and is one that needs a person by what it is (access, infrastructure, a client's instructions), and no tool call of the assistant did it:
@@ -112,7 +116,7 @@ This is a very large project, just cloned or after an update that reads files in
 ## Something is of a later version { #later }
 
 ```text
-AtipSpec: error: .atipspec/workspace.json: The setting future is not known here: it may be of a later AtipSpec than this one (1.0.0rc1). If a teammate uses it, update yours: uv tool install --upgrade atipspec. If not, correct it. Nothing runs until then
+AtipSpec: error: .atipspec/workspace.json: The setting future is not known here: it may be of a later AtipSpec than this one (1.0.0rc2). If a teammate uses it, update yours: uv tool install --upgrade atipspec. If not, correct it. Nothing runs until then
 ```
 
 Update the program. See [compatibility](reference/compatibility.md).

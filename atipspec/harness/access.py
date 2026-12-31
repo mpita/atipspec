@@ -46,6 +46,7 @@ INERT = re.compile(
 # What a person looks at. The server decides who may do what, so here only a check that goes or an opening counts.
 # A template that runs on the server is not one of them, and neither is a page with code of the server in it.
 VIEWS = (".vue", ".svelte", ".jsx", ".tsx", ".html", ".htm")
+LOOKED = (*VIEWS, ".css", ".scss", ".sass", ".less")  # and what only says how it looks
 SERVER = re.compile(r"""['"]use server['"]|\bredirect\s*\(|\bgetServer(?:Session|SideProps)\b|\b(?:auth|cookies|headers|getSession|currentUser)\s*\(\s*\)""")
 DRAWS = re.compile(r"\bimport (?:SwiftUI|UIKit|AppKit)\b|\bandroidx\.compose\b|\bimport android\.(?:view|widget)\b|package:flutter/")
 SETTINGS = (".json", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".conf", ".properties", ".env")

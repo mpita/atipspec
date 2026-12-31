@@ -492,11 +492,7 @@ class Daily(Clients):
         self.assertTrue(self.run_tests(folder="identity-service"))
         self.review()
         self.review(security=True)
-        self.finish()
-        if self.current()["status"] == "waiting_approval":
-            self.assertIn("customer-service, frontend", self.current()["approval"]["brief"])
-            self.agent("approve", self.current()["id"][:12], yes=True)
-        code, text = self.finish()
+        code, text = self.finish()  # nobody is asked about the tests: what they held before the question about the page is known
         self.assertEqual(code, 0, text)
         self.assertIn("mem:roles is used by customer-service, frontend", text)
         self.assertEqual(self.current()["repositories"], ["identity-service"])  # nothing was changed in them
@@ -725,7 +721,7 @@ class Daily(Clients):
         second = self.edit("notes.py", CODE)  # what was allowed agrees nothing
         self.assertIn("+ AC-001", second)
         self.assertNotIn("CUT", second)
-        self.assertLess(second.index("Risk: LOW"), second.index("AC-001"))  # and nothing dangerous below them
+        self.assertNotIn("Risk:", second)  # nothing was changed yet: what it asks for has no risk
         self.assertNotRegex(second, "rm -rf|integrate|delete")
         self.assertEqual(self.decided(), ["approved"])
 
@@ -765,13 +761,19 @@ class Daily(Clients):
         self.review()
         self.review(security=True)
         self.assertIn("AC-001 is for a person to check", self.agent("finish", "--report", passing(self.root))[1])
-        said, asked = self.agent("approve")
+        said, asked = self.agent("approve")  # all that they decide at the end, in one question that names each thing
+        self.assertEqual((said, asked.split("\n")[0]), ("ask", "This change has HIGH risk, and no test can check part of this, and nobody says that "
+                                                        "they did. Do you accept it as it is now?"))
+        for part in ("AC-001", "AC-002", "1 access check removed"):
+            self.assertIn(part, asked)
+        said, asked = self.agent("approve", "--seen")
         self.assertEqual((said, asked.split("\n")[0]), ("ask", "Did you check this yourself, and is it as it says?"))
-        self.assertEqual(self.agent("approve", yes=True)[0], 0)
+        self.assertEqual(self.agent("approve", "--seen", yes=True)[0], 0)
         # To have looked at it is not to accept the change of access either.
         self.assertNotEqual(self.agent("finish", "--report", passing(self.root))[0], 0)
         self.assertEqual(self.current()["approval"]["action"], "integrate")
         self.assertIn("HIGH change", self.current()["approval"]["reason"])
+        self.assertNotIn("AC-001", self.current()["approval"]["question"])
 
     def test_the_first_finish_says_how_to_agree(self):
         """Also when the danger is of the change itself: first what is wanted, then the change."""
@@ -2017,7 +2019,7 @@ class Daily(Clients):
             kept = self.keep()
             code, text = self.cli_as(["task", "reopen", key], person=True)
             self.assertEqual((code, len(text.splitlines())), (0, 2), text)  # and says what it was
-            self.assertRegex(text.splitlines()[0], f"^Reopened +task {key[:12]}: Go on$")
+            self.assertRegex(text.splitlines()[0], f"^Reopened +task {key[:12]}: Changes in ")  # "Go on" names no work
             self.assertRegex(text.splitlines()[1].partition("Accepted    ")[2], accepted)
             self.back(kept)
             code, text = self.cli_as(["task", "reopen", key, "--json"], person=True)

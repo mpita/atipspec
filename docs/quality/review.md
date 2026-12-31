@@ -46,4 +46,4 @@ Accepted by a person without a review  security review
 
 ## What it does not prove
 
-The assistant says that another agent reviewed. AtipSpec checks which content was reviewed, not who did it.
+The assistant says that another agent reviewed. AtipSpec checks which content was reviewed, and whether the assistant started another agent after it prepared the review: not what that agent read. An agent that begins with the whole conversation is no other reader, and in Codex it begins so unless it is told otherwise. If it started none that counts, the review is told as its own (“the assistant reviewed it itself”), you see it in the summary, and it does not stand in for your look at the end of [sensitive code](../decide/approve.md#before). You are never asked to review the code yourself.

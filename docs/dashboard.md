@@ -22,7 +22,11 @@ atipspec monitor
 
 ## Read it
 
-First, what waits for you, with the command that answers it. Then one column per stage: Specification, Implementation, Review, Validation, Done. Each task has a name: the heading of the specification that it writes, or the first sentence of your request. Open a card to read what was asked, which assistant works on it, what is done, what is left, its risks and each criterion: verified by a test, checked by a person or not verified. IDs, checks and commands are under Technical details.
+First, what waits for you: what you decide, and where you answer. It is there only once you were asked, and it goes away as you answer. A command appears only when a terminal is the only way. Then one column per stage: Specification, Implementation, Review, Validation, Done. Each card says who is waited for: “Read the specification that is proposed”, “Implementing”, “Your assistant looks at it”. A high risk is a warning only while somebody has to decide on it; then it stays in the page of the task and in Advanced. A task that ended with something unchecked, accepted without anybody looking, or looked at before the last change, says so, and is not shown as all verified. An action that only waits for a permission, such as a push, is in what waits for you and not among the work.
+
+Each task has a name: the heading of the new specification that it writes, or what you asked for. A “yes” or a “go ahead” never names a task, and what you agreed in the chat before goes with it. Open a card to read what was asked, which assistant works on it, what is done, what is left, its risks and each criterion that it added or changed: verified by a test, checked by the assistant, accepted or checked by a person, or not verified. Those that were already in the page are apart. IDs, checks and commands are under Technical details.
+
+It speaks the language you write in: English, Spanish or Portuguese. Only which one is kept, never your text. The views under Advanced are in English.
 
 To give a task another name:
 

@@ -114,6 +114,9 @@ def register(commands):
     finish.add_argument("key", nargs="?", help=f"task or execution ID; {MEANT}")
     finish.add_argument("--report", action="append", dest="reports", default=[])
     finish.add_argument("--unchecked", action="store_true", help="end although nobody checked what is marked [manual]")
+    finish.add_argument("--checked", metavar="HOW", help="how you checked what is marked [manual]")
+    finish.add_argument("--evidence", action="append", default=[], metavar="FILE",
+                        help="a picture or a report of what you saw, in .atipspec/tmp/ (repeatable): it ends what the person left to you")
     finish.add_argument("--json", action="store_true", dest="as_json", help="the whole receipt instead of a summary")
     resume = sub.add_parser("resume", help="validate and resume an open task, a checkpoint or a handoff")
     resume.add_argument("key", nargs="?", help=f"task ID, checkpoint SHA-256 or handoff SHA-256; {MEANT}")
@@ -205,6 +208,9 @@ def register_shortcuts(commands, sub):
     titled = operation("title", "give a task the name that people read in every view", view="show")
     titled.add_argument("text", help="a few words about the work")
     titled.add_argument("key", nargs="?", help=f"task ID; {MEANT}")
+    looks = operation("looks", "keep who looks at what no test proves, as the person said once", view="message")
+    looks.add_argument("by", nargs="?", choices=("person", "assistant"), help="without it: who does now")
+    looks.add_argument("--with", dest="tool", metavar="WHAT", help="what the assistant looks with, such as a browser")
     doctor = operation("doctor", "check local setup, index and provider availability", view="doctor")
     connect = operation("connect", "configure one project integration", view="connection")
     connect.add_argument("name", choices=CLIENTS)
@@ -295,6 +301,11 @@ def run(args) -> int:
     if op in (*DECISIONS, "cancel"):
         # Recorded only for a person at a terminal; agents run without one (and hooks deny it).
         options["interactive"] = sys.stdin.isatty()
+    if op == "looks":
+        from .approvals import agent_marker
+
+        # What a person chose only they change: at their terminal, and not in a process that an assistant started.
+        options["person"] = sys.stdin.isatty() and not agent_marker()
 
     def document(source):
         return decode(sys.stdin.read() if source == "-" else read_regular(local(root, source)))
@@ -398,7 +409,7 @@ def run(args) -> int:
         return 2  # an assessment that is not plainly ready needs attention
     if op == "begin" and result["workflow"]["status"] not in ("ready", "isolation-required"):
         return 2  # HIGH work may start, prepared in isolation and reviewed before integration
-    if op in ("verify", "finish") and result["result"] not in ("passed", "discarded"):
+    if op in ("verify", "finish") and result["result"] not in ("passed", "discarded", "looked"):
         return 1 if result["result"] == "failed" else 2
     return 0
 

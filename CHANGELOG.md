@@ -1,5 +1,268 @@
 # Release history
 
+## 1.0.0rc2 — One question for each decision
+
+What the first real use of 1.0.0rc1 with Claude Code showed. A person asked for a feature, and answered nine times where three were enough;
+the code was written before the page was agreed; and one answer was recorded as something that they had not said. That
+conversation is now a test, with the same kind of commands, and so is the second one.
+
+**To update:** install it, and run `atipspec init` in each project (in a guided one of 0.3.1, `atipspec install --update`). The instructions of the assistant change.
+
+- **The page is agreed before the code, also when the assistant writes with scripts.** It was only asked for changes made with the editor, and
+  Claude Code prefers scripts in its auto mode. A script that hides which file it writes is seen when it ends, and nothing else is written until
+  you answer.
+- **You are asked what the work lacks, and not what somebody remembered to ask.** `atipspec approve` said that no decision waited while nobody had agreed the page:
+  nobody had asked yet, or the question was lost because the assistant copied a picture.
+- **One question for each decision, in your client.** The instructions told the assistant to ask in the chat first. All that you decide at the end is one
+  question.
+- **Who checked what no test proves is never mixed up.** The assistant says how it looked (`atipspec finish --checked "HOW"`), and that settles nothing; you
+  accept it, or you say that you looked yourself. Before, to accept it was recorded as if you had looked.
+- **Fewer false alarms.** Writing the page with a script is no dangerous action, the folder that Claude Code gives a session for its files can be read and cleaned, and to stop
+  a server of the session asks nobody.
+- **Tests adapted without losing anything ask nothing, also outside of Git.** What they held before was lost when AtipSpec asked something just before the change.
+- **A task is called by what you asked for.** A “yes”, a choice or the report of a subagent no longer names it, and none of them is kept as a request of yours.
+- **The monitor says who is waited for**, and counts only the criteria of that task.
+
+### What the second real use showed
+
+The same conversation again, with Claude Code and then with Codex: five answers instead of three, and a work that nobody could end. Its lines are tests too.
+
+- **You are shown the page, and never the script that writes it.** A script that wrote the page and read it on the same line was asked as something impossible to undo.
+  Before the question, the assistant says in the chat what the page asks for; and the question says how to change it: answer no, and write what you want.
+- **What you are told to approve in a terminal can be approved there.** With the automatic reviewer of Codex, the question was taken back when the response
+  ended, and the command answered that nothing was pending. Now it waits until you answer.
+- **An earlier criterion that now asks for more no longer blocks the work.** Its test passed already, so it could never be seen failing. The assistant is told, when you
+  agree the page, to make that test check what is new.
+- **Another topic gets a task of its own.** With something unfinished, the assistant is told what it is; if you ask for something else it tells you, pauses that and
+  does the other. In doubt, it asks you.
+- **You say once who looks at what no test proves.** You, or the assistant and with what (`atipspec looks`). Nobody opens a browser otherwise.
+- **To clean the temporary profile of a browser asks nothing.** It holds links to other folders, and `rm` does not follow them.
+- **A yes to a line that also ends the work is recorded.** It was kept as not answered.
+- Nobody is told that the work is not checked while the reviewer is still working, nor that a page changed during a pause when it did not.
+
+### What you decide is said in the chat
+
+The third real use, with Claude Code: three answers until the end of the feature, and windows of permission for things that are no permission. The conversation that the person expected is
+a test now, in both clients and in each permission mode.
+
+- **You accept a specification by answering in the chat.** It is shown there in normal sentences; “perfect, go ahead” accepts it, and anything else is a change. The same for
+  work with risk that is done, and to go on or to end without tests. Nobody runs `atipspec approve`, and no window asks about a command.
+- **Nobody else can say that yes.** AtipSpec looks at who wrote it, as Claude Code keeps it, and at whether they had just been shown all of it, as it is now. The report of an agent, a
+  scheduled message, another session or a yes to another question approve nothing. In Codex, which does not say who writes, there are more conditions and a [limit](docs/limits.md).
+- **The specification is saved after you accept it, and not before.** Until then it is a draft, `.atipspec/drafts/`, out of Git, and what you had accepted stays as it was. What the assistant writes
+  directly in the specification is moved there; what you write by hand, or Git brings, stays.
+- **What you leave to the assistant ends without asking you again.** It leaves a picture or a report (`atipspec finish --checked "HOW" --evidence FILE`), and it is kept as checked by the
+  assistant, never by you. It cannot give this to itself: it is part of the proposal that you accept.
+- **The assistant says which work it is before it changes anything**, also with a script. What you asked for afterwards is no longer kept with the paused work.
+- **A specification has no risk.** It said `MODERATE` when it was written with a script, and nothing had changed. What a change reaches, and what was not known before a command ran, are no longer called
+  risk. No check and no permission was taken away.
+- **The monitor says what you decide, where you answer and in your language**: English, Spanish or Portuguese. So do the windows of permission. Commands are in the technical details.
+- To type in a terminal or a window as if it were you (`tmux send-keys`, `osascript`) needs your permission: what you write in the chat decides now.
+- The source package has the data that its tests need, except those of the documentation.
+
+### Less in the way, and at the right moment
+
+The fourth real use, with Claude Code and with Codex: three windows about ordinary scripts, one question too many, and a `git add` that nobody could go past. Its lines are a test, with the ones of before.
+
+- **A command answers for what it does.** One that only reads the specification is not blamed for what another one of the same line writes, and a pattern of text is no path. `git add`, `git commit` and
+  `git restore --staged` of any file ask nothing: they change no file. To take work away still asks.
+- **The danger of a command does not stay with the work.** Once it ended, the risk is that of what it changed, with the editor or with a script. What a command wrote without saying it still needs a test.
+- **Sensitive code can be authorized before it is written.** A rule of the project with the level `CRITICAL`, for a path or for what it is about (`migration`, `authentication`…), asks before, in the chat in
+  Claude Code. With a specification it is one answer, and two decisions are kept. It never accepts the result. Before, a rule by path asked about any command, and one by factor was told only at the end.
+  [What it is worth with each client](docs/limits.md#before) is written down. **In a project with such a rule**, a command that does not say what it writes no longer runs.
+- **The end says all that you have to read**, so the question comes once, and an assistant with something left to look at does that first.
+- **What was looked at is kept**: a copy of the picture out of Git, for `evidence_days` (90), that any session sees. It says when it is older than the last change, and it can be added after a task ended.
+- **What a client shows you is short and in your language**, also in Codex when only your terminal can answer: it says so at once.
+- **The monitor warns of a risk only while you decide on it**, says when a finished task has something unchecked, and does not list a push as work. A request such as “now set a limit” is called by the requirement that it changed.
+
+### What Codex does when it is the real one
+
+The fifth real use: good with Claude Code, and not with Codex. Its two sessions are a test, with the same slips.
+
+- **A yes to delete a file is about that file.** The question named every file of the work, and so did the permission: another one could be deleted with it. In both clients.
+- **You are not asked for a deletion that nobody needs.** Codex deletes a file to write it again. It is told first that it can change it; if it insists, you are asked, with how to say yes and how to say no. For what is only answered in
+  your terminal, you are told once that a yes in the chat does not count.
+- **A yes to a specification is no longer lost.** A draft called `QUEUE.md` is the one of `queue.md`. What a specification lacks is told to the assistant as it writes it, and nobody is asked for a yes that cannot be kept.
+- **A note after the end opens no work.** What an editor writes in `.atipspec/tmp/` is nobody's work, as with a command. A file that Git ignores no longer stops the rest of a work.
+- **What belongs to another work stays there**: what was seen in the browser is not said again in the next proposal, and what nobody looked at before is only in the advanced view.
+- **What Codex writes in the specification is a draft until you accept it**, as with Claude Code. A patch wrote it in its place, and a no did not take it back. An accepted specification does not go away with a move either.
+- **To give a file another name is no deletion.** With the same content, `finish` no longer asks who authorized it. A deletion goes in a patch of its own, so your yes lets nothing else through.
+- **After your yes to the settings of the assistant, the rest of the work goes on.** Each new change of those settings is asked.
+- **Refusals are in your language**, all of them, also after a short request such as “delete that file”.
+
+### Where you are, you answer
+
+The seventh real use. With Claude Code it went as it was meant to: one yes for each work, no question at the end after the sensitive code was
+authorized, and what was already so settled without asking and without touching the code. With Codex it did not: to authorize sensitive code and to push
+sent the person to their terminal, in the middle of a conversation that was in the chat.
+
+- **In Codex, your yes in the chat is also for sensitive code, for a push and for deleting files that are each named.** Until now it was for the
+  specification and the result. It counts for a question that you were shown whole and for what it names, and the assistant can never answer it. **This lowers a guarantee, and it is told as that**:
+  Codex does not say who wrote a message, so the record says “the chat of Codex, that does not say who writes”, and not that it was you. Claude Code does
+  not change, nor does a Codex that asks you itself. A push that rewrites or deletes what is there, a line that does more than push or delete what it
+  names and every other action are still answered in your terminal, which takes any other yes too. Such a line is plain words and
+  nothing that a shell reads in its own way, and a yes to a deletion is for those files as they were, once.
+- **A task is not begun by hand in a session that is followed.** An assistant found `atipspec begin` in the help and opened a second task, with a risk
+  that it said itself. The command refuses it there, however it is called, with what to do.
+- **A yes with words that only confirm is a yes**: “sí, todo comprobado”. What is kept of it is what the question asked, and no more: to whether you
+  accept the work, it is not a check of yours.
+- **A review is told as what it was.** When the assistant started no other agent after it prepared the review, it is kept as its own, you read it in
+  the summary, and it does not stand in for your look at the end of sensitive code. You are never asked to review the code.
+- **What you have to look at comes with its words at the first time**, so that the assistant does not say it in its own and show it twice.
+- The line that sends you to a terminal says that it is another window: inside the assistant, a command that you type is the assistant's.
+- **The settings of Git that change what a push sends, or where, are asked before they are written**, as the address of a remote already was: what
+  a remote pushes and to where, the rewriting of addresses, `push.default` and a few more. With them set, a line that read `git push origin` rewrote a
+  branch and deleted another one. A line of `git config` is a line that writes unless to read is the first thing it says: `--get` further on may be
+  the value of another option, and an empty value is a value. The ordinary ones (`user.name`, `push.autoSetupRemote`) and `git push -u` ask nobody,
+  as before.
+
+### What is shown is what was decided
+
+The sixth real use. The authorization before the code worked with both clients: the sensitive file was not touched before the yes. What was around each
+decision did not. Its sessions are a test, and so are six rules that hold in both clients and at each moment: what is shown is what is recorded, no yes
+is lost, what you chose only you change, nothing is asked whose answer changes nothing, sensitive code does not change before it is authorized, and the
+assistant grants itself nothing.
+
+- **Accepted is never told as looked at.** The board, `finish`, `task show` and `impact` said “looked at” of what you had only accepted. One place
+  says now who settled each criterion that no test proves, and all of them read it: checked by you, by the assistant, accepted as the assistant says, or
+  accepted without anybody looking.
+- **What you chose only you change.** An assistant changed who looks at what no test proves, by itself. It can give the look back to you; anything else
+  that it keeps is a proposal, which the next specification shows as a change of what you chose, or which you make yourself in your terminal. What it looks
+  with is a name, and not a sentence.
+- **A yes is not lost when the response had already gone on.** How a response ends is judged with a count of its own, and no longer with what the
+  client says of other notices. A response that ends with a question of AtipSpec is one that your yes can answer, or it is corrected before you read it.
+  When that is not possible you are told then, and again when you answer.
+- **A criterion that was already so asks nothing.** The code cannot make its test fail first. When that test passed before the code, in the run in
+  which the new tests failed, nobody is asked to do without it: the assistant is told to see it fail by itself, expecting the opposite and without
+  touching the code, and whoever reviews the change is given the list. The report of the tests is asked for when you accept the specification.
+- **After you authorized sensitive code, you are not asked to accept it again when all of it is checked**: tests, review, security review, and what
+  no test proves looked at by who you chose. The record says that it was authorized before, and never that the result was accepted. You are still asked if
+  something is left to check, if a program wrote that code, if AtipSpec finds a risk by itself or if the rule is `HIGH`; and that question says what you
+  decide. **This changes when a `CRITICAL` rule asks you**: before, also at the end.
+- **In Codex the proposal says that your yes authorizes the sensitive code too**, and both decisions are kept. What you read in your terminal, for what is
+  still answered there, is in your language, and it shows you first what the chat did not show whole, with the code that your yes authorizes. Code that
+  was written already when you authorized it is still accepted at its end.
+- **The same proposal is the same however it is written**: with its paths as code, with other quotes, brackets or marks. A sign that may change what
+  it says, as a minus before a number or a comparison, still counts.
+- **Smaller things.** What `atipspec looks` answers is in your language. The notice of unchecked work waits for each agent that still works, by its name. A task is
+  not named “I want that…” when the specification says what it adds. A draft written by a script that names it on its line is read as one. The instructions
+  prefer the tool of the client that asks with options.
+
+### What the assistant is told, and when
+
+The seventh real use, with Codex. The yes in the chat worked for each decision. What the assistant was told around them was wrong, came late, or was not there.
+
+- **A reviewer that Codex starts is seen.** Codex gives that tool a name with the group before it (`collaborationspawn_agent`), and it was not known: the work was told as
+  reviewed by who wrote it, and sensitive code was asked about once more at its end. An agent that begins with the whole conversation is no other
+  reader. In Codex that is how it begins unless `fork_turns` is `none`, and the packet of the review says so.
+- **`finish` says what was done without**: that no other agent read the change, and that nobody looked at a page that changed.
+- **A proposal that changes a page says when nobody is to look at it.** It is one line and no question: you can answer that you will, or that the assistant should.
+- **You can say no after a yes.** “No, leave it”, before the assistant ends its response to your yes and with nothing else changed: AtipSpec puts the specification back as it was and takes away what you authorized with
+  it, as it saves it with your yes. Only your words do it, and the assistant has no command for it. In any other case what goes is shown to you as
+  “No longer asked for”: before, a removal had the same lines as the proposal that you had accepted.
+- **“No, leave it” to a proposal takes it out and closes the work.** The eighth real use, with Codex: no code changed, but the work stayed open, the assistant
+  tried two commands that are not for that and told the person that it was theirs to close. With other words, what the assistant runs says how it ends.
+- **A work is called as you asked for it**, and not as you answered a doubt of the assistant about it.
+- **A specification that says again what it said is no change.** `finish` told a work of which nothing was left as done.
+- **A draft with the name of another one says where it goes.** The instructions gave a real name as the example, and it was copied.
+- **The board says “Accepted, and nothing written yet”** of a work that stopped there, and not that a review is missing.
+
+### A command says the same, however it is written
+
+A review of how a command is read found old gaps: lines that ran without a question because of the way they were written. They are closed, and
+nothing that asked before asks less. The lines are in `tests/shell_lines/`.
+
+- **An option of `git` itself no longer hides what it does.** `git --attr-source HEAD push --force origin main` ran without a question, because that
+  option takes a value and it was read as the subcommand. All the options of `git` that take one are known now, and one that AtipSpec does not know
+  asks.
+- **A command after a `#` that is no comment is seen.** For a shell a `#` starts a comment only at the start of a word: `true \ # ; git push --force`
+  runs the push. A `#` is a comment for sure at the start of a line or after a space or a tab. Anywhere else, and within a `${…}`, a `((…))` or a
+  pattern in parentheses that is still open, or after `=~`, the line is judged both ways, and the worst one counts; such a line takes about
+  twice as long to read. A comment at the start of a line or after a space asks nothing, whatever it says.
+- **The code of an interpreter is read in more ways to start it**: with options before it (`python3 -O -c …`, `node -r m -e …`, `bash +e -c …`), glued
+  to its option (`python3 -c"…"`), given to a module (`python3 -m timeit …`) or through a program that starts it (`uv run -- python -c …`,
+  `flock x python3 -c …`, an image called `python`). What it deletes or brings asks, and code that loads this program is refused, as before for
+  the usual form. `uv run`, `poetry run` and `pipenv run` with options that are not known here are read for what they start: `uv run -- rm -rf src` asks.
+- **The settings of Git that are asked before they are written, in more ways**: through an alias made on the same line (`git -c alias.c=config c …`),
+  given with `-c` to a fetch, with an editor (`git config -e`), and with a name that the shell spells out of `{a,b}`. The remote of a branch
+  (`branch.NAME.remote`) and what it merges are among them now. The editor of Git set with `EDITOR=` or `VISUAL=` on the line is read as a command.
+- **What asks now and did not**: `git config branch.NAME.remote …` and `branch.NAME.merge …`, `git config -e`, the address of a remote or what it brings given with `-c` to
+  `git fetch` (`git -c remote.origin.url=… fetch origin`), an option of `git` that is not known, and what is said to a module of Python, which is read as code:
+  `python3 -m pydoc shutil.rmtree` asks, and `python3 -m pydoc atipspec.harness.…` is refused. A `#` right after `;`, `|`, `&` or a parenthesis is
+  judged both ways too, and so is a comment inside a third line of those, which asks. To read a setting asks nobody.
+- **What is still not seen** is in the [reference](docs/reference/cli.md): a setting whose name the line does not say whole (`git config "$K" …`),
+  code given to an interpreter through `bundle exec` or `npm exec`, and a shell that is told not to read comments. It avoids accidents; it is no
+  security boundary.
+
+### A draft is a copy, and a doubt is a doubt
+
+The ninth real use, with Codex. To say no to a proposal worked each time. One proposal left out twelve criteria that nobody had asked to take out, and AtipSpec gave
+them to the assistant as lines to show.
+
+- **A draft that leaves out what you had accepted is not shown before the assistant looks at it again.** Criteria, a part of the page with nothing in it, or the tests and the
+  code that a criterion named: it is told which ones, once, and puts them back unless you asked for that. You are asked nothing more.
+- **What Codex asks with its own tool is a doubt, however its message ends**: the work is called as what you asked for, and your request and your answer go with it. So it is when
+  you choose an answer with the keys, which arrives in another form. An answer chosen there accepts no proposal.
+- **What your editor or the application writes before your words is not your request**, and never names a work. A yes with something before it is no yes, as until now, and you are told so.
+- To ask you something, to wait or to know the time is no change of the project, also in Codex.
+- A requirement with another title is told as that, with the title that it had, and not as one that is gone.
+
+### What they accepted changes only with their yes, whatever a draft does with it
+
+The tenth real use, with Codex and Claude Code. What was asked was asked well, and two things were not asked. The ways to change a specification are a test now, 18 of
+them, in both clients, with and without a commit.
+
+- **To go back to the last commit is a change of what you accepted.** A specification that you had accepted and not committed lost a rule with nobody asked: the draft said again what Git
+  has, and that was taken for nothing. Any draft is compared now with what you accepted.
+- **A criterion with a number that is written already is seen.** The second one hid the first: the assistant was told nothing, and the end of the work could save it.
+- **Another name for the specification is shown before it is saved.**
+- **A yes is for once.** What you accepted, and is not there any more, is shown again when somebody proposes it again.
+- **What was written for a proposal that you do not want is undone.** After a “no”, a test of it stayed, failed, and the work was told as done.
+- **A question about sensitive code is not lost because the assistant ran its tests meanwhile.** It was told to ask you, and then that nothing waited for you.
+- **The assistant is told where sensitive code is authorized**: in the proposal, or when it edits. It looked for a command, was refused, and asked you in its own words, so you answered twice.
+- To write a draft with what a commit has (`git show HEAD:… > …`) asks nobody.
+
+### One yes for a rule that goes, and a no that is heard
+
+The eleventh real use, with Codex and Claude Code.
+
+- **The test of a rule that you change or take out goes with the same yes.** The proposal names it, and the end of the work does not ask you again. It is for that test alone: any other one
+  that disappears or checks less is asked as before, and so is that one when another criterion uses it, or when you had not been shown its name.
+- **After your “no”, Claude Code undoes the test that it had written for that.** There it is known who wrote a message only when the response ends, and that notice was lost: you were asked
+  whether to take it out.
+
+### What changes after a command of AtipSpec is seen, and a test file does not go in silence
+
+The twelfth real use, with Codex and Claude Code.
+
+- **A change made in the same line as a command of AtipSpec is seen.** The assistant noted a finding of the review and corrected it in one line. That change was of nobody: the reviewers did not
+  have it, and the work could end.
+- **Deleting a whole test file is always asked, once.** It was not when the work had changed something else before. You are not asked when you had let it go, or when it has another name and the same
+  content: both were asked before, some twice. When its tests are spread over other files, you are asked once.
+- **The proposal names the test that goes also when the assistant took it out first**, and when the new test has a name that is a piece of another one. You were asked again at the end.
+- What you changed during a pause is not taken for a change of the assistant when it resumes the work in the same line in which it changes something.
+
+### A yes to delete a file is given once
+
+The thirteenth real use, with Codex and Claude Code.
+
+- **Who let a file go is not asked for it again.** Codex asked with a patch, got the yes in the chat and deleted the file with `rm`: AtipSpec did not see that it was the same thing, and asked again when the work ended.
+  Your yes is for that file as you read it, once, however it is deleted. If it changed since, or you wrote a no before it went, you are asked. When a test file goes, the tests that the work leaves have to be run.
+- **`node --check` opens no window.** It reads the syntax of a file and runs nothing. With `--import`, `--require` or a variable that loads code, it is asked as before.
+
+### You can ask before you answer
+
+The fourteenth real use, with Codex and Claude Code.
+
+- **A question of yours does not take the decision away.** Somebody asked which file would go before they said yes. Nobody could say yes after that, the assistant was sent to end the work, and it ended with the file
+  there. Now it answers you, says again in one line what is done with your yes, and asks the same. It is so for what is stopped until you decide: to delete, to push and sensitive code. If you want another thing (“only one
+  of them”, “to another branch”), it tries that one, and you are asked that.
+- **More ways to say no are heard**: “never”, “keep it”, “nunca”, “guárdalo”, “melhor manter”, when that is the message. After a yes, they take it back while the file is still there.
+- **What you decide is shown together, the first time.** In Spanish and Portuguese the assistant was told to “show it whole” with only the line that was missing: it pasted a file, and then showed each line alone. It is
+  given every line now, also when the work ends, and files have the name that you know. When you look at something yourself and a test went too, the end of the work says the right question.
+- **To check the syntax of many files opens no window**, when what names them only lists files: `find`, `git ls-files`, `git diff --name-only`, `rg --files`, or `ls` with a pattern.
+  Several of them together too, as in “those that have changed and the new ones”: `{ git diff --name-only; git ls-files --others; } | …`.
+
 ## 1.0.0rc1 — Ready to evolve
 
 Candidate of the first stable version. It fixes what stood between daily work and a promise of

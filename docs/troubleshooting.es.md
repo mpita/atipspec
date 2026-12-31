@@ -46,6 +46,10 @@ Checked  criterion x2, JUnit
 
 Esto lo arregla el asistente. Si la línea dice que decide una persona, decide en el chat o con `atipspec approve`.
 
+## «Escríbelos con el editor» { #editor }
+
+Una regla del proyecto te pregunta antes de escribir cierto código, y esa orden no decía qué archivos escribe. El asistente lo hace con su editor, y solo se te pregunta si alguno es sensible. Ver [autorizar código sensible](decide/approve.md#before).
+
 ## Cambios que nadie explica
 
 Con la tarea abierta se borró un archivo, o cambió uno que necesita a una persona por lo que es (acceso, infraestructura, instrucciones de un cliente), y no lo hizo ninguna llamada del asistente:
@@ -112,7 +116,7 @@ Es un proyecto muy grande, recién clonado o tras una actualización que lee los
 ## Algo es de una versión posterior { #later }
 
 ```text
-AtipSpec: error: .atipspec/workspace.json: The setting future is not known here: it may be of a later AtipSpec than this one (1.0.0rc1). If a teammate uses it, update yours: uv tool install --upgrade atipspec. If not, correct it. Nothing runs until then
+AtipSpec: error: .atipspec/workspace.json: The setting future is not known here: it may be of a later AtipSpec than this one (1.0.0rc2). If a teammate uses it, update yours: uv tool install --upgrade atipspec. If not, correct it. Nothing runs until then
 ```
 
 Actualiza el programa. Ver [compatibilidad](reference/compatibility.md).

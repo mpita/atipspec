@@ -3,28 +3,32 @@
 Você pode pedir outra coisa com uma funcionalidade pela metade.
 
 <div class="chat">
-<p class="you"><b>Você</b> Aproveite e mude o título do readme.</p>
-<p class="tool"><b>AtipSpec pergunta</b> Isto é à parte da busca, que não terminou?</p>
-<p class="you"><b>Você</b> Sim.</p>
+<p class="you"><b>Você</b> O botão de reiniciar se confunde com o outro. Deixe-o mais discreto.</p>
+<p class="ai"><b>Assistente</b> A busca fica aberta: falta escrever o código dela. Faço antes o botão.</p>
 </div>
 
-O assistente primeiro pausa a funcionalidade. Então, se o AtipSpec não sabe se o trabalho novo faz parte dela, o seu cliente pergunta. Se nada foi pausado e você já tinha concordado com a página, a mudança entra na mesma tarefa sem pergunta.
+O assistente diz de que trabalho se trata **antes de mudar qualquer coisa**:
 
-```text
-Before going on: is this apart from .atipspec/specs/search.md, which is not finished?
-Proposed: edit on README.md
-Risk: LOW
-Yes: it has nothing to do with that. It goes on by itself, and that waits as it is.
-No: it is part of that. Go on there: atipspec resume 7fa46d70577b
-```
+- **É outra coisa.** Ele diz o que fica aberto e o que falta, pausa e faz a outra como uma tarefa própria, no mesmo chat. Ninguém pergunta a você.
+- **É o mesmo.** Continua ali.
+- **Não sabe**, ou o novo toca nos arquivos do que está pausado. Pergunta a você no chat, e não muda nada até você responder.
 
-## As suas duas respostas
+Se não diz qual, o AtipSpec para a primeira mudança dele, também a que faz com um script, e pergunta a ele. Só o assistente pode reconhecer outro assunto, por isso alguma vez pode não perceber. Então a mudança entra na tarefa aberta.
 
-Diga sim e o trabalho novo segue sozinho. Para dizer não, recuse a pergunta e peça ao assistente para continuar lá; ele executa:
+O que foi pedido, aceito e testado do trabalho pausado é conservado, e o que você pediu depois não se mistura com ele. Para continuar, diga no chat; o assistente roda:
 
 ```bash
 atipspec resume 7fa46d70577b
 ```
+
+## Em outra sessão
+
+Uma sessão nova que toca em algo pela metade não consegue saber se faz parte dele. Pergunta a você antes da mudança:
+
+<div class="chat">
+<p class="ai"><b>Assistente</b> Isto toca na busca, que está pela metade. Isto é à parte do que não está terminado?</p>
+<p class="you"><b>Você</b> Sim.</p>
+</div>
 
 ## Não é esquecido
 

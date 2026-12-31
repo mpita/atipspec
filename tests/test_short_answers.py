@@ -896,8 +896,7 @@ class WhatEachTextSays(daily.Daily):
         text = self.edit("tests/test_notes.py", daily.TESTS)
         task = self.tasks()[0]
         self.assertEqual(text.splitlines(), [
-            "Do you agree the specification before the code is written?",
-            "Risk: LOW",
+            "Do you agree the specification before the code is written? To change it: answer no, and write in the chat what you want.",
             f"Specification: {daily.SPEC} (new, 2 criteria)",
             "  + AC-001: search returns the notes that contain the text (REQ-001: Search)",
             "  + AC-002: an empty text returns nothing (REQ-001)",
@@ -920,7 +919,7 @@ class WhatEachTextSays(daily.Daily):
         key = self.tasks()[0]["id"][:12]
         asked = self.asked(f"atipspec approve --no-tdd {key}")
         self.assertEqual(asked[0], "Do you agree the specification before the code is written, and to go on in this task without tests "
-                                   "that fail first (each criterion still needs one that passes)?")
+                                   "that fail first (each criterion still needs one that passes)? To change it: answer no, and write in the chat what you want.")
 
     def test_a_question_says_first_what_the_command_does(self):
         self.prompt("Tidy it")
@@ -946,7 +945,7 @@ class WhatEachTextSays(daily.Daily):
         text = self.said("Bash", {"command": "rm -rf docs"}, "codex-1", "codex")
         key = self.tasks()[0]["id"]
         self.assertTrue(text.startswith("This deletes files or unsaved work. Do you allow it?\n"), text)
-        self.assertIn("\nShow this to the person and wait for their answer (authorization-required). ", text)
+        self.assertIn("\nA person decides this (authorization-required). ", text)
         self.assertIn(f": atipspec approve {key[:12]}\n", text)
         self.assertNotIn(key, text)
         self.assertLess(len(text), 760)

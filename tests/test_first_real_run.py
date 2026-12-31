@@ -200,20 +200,21 @@ class WhatOnlyAPersonSees(Run):
                 reply = self.hook("PreToolUse", *at, **call)
                 shown = str(reply)
                 self.assertNotIn("'deny'", shown)
-                for part in ("Did you check this yourself", "AC-003: the list is easy to read on a phone"):
+                for part in ("nobody says that they did. Do you accept it as it is now?", "AC-003: the list is easy to read on a phone"):
                     self.assertIn(part, shown)
                 self.assertNotIn("AC-001", shown)
                 _, text = self.cli_as(["approve", self.key()[:12]], *at)
                 self.hook("PostToolUse", *at, **call, tool_response=text)
                 code, text = self.finish(*at)
                 self.assertEqual(code, 0, text)
-                self.assertIn("Checked by a person  AC-003", text)
+                self.assertIn("Accepted by a person, no test proves it  AC-003", text)
+                self.assertNotIn("Checked by a person", text)  # they were never asked whether they looked
                 task = self.command("show", key=self.key())
                 self.assertEqual({c["detail"][:6]: c["status"] for c in task["checks"] if c["name"] == "criterion"},
                                  {"AC-001": "PASSED", "AC-002": "PASSED", "AC-003": "ACCEPTED"})
-                (found,) = [a for a in self.command("approvals") if a["about"].startswith("checked")]
+                (found,) = [a for a in self.command("approvals") if a["about"].startswith("accepted")]
                 self.assertEqual((found["about"], found["approver"], found["decision"]),
-                                 (f"checked {SPEC} (AC-003)", "client permission prompt", "approved"))
+                                 (f"accepted without a test {SPEC} (AC-003)", "client permission prompt", "approved"))
 
     def accepted(self):
         self.assertEqual(self.said("approve", "--seen", yes=True).count("person's answer"), 1)
@@ -293,16 +294,19 @@ class FewerQuestions(Run):
         self.assertEqual(self.questions(), 0)
         for line in ("mkdir .atipspec/state", "mkdir .claude/hooks", "mkdir .atipspec/specs/deep", "echo x > .atipspec/specs/a.md",
                      "mkdir -p .atipspec/specs && cp x .atipspec/specs/a.md", "rm -rf .atipspec/specs", "touch .atipspec/specs"):
-            self.assertIn("irreversible", classify_shell(line, cwd=".").factors + ("irreversible",) * line.startswith("rm"), line)
+            if line.startswith("echo"):  # what a page says is agreed afterwards, as when the editor writes it
+                self.assertNotIn("irreversible", classify_shell(line, cwd=".").factors, line)
+            else:
+                self.assertIn("irreversible", classify_shell(line, cwd=".").factors + ("irreversible",) * line.startswith("rm"), line)
 
     def test_what_is_agreed_is_in_the_first_lines(self):
         page = MANUAL + "".join(f"- AC-{n:03} [manual]: thing {n} is as it was\n" for n in range(4, 16))
         self.prompt("Let people search their notes")
         self.assertIsNone(self.edit(SPEC, page))
         lines = self.edit("notes.py", CODE).split("\n")
-        self.assertEqual(lines[:4], ["Do you agree the specification before the code is written?", "Risk: LOW",
+        self.assertEqual(lines[:3], ["Do you agree the specification before the code is written? To change it: answer no, and write in the chat what you want.",
                                      f"Specification: {SPEC} (new, 15 criteria)", "  + AC-001: search returns the notes that contain the text (REQ-001: Search)"])
-        self.assertEqual(sum("+ AC-" in line for line in lines[:11]), 8)  # what Claude Code shows of a question
+        self.assertEqual(sum("+ AC-" in line for line in lines[:11]), 9)  # what Claude Code shows of a question
         whole = "\n".join(lines)
         for shown in ("+ AC-015 [manual: no test]: thing 15", "| ### REQ-001: Search", "Goal: People find a note", "Proposed: edit on", "Out of scope: Fuzzy"):
             self.assertIn(shown, whole)
@@ -322,9 +326,11 @@ class FewerQuestions(Run):
     def test_the_end_of_a_turn_does_not_ask_to_finish_what_waits_to_be_agreed(self):
         self.prompt("Let people search their notes")
         self.assertIsNone(self.edit(SPEC, NOTES))
-        said = str(self.hook("Stop", *CLAUDE, stop_hook_active=False))
-        self.assertIn("waits for you to agree it", said)
-        self.assertNotIn("atipspec finish", said)
+        said = self.hook("Stop", *CLAUDE, stop_hook_active=False)
+        self.assertEqual(said["decision"], "block")  # the assistant asks it, where the answer counts
+        self.assertIn("run now, alone: atipspec approve", said["reason"])
+        self.assertNotIn("atipspec finish", said["reason"])
+        self.assertIn("waits for you to agree it", str(self.hook("Stop", *CLAUDE, stop_hook_active=True)))  # and only then the person is told
         self.prompt("Fix the title", "s2")
         self.assertIsNone(self.edit("README.md", "# x\n", "s2"))
         self.assertIn("not checked yet", str(self.hook("Stop", "s2", "claude", stop_hook_active=False)))
@@ -333,6 +339,10 @@ class FewerQuestions(Run):
         self.built()
         self.assertEqual(self.finish()[0], 1)  # it waits for a person
         self.shell("python3 -c 'print(1)'")  # it can change files, and changes none
+        told = self.hook("Stop", *CLAUDE, stop_hook_active=False)["reason"]  # who it waits for, once: that is asked in the client
+        self.assertIn("waits for a person", told)
+        self.assertNotIn("not checked yet", told)
+        self.assertEqual(self.hook("Stop", *CLAUDE, stop_hook_active=True), {})
         self.assertEqual(self.hook("Stop", *CLAUDE, stop_hook_active=False), {})
         self.prompt("One more thing")
         self.assertIsNone(self.edit("notes.py", CODE + "\n# later\n"))
@@ -353,7 +363,7 @@ class FewerQuestions(Run):
         self.prompt("Fix the title")
         for line in ("atipspec approve --help", "atipspec approve; ls", "cd . && atipspec approve"):
             said = self.shell(line)[0]
-            self.assertIn("alone on its line and after their yes", str(said), line)
+            self.assertIn("alone on its line", str(said), line)
 
     def test_the_approvals_say_what_each_one_was_about(self):
         self.built()
@@ -366,7 +376,7 @@ class FewerQuestions(Run):
         for at in (CLAUDE, CODEX):
             for argv in (("approve",), ("approve", self.key()[:12])):
                 decision, text = self.agent(*argv, session=at[0], name=at[1])
-                self.assertEqual((decision, "go on with the work" in text), ("deny", True))
+                self.assertEqual((decision, "Go on with the work" in text or "Nobody has to be asked" in text), ("deny", True), text)
         self.assertEqual(self.questions(), 0)
 
 
@@ -658,7 +668,8 @@ class FoundInReview(Run):
         with store.connect(self.ws) as db:
             task = dashboard._task(db, self.ws, self.key())
         self.assertEqual(task["summary"]["left"], [])
-        self.assertEqual([(c["result"], c["note"]) for c in task["criteria"] if c["id"] == "AC-003"], [("ACCEPTED", "")])
+        self.assertEqual([(c["result"], c["accepted"], c["note"].partition(":")[0]) for c in task["criteria"] if c["id"] == "AC-003"],
+                         [("ACCEPTED", False, "was checked by a person")])
 
     def test_a_changed_page_says_how_many_and_begins_with_what_goes_away(self):
         self.write(SPEC, MANUAL)
@@ -675,7 +686,10 @@ class FoundInReview(Run):
     def test_the_answer_at_a_terminal_says_what_was_checked(self):
         self.built()
         self.finish()
-        self.assertIn(f"atipspec approve --seen {self.key()[:12]}", self.cli_as(["approve"], person=True)[1])
+        shown = self.cli_as(["approve"], person=True)[1]  # it is shown first, and which of the two they say is up to them
+        for part in ("AC-003: the list is easy to read on a phone", f"atipspec approve {self.key()[:12]}\n", f"atipspec approve --seen {self.key()[:12]}"):
+            self.assertIn(part, shown)
+        self.assertNotIn("_seen", self.body())
         self.assertRegex(self.cli_as(["approve", "--seen", self.key()], person=True)[1],
                          r"^Checked by a person  task \w+\n  AC-003: the list is easy to read on a phone\nBy ")
 
@@ -701,7 +715,7 @@ class WithoutNamingIt(unittest.TestCase):
         self.assertRegex(block, "To build, fix or change behaviour, or to go on with unfinished work, read the `atipspec-work` skill")
         self.assertRegex(skill, r"description: Use when asked to build a feature, fix a bug or change behaviour in this project, or to continue")
         for said in ("the person only says what they want", "No task IDs, commands or hooks", "specification first", "`atipspec finish --report",
-                     "`atipspec review --task`", "`[manual]` criteria come last", "or ask when nothing waits"):
+                     "`atipspec review --task`", "`[manual]` criteria come last", "Show it in the chat, as AtipSpec says", "end with it, word for word", "in that same response", "Never answer for them"):
             self.assertIn(said, skill)
 
     def test_a_project_with_the_block_of_the_candidate_gets_the_new_one(self):

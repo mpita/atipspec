@@ -400,7 +400,10 @@ def living(text: str, name: str) -> dict:
     found = [] if retired else [(f"{r.id}: {r.title}", c) for r in spec.requirements for c in r.criteria]
     ids = [c.id for _, c in found] + ([] if retired else [r.id for r in spec.requirements])
     marks = conflict(text)
-    read = {c.id for c in spec.criteria}
+    read, criteria = {c.id for c in spec.criteria}, {}
+    for under, c in found:  # with a number that is written twice there are two criteria, and none hides the other
+        key = next(key for key in (c.id, *(f"{c.id} ({n})" for n in range(2, len(found) + 2))) if key not in criteria)
+        criteria[key] = {"text": f"{c.title}: {c.text}" if c.title else c.text, "method": c.method, "under": under, "tests": c.tests, "code": c.code}
     page = {name: [line for item in spec.sections.get(name, []) if not PLACEHOLDER.match(
         line := (LIST_ITEM.match(item) or [item, item])[1])] for name in PAGE}
     rest = [*spec.rest, *(("", line) for name in ("quality", "defect") for line in spec.sections.get(name, [])),
@@ -408,8 +411,7 @@ def living(text: str, name: str) -> dict:
     return {
         "unread": [key for key in re.findall(r"^[ \t]*(?:[-*]|#{3,6})[ \t]+\**(AC-[\w-]+)", text, re.M | re.I)
                    if key.upper() not in read],
-        "criteria": {c.id: {"text": f"{c.title}: {c.text}" if c.title else c.text, "method": c.method, "under": under,
-                            "tests": c.tests, "code": c.code} for under, c in found},
+        "criteria": criteria,
         "problems": [*spec.problems, *["it is not UTF-8 text"] * ("\ufffd" in text),
                      *[f"unresolved Git conflict, line {marks}"] * bool(marks),
                      *(f"{key} is written twice" for key in sorted(set(ids)) if ids.count(key) > 1),

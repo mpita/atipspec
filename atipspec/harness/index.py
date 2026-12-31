@@ -21,6 +21,7 @@ from .extract import EXTRACTORS, knowledge
 from .graph import Graph
 from .memory import contract_issues, signatures
 from .store import UNKNOWN, Busy, Told, clean_text, emit, get, put, transaction, unread
+from .drafts import held as drafts_of
 from .workspace import LANGUAGES, SKIP, TECH, Workspace, decode, local, relative, require
 
 MAX_PARSE = 1_000_000
@@ -98,8 +99,10 @@ def _scan(root: Path, nested: set[Path], info: dict):
     None marks a name that cannot be indexed safely (a link, a reserved character)."""
     safe = Confined(root)
     files = ((n, safe.file(n)) for n in inventory(root, nested, info)) if kept(root) else _walk(root, nested, info)
+    drafts = {name: found for name, draft in drafts_of(root).items() if (found := safe.file(draft))}
     for name, checked in files:
-        yield name, checked if not {"#", ":", "\\"} & {*name} else None
+        yield name, (drafts.pop(name, None) or checked) if not {"#", ":", "\\"} & {*name} else None
+    yield from ((name, found) for name, found in drafts.items() if not {"#", ":", "\\"} & {*name})  # of one that is not there yet
 
 
 def _walk(root: Path, nested: set[Path], info: dict):

@@ -506,8 +506,9 @@ class Board(Clients):
         self.assertNotIn("Waiting for you", card)
         self.assertFalse([n for c in painted.values() for n in walk(c) if n["tag"] == "script"])
         task = next(t for t in data["tasks"] if t["id"] == ids["implementation"][0])
-        high = self.paint({**data, "tasks": [{**t, "risk": "HIGH"} if t is task else t for t in data["tasks"]]})
-        self.assertIn("High risk", text(having(self.columns(high)["Implementation"], "card")[0]))
+        for asked, warns in (({"status": "pending"}, True), ({"status": "approved"}, False), (None, False)):  # a warning is for who has to decide
+            high = self.paint({**data, "tasks": [{**t, "risk": "HIGH", "approval": asked} if t is task else t for t in data["tasks"]]})
+            self.assertEqual("High risk" in text(having(self.columns(high)["Implementation"], "card")[0]), warns)
 
         # What a card opens: criteria with their proof, reviews, checks and what was not verified.
         drawer = text(self.paint(data, open=key, tasks={key: detail})["drawer"])
@@ -594,7 +595,7 @@ class Board(Clients):
         found = {c["id"]: c for c in detail["criteria"]}
         self.assertEqual((found["AC-001"]["result"], found["AC-002"]["result"]), ("PASSED", "UNKNOWN"))
         self.assertIn("for a person to check", found["AC-002"]["note"])
-        self.assertIn("For a person to check", text(self.paint(data, open=key, tasks={key: detail})["drawer"]))
+        self.assertIn("No test: somebody looks at it", text(self.paint(data, open=key, tasks={key: detail})["drawer"]))
 
     def test_with_several_repositories_the_card_names_their_folders(self):
         (self.root / "web-app").mkdir()
@@ -690,7 +691,7 @@ class Board(Clients):
         self.assertEqual((sent.getvalue().count(b"data: "), sent.getvalue().count(b": heartbeat")), (1, 1))
 
         painted = self.paint(data, lost=True)
-        self.assertIn("1 task running now", text(painted["#content"]))
+        self.assertIn("1 running now · 1 waiting for you", text(painted["#content"]))
         marked = [text(c) for c in having(painted["#content"], "card") if having(c, "running")]
         self.assertEqual(len(marked), 1)
         self.assertIn("Change s-live", marked[0])
@@ -922,9 +923,13 @@ class Board(Clients):
         for key in waiting:
             task = next(t for t in data["tasks"] if t["id"] == key)
             self.assertIn(task["goal"], text(first))
-            self.assertIn(task["approval"]["reason"], text(first))
-            self.assertIn(steps[key][0]["command"], [n["own"] for n in having(first, "cmd")])
-        self.assertIn(f"Copy: atipspec approve {waiting[0][:12]}", [n["attrs"].get("aria-label") for n in walk(first)])
+            self.assertIn(data["board"]["asks"][key], text(first))  # what they decide, and not how it is recorded
+            # The command is only where there is no other way to answer. The technical views have it always.
+            self.assertEqual(steps[key][0]["command"] in [n["own"] for n in having(first, "cmd")], data["board"]["answer"][key] == "terminal")
+        self.assertEqual(data["board"]["answer"], {self.of("s-ask"): "client", self.of("s-risk"): "terminal"})
+        self.assertNotIn("no security review of this change", text(first))
+        self.assertEqual(data["board"]["asks"][self.of("s-risk")], "This change has HIGH risk. Do you accept it as it is now?")
+        self.assertIn(f"Copy: atipspec approve {self.of('s-risk')[:12]}", [n["attrs"].get("aria-label") for n in walk(first)])
         self.assertIn(f"atipspec approve {waiting[0][:12]}", [n["own"] for v in painted["views"]["reviews"] for n in having(v, "cmd")])
         self.assertNotIn("tidy the helper", text(first))
         self.assertEqual([n["own"] for n in having(painted["#nav"]["children"][0], "count")], ["2"])

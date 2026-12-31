@@ -760,9 +760,23 @@ def legacy_rejection(task):
     return task
 
 
+def ask_with(task):
+    """The command that asks the person of this task. Codex remembers the answer that it got for a command, and each spelling is
+    another one: that task keeps how much of its ID the next has to say. Where a person decides in the chat, how it is asked there."""
+    if task.get("chat") and not task.get("ask_with"):
+        from . import chat
+        from .specs import pending
+
+        question = task.get("approval") or {}
+        waits = chat.kind(question) if question.get("status") == "pending" else ("beside" if task.get("beside") else "spec") if pending(task) else None
+        if waits:
+            return f"in the chat, ending with: {chat.asks(waits, task['chat'])}"
+    return task.get("ask_with") or f"atipspec approve {task['id'][:task.get('_spelled') or 12]}"
+
+
 def public_task(row):
     from .naming import name
-    from .specs import stage
+    from .specs import stage, waits
 
     task = legacy_rejection(json.loads(row["body"]))
     task.setdefault("turns", 0)
@@ -775,7 +789,7 @@ def public_task(row):
         task.update(pending=[], pending_declared=False)
     if not task.get("title"):
         task["title"], task["title_from"] = name(task)
-    return {**{k: v for k, v in task.items() if not k.startswith("_")}, "stage": stage(task)}
+    return {**{k: v for k, v in task.items() if not k.startswith("_")}, "stage": stage(task), "unagreed": waits(task), "ask_with": ask_with(task)}
 
 
 UNREADABLE = "This task could not be read"
@@ -860,5 +874,5 @@ def monitor(db, *, limit=250):
             db, "SELECT id,kind,task_id,at,result FROM records WHERE kind='evidence' ORDER BY at DESC LIMIT 50"),
         "approvals": records(
             db, """SELECT id,task_id,action,decision,approver,requester,created,status,note FROM approvals
-                   ORDER BY created DESC LIMIT 50"""),
+                   ORDER BY created DESC,rowid DESC LIMIT 50"""),
     }

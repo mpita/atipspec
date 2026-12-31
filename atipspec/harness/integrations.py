@@ -26,8 +26,8 @@ INSTRUCTIONS = pieces.signed("workspace", """AtipSpec follows the work in this p
 - To build, fix or change behaviour, or to go on with unfinished work, read the `atipspec-work` skill first.
 - Before writing code, look for what exists with `atipspec search NAME`; before changing a file, run `atipspec impact PATH`.
 - Solve what AtipSpec answers by yourself. Tell the person what they decide, what was done and what was checked.
-- When it says that a person decides, show it and wait. If they agree, run exactly the command it gives, such as
-  `atipspec approve ID`, alone on its line. Never answer for them.
+- When a person decides, AtipSpec gives you a question or a command. A question: show them what it says and end your response with it, word for
+  word. A command, such as `atipspec approve ID`: run it alone, in that same response, and the client asks them. Never answer for them.
 """)
 # What Claude Code is told not to read with its own tools. A name alone is that file in any folder of the project.
 SECRET_READS = tuple(f"Read({path})" for path in (
@@ -36,10 +36,10 @@ SECRET_READS = tuple(f"Read({path})" for path in (
 # That of a guided project, or of a client without hooks.
 MCP_INSTRUCTIONS = pieces.signed("workspace", """AtipSpec tracks this project. Work normally; use its MCP tools when you need context,
 impact, a resume or verification (finish with the execution ID and real test reports).
-When AtipSpec says a person must decide, present the situation, the current decision,
-the proposed change, impact, risk and alternatives, then wait for the person. If they
-agree, run exactly `atipspec approve ID` and nothing else on that line: the client asks
-them, and only their answer counts. Never answer for them and never run any other
+When AtipSpec says a person must decide, say in a few sentences the situation, the
+proposed change, its impact, risk and alternatives and, in the same response, run
+exactly `atipspec approve ID` and nothing else on that line: the client asks them, once,
+and only their answer there counts. Never answer for them and never run any other
 decision command; they give any other answer (changes, alternative, new scope, reject
 or cancel) in their terminal. Follow it.
 """)

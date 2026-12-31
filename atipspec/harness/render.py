@@ -9,11 +9,11 @@ import re
 import shlex
 from collections import Counter
 
-from . import naming
+from . import chat, naming
 from .approvals import WHOLE, fitted, question
 from .quality import GIT_KEEPS
-from .specs import TO_CHECK
-from .specs import pending as unagreed
+from .specs import TO_CHECK, LEFT, settled_by
+from .specs import pending as unagreed, waits
 from .store import RUNNING, clean_text, view_line
 from .tracking import next_step
 
@@ -84,14 +84,15 @@ def _room(limit, *parts):
 
 # What proves that the work does what it says, and what is said elsewhere or says that nothing was there to look at.
 PROOF = ("criterion", "review", "security review", "test first", "JUnit")
-SAID = ("objective", "test strength", "specifications", "feature")
+SAID = ("objective", "test strength", "specifications", "feature", "look")
+LOOKED_AT = (("criterion", "ACCEPTED"), ("criterion", "REVIEWED"))  # who looked at each one is said once, in its own line
 
 
 def _names(checks):
     """Check names, counted: a line with every mandatory one that did not pass (grouped by result, never
     cut), then the optional ones that did not and the ones that passed."""
     counted = Counter((c["status"] == "PASSED", bool(c.get("required")), c["status"], c["name"])
-                      for c in checks if c["status"] != "ACCEPTED")
+                      for c in checks if c["status"] not in ("ACCEPTED", "REVIEWED"))
     required, optional, passed = {}, [], []
     for (ok, mandatory, status, name), n in counted.items():
         named = name + (f" x{n}" if n > 1 else "")
@@ -115,7 +116,7 @@ def _next(steps):
 
 def _state(task):
     """Its status, in the words of who reads it: a page that nobody has agreed is nothing implemented."""
-    return "to be agreed" if task.get("stage") == "specification" and task["status"] in ("implemented", "waiting_input") else task["status"]
+    return "to be agreed" if waits(task) and task["status"] in ("implemented", "waiting_input") else task["status"]
 
 
 def tasks(items, room=LIMIT["tasks"]):
@@ -140,13 +141,20 @@ def tasks(items, room=LIMIT["tasks"]):
 def _changes(task):
     """What a person asked to change, and what they accepted as it is: nobody checked it."""
     done = [c for c in task.get("checks") or [] if c["status"] == "ACCEPTED"]
+    looked = [str(c.get("detail")).split(" ")[0] for c in task.get("checks") or [] if c["status"] == "REVIEWED"]
     kept = dict.fromkeys(c["name"] for c in done if c["name"] != "criterion")
-    seen = [str(c.get("detail")).split(" ")[0] for c in done if c["name"] == "criterion"]
+    by_hand = {True: [], False: []}  # that they looked themselves, or that they accept what they were told: never the one for the other
+    for c in done:
+        if c["name"] == "criterion":
+            by_hand[settled_by(c) not in ("accepted", "unchecked")].append(str(c.get("detail")).split(" ")[0])
     without = {"security review": "a review", "behavioral tests": "a test"}
     alone = [f"Accepted by a person without {what}  {name}" for name, what in without.items() if name in kept]
     rest = _join("Accepted by a person  ", [name for name in kept if name not in without], 200)
     note = [f"To change   {_short(task['note'], 300)}"] if task.get("note") else []
-    return note + alone + [rest] * (len(kept) > len(alone)) + ([_join("Checked by a person  ", seen, 200)] if seen else [])
+    before = [f"Authorized before it was written  {', '.join(c['authorized'])}: how it ends is checked, and they are not asked again" for c in task.get("checks") or [] if c.get("authorized")]
+    return note + before + alone + [rest] * (len(kept) > len(alone)) + [
+        _join(label, by_hand[own], 200) for own, label in ((True, "Checked by a person  "), (False, "Accepted by a person, no test proves it  ")) if by_hand[own]] + (
+        [_join("Checked by the assistant, as the person chose  ", looked, 200)] if looked else [])
 
 
 def show(task):
@@ -160,7 +168,7 @@ def show(task):
             head.append(_join("Not agreed  ", [ref.split(":", 2)[2] for ref in waits], 200) + ": a person has to agree it")
     checks = task.get("checks") or []
     # What a person checked is said once, in its own line.
-    required, optional, passed = _names([c for c in checks if (c["name"], c["status"]) != ("criterion", "ACCEPTED")])
+    required, optional, passed = _names([c for c in checks if (c["name"], c["status"]) not in LOOKED_AT])
     head += [*_changes(task), *required]
     tail = []
     tail += _next(next_step(task))
@@ -174,22 +182,27 @@ def show(task):
             # Whoever decides reads all of it: the size limit is for the rest of the view.
             brief = ["  " + view_line(line, 1900 if RUNNING in line else 700)
                      for line in question(approval).splitlines()]
-    of = {True: [], False: [], None: []}
+    of = {True: [], False: [], None: [], "earlier": [], "known": [], "others": [], "unseen": [], "held": []}
     seen = {(str(c.get("spec")).split(":", 2)[-1], str(c.get("detail")).split(" ")[0]) for c in task.get("checks") or []
-            if c["name"] == "criterion" and c["status"] == "ACCEPTED"}
+            if (c["name"], c["status"]) in LOOKED_AT}
     for its in task.get("criteria_tests") or []:
         if (its["spec"], its["criterion"]) in seen:
-            continue  # "Checked by a person" says it
-        of[None if its["method"] == "manual" else its["failed_first"]].append(its["criterion"])
+            continue  # the line of what a person said of it
+        had = its.get("looked")
+        looked = had and (had.get("by") in ("person", "assistant") or had.get("how"))  # who only accepted it did not look
+        of[(its["failed_first"] or its.get("held") and "held") if its["method"] != "manual" else ("earlier" if had["earlier"] else "known") if looked else "unseen" if had else None if its["own"] else "others"].append(its["criterion"])
     body.extend(_join(label, of[which], 200) for which, label in (
-        (True, "Test seen failing first      "), (False, "Test not seen failing yet    "), (None, "For a person to check        ")) if of[which])
+        (True, "Test seen failing first      "), ("held", "Test passed before the code  "), (False, "Test not seen failing yet    "), (None, "For a person to check        "),
+        ("known", "Looked at in another moment  "), ("earlier", "Looked at before the last change  "),
+        ("unseen", "Accepted in another moment, and nobody checked it  ")) if of[which])
+    # Those of earlier work that nobody looked at are no work of this task: they are in the advanced view of the monitor and in --json.
     if optional:
         body.append(_join("Not passed (optional)  ", optional, 160))
     if task.get("reason"):
         body.append(f"Reason      {_short(task['reason'], 200)}")
     body.extend(dict.fromkeys(f"  {c['status']:8} {c['name']}: {_said(str(c.get('detail')), 90)}"
                               for c in sorted(checks, key=lambda c: not c.get("required"))
-                              if c["status"] != "PASSED" and (c["name"], c["status"]) != ("criterion", "ACCEPTED")))
+                              if c["status"] != "PASSED" and (c["name"], c["status"]) not in LOOKED_AT))
     for label, field in (("Author unknown  ", "unattributed_changes"), ("Changed     ", "changed"),
                          ("Files       ", "files"), ("Contracts   ", "contracts"),
                          ("Pending deps ", "pending_dependencies")):
@@ -226,6 +239,8 @@ def receipt(record):
     key = str(execution.get("task_id") or execution.get("id"))[:12]
     if record["result"] == "discarded":
         return f"discarded  task {key}: nothing is left of it, so there is nothing to check\nNext        what they ask now is work of its own"
+    if record["result"] == "looked":
+        return f"looked  task {key}: {', '.join(record['criteria'])} are kept as checked by the assistant, with what shows it. How that work was accepted stays as it was"
     checks = record.get("quality") or []
     stage = (record.get("task_state") or {}).get("stage")
     # What waits for a person to look did not fail, and it is the last thing to do.
@@ -246,10 +261,15 @@ def receipt(record):
     # A command that lost a report would fail again: it is printed whole or not at all.
     steps = next_step(state, longest=_room(LIMIT["receipt"], head, required, detail) - 110)
     lacks = [str(c["detail"]) for c in checks if c["name"] == "feature"]
-    tail = [*(_next(steps) or [f"Next        nothing {'else is required' if lacks else 'left to verify'}"]), *detail]
+    asked = next((n for n, step in enumerate(steps) if "ending with" in step), None) if state.get("must") else None
+    shows = [("Show them   " if not asked else "To ask it   show them ") + "word for word, as a list, with what you did:", *(
+        f"  - {chat.visible(clean_text(line, 10**4))}" for line in state["must"])] if asked is not None else []
+    then = _next(steps) or [f"Next        nothing {'else is required' if lacks else 'left to verify'}"]
+    tail = [*then, *detail]  # what they have to read takes no room from what failed
     body = []
     if failures:
-        title = f"{'Waits for a person' if looks else 'Failures'} ({len(failures)})"
+        yours = looks and all(LEFT in f for f in failures)  # who reads this is who has to look at it
+        title = f"{'For you to look at' if yours else 'Waits for a person' if looks else 'Failures'} ({len(failures)})"
         room = _room(LIMIT["receipt"], head, required, [title], tail)
         width = max(60, min(160, room - 40))
         body = [title, *_rows([f"  - {_said(f, width)}" for f in failures], room,
@@ -261,6 +281,20 @@ def receipt(record):
     others = execution.get("unattributed_changes")
     extra = [*told, *(f"{_short(said, 200)}. If this is a new feature, tell the person" for said in lacks)]
     extra += [_join("Author unknown  ", others, 180)] if others else []  # nobody is asked about them: they are named
+    if earlier := record.get("looked_before"):
+        mine = ((record.get("task_state") or {}).get("looks") or {}).get("by") == "assistant"
+        extra.append(_join("Looked at before this change  ", earlier, 180) + (
+            f". If you look again, keep it: atipspec finish {key} --checked \"what you saw\" --evidence .atipspec/tmp/PICTURE" if mine else ". Tell them"))
+    if held := [str(c["detail"]).split(" ")[0] for c in checks if c.get("held")]:
+        extra.append(_join("Already so  ", held, 180) + ": its test passed before the code changed, and was seen failing by itself. Tell them")
+    if record["result"] == "passed" and any(c.get("authorized") for c in checks):
+        extra.append("Tell them   it is closed, with what you did and what was checked. Nothing waits for them: they authorized that code before")
+    from .specs import ALONE, UNLOOKED
+
+    extra += [f"Without     {said}. Tell them" for said in (UNLOOKED, ALONE) if record["result"] == "passed" and any(
+        c["name"] in ("look", "review", "security review") and str(c.get("detail")).startswith(said) for c in checks)]
+    if unseen := record.get("never_looked"):
+        extra.append(_join("Changed again, and nobody ever checked it  ", unseen, 180) + ": a person accepted it as it was. Tell them")
     extra += [*specs, *(execution.get("consumers") or [])]
     extra += [_short(f"Deleted     {c['detail'].removeprefix(GIT_KEEPS).replace('file:root:', '')}. Tell them: Git keeps it", 260) for c in checks
               if c["name"] == "deletion" and str(c["detail"]).startswith(GIT_KEEPS)]
@@ -276,7 +310,7 @@ def receipt(record):
     if named and len(named) < len(specs):  # in the room of the last one
         more = f" (+{len(specs) - len(named)} more)"
         body[named[-1]] = _short(body[named[-1]], len(body[named[-1]]) - len(more)) + more
-    return "\n".join([*head, *body, *tail]).replace(execution.get("id") or key, key)
+    return "\n".join([*head, *body, *then, *shows, *detail]).replace(execution.get("id") or key, key)
 
 
 def verified(record):
@@ -413,6 +447,13 @@ def impacted(data, start, notes):
     tail = [f"  · {_short(note, 160)}" for note in notes]
     full = f"atipspec impact {name} --json"
     head += [_join(f"Criteria in {its['path']}: ", its["criteria"], 200) for its in data.get("criteria") or [] if its["criteria"]]
+    if why := data.get("authorized_before"):
+        head.append(f"Sensitive: a person authorizes it before it changes ({', '.join(w.removeprefix('file:root:') for w in why)}). Do not ask for it yourself, nor look for how: write the draft, and AtipSpec gives you what to show, so that one yes takes both. Without a draft, edit it with your editor: AtipSpec stops you and says what to ask"
+                    if why != ["authorization"] else "It says who may do what: if you change that, a person authorizes it before. Write it with your editor")
+    if seen := data.get("looked_at"):
+        head.append(_join("Looked at by hand: ", seen, 120) + ". After you change it, look again")
+    if unseen := data.get("never_looked"):
+        head.append(_join("Accepted by a person, and nobody checked it: ", unseen, 120))
     lines = [*head, f"Used by ({len(rows)} files, {guessed} only by name):" if rows else
              "Used by: only tests" if data["users"] else "Used by: no mention in the indexed files"]
     room = _room(LIMIT["impact"], lines, tail, [f"Tests ({len(checks)}):"])
@@ -504,7 +545,7 @@ def approved(record):
     what = f"{RUNNING.lstrip()}{fitted(record['command'], WHOLE, record['task'])}" if record.get("command") else (
         _join("on ", record["files"], 200) if record["files"] else "")
     return (f"Approved    task {record['task'][:12]}: {_short(record.get('title') or record['goal'], 100)}\n"
-            f"            {record['action']} {what}\nBy          {record['approver']}")
+            f"            {record['action']} {what}\n" + (f"            {record['authorized']}\n" if record.get("authorized") else "") + f"By          {record['approver']}")
 
 
 def approvals(items):

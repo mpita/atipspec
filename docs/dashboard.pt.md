@@ -22,7 +22,11 @@ atipspec monitor
 
 ## Ler
 
-Primeiro, o que espera por você, com o comando que responde. Depois uma coluna por etapa: Specification, Implementation, Review, Validation, Done. Cada tarefa tem um nome: o título da especificação que ela escreve ou a primeira frase do seu pedido. Abra um cartão para ler o que foi pedido, qual assistente trabalha nela, o que está feito, o que falta, os riscos e cada critério: verificado por um teste, conferido por uma pessoa ou sem verificar. Os identificadores, as verificações e os comandos estão em Technical details.
+Primeiro, o que espera por você: o que você decide e onde responde. Só está ali quando já perguntaram a você, e some assim que você responde. Um comando aparece só quando o terminal é o único caminho. Depois, uma coluna por fase: Especificação, Implementação, Revisão, Validação e Concluído. Cada cartão diz quem é esperado: “Revise a proposta de especificação”, “Escreve o código”, “O seu assistente vai olhar”. Um risco alto é um aviso só enquanto alguém tem que decidir; depois fica na página da tarefa e em Avançado. Uma tarefa que terminou com algo sem conferir, aceito sem ninguém olhar, ou olhado antes da última mudança, diz isso, e não aparece como toda verificada. Uma ação que só espera uma permissão, como enviar, está no que espera por você e não entre o trabalho.
+
+Cada tarefa tem um nome: o título da nova especificação que ela escreve, ou o que você pediu. Um “sim” ou um “pode seguir” nunca dá nome a uma tarefa, e o que você combinou antes no chat vai com ela. Abra um cartão para ler o que foi pedido, qual assistente trabalha nela, o que está feito, o que falta, os riscos e cada critério que ela adicionou ou mudou: provado por um teste, conferido pelo assistente, aceito ou conferido por uma pessoa, ou sem conferir. Os que já estavam na página ficam à parte. Os identificadores, as conferências e os comandos estão em Detalhes técnicos.
+
+Fala o idioma em que você escreve: português, inglês ou espanhol. Só se guarda qual é, nunca o seu texto. As telas de Avançado estão em inglês.
 
 Para dar outro nome a uma tarefa:
 

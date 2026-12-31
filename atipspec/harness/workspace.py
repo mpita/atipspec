@@ -29,7 +29,7 @@ HALF = ".atipspec-half-"  # how the name of a file that is not whole yet starts
 # version it in Git. A local.json "shared" entry points at the checkout that holds it.
 SHARED = ".atipspec/workspace.shared.json"
 # Team values a person may only tighten from local.json (lower is stricter for all of them).
-PREFERENCES = {"tokens": 3000, "retention": 1000, "idle_seconds": 120}
+PREFERENCES = {"tokens": 3000, "retention": 1000, "idle_seconds": 120, "evidence_days": 90}
 TECH = {
     "pyproject.toml": "Python",
     "requirements.txt": "Python",
@@ -239,7 +239,7 @@ class Workspace:
 
     def validate(self):
         data = self.config
-        known(data, {"schema", "id", "repositories", "knowledge", "rules", "tokens", "retention", "idle_seconds", "budgets", "approvals",
+        known(data, {"schema", "id", "repositories", "knowledge", "rules", "tokens", "retention", "idle_seconds", "evidence_days", "budgets", "approvals",
                      "tdd", "allow_untested"}, "The setting")
         if type(data.get("schema")) is int:
             known([data["schema"]], [1], "The schema")
@@ -258,7 +258,7 @@ class Workspace:
         require(type(data.get("tdd", True)) is bool, "Invalid tdd: use true (each criterion has a test that failed first) or false")
         require(type(data.get("allow_untested", True)) is bool,
                 "Invalid allow_untested: use true (a person can accept that a work ends without tests, and says why) or false")
-        for field in ("retention", "idle_seconds"):
+        for field in ("retention", "idle_seconds", "evidence_days"):
             value = data.get(field, 1)
             require(type(value) is int and 1 <= value <= 1_000_000, f"Invalid {field}")
         budgets = data.get("budgets", {})

@@ -53,7 +53,7 @@ Os passos para o GitHub Actions; em qualquer outro pipeline, os mesmos dois coma
 
 ```yaml
 - run: python -m pytest --junitxml .atipspec/tmp/junit.xml
-- run: pipx run atipspec==1.0.0rc1 verify --report .atipspec/tmp/junit.xml
+- run: pipx run atipspec==1.0.0rc2 verify --report .atipspec/tmp/junit.xml
   if: always()
 ```
 
@@ -72,6 +72,8 @@ Coloque-as em `.atipspec/workspace.json` ou, com vários repositórios, no repos
   ]
 }
 ```
+
+`HIGH` pergunta no final, com os testes; `CRITICAL` pergunta [antes de escrever](decide/approve.md#before), e no final só quando ainda há algo para decidir. O que isso vale com cada cliente está em [limites](limits.md#before).
 
 `allow_untested: false` diz que nenhum trabalho termina sem testes, seja quem for que o aceite. Numa regra, vale só para aquilo a que a regra se aplica. Veja [configuração](reference/configuration.md#atipspecworkspacejson).
 

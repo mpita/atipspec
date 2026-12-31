@@ -21,7 +21,24 @@ Many commands run without asking. Some of them:
 
 ## Scripts hide their steps
 
-`bash deploy.sh`, `npm exec` or `pip install` of an address do what they do. Also: a command encoded or built on the same line, and work lost without a deletion (`mv`, `truncate`, `: > file`). Git shows that if it was committed.
+`bash deploy.sh`, `npm exec` or `pip install` of an address do what they do. One that writes your files without naming them on its line is seen when it ends, and not before: if the specification was not agreed yet, that command got ahead of your answer, and the next one waits for it. Also: a command encoded or built on the same line, and work lost without a deletion (`mv`, `truncate`, `: > file`). Git shows that if it was committed.
+
+## Sensitive code, before it is written { #before }
+
+A [rule that asks before](decide/approve.md#before) is about what each call says that it writes. This is what it is worth, with nothing on top:
+
+| What writes the file | Claude Code | Codex |
+| --- | --- | --- |
+| The editor, or a patch | It does not run until you authorize it, in the chat | The same. Codex does not say who writes in its chat: your yes there is kept as that |
+| A command that names its files | The same | The same |
+| Code on the line that does not say them | It does not run. The assistant uses its editor | The same |
+| A program that decides them: a generator, a formatter, `./script` | It asks for permission, for that exact command, and again if a program or configuration that it may run changes. A yes lets it write in any file | The same, in its prompt or in your terminal |
+| Tests, builds and servers with a usual name (`npm test`, `pytest`, `npm run build`, `make test`) | They run. If one writes a sensitive file it is seen when it ends, and nothing else is written until you decide | The same |
+| A tool that does not reach the hooks, a program that was already running, or yourself | It is seen later, or at the end | The same |
+
+To restore a file is not to have asked before, so AtipSpec does not offer it as such. What code opens, in a file that said nothing of access, is known by its content: only the editor says it before. To close the rest, use what the system enforces: [the sandbox](#sandbox), a container, or `CODEOWNERS` in your repository. A program started with `node -r` or `ruby -r` is not asked about: what it writes is seen when it ends.
+
+Once you authorized that code and the work is checked, you are not asked to accept it at the end: the tests, and the reviews of its code and its security by other agents, take the place of your look. AtipSpec knows which content each review was about, and not how well it was read. If you want to see every such change yourself before it ends, give the rule the level `HIGH`: it is then accepted at the end.
 
 ## Build folders
 
@@ -29,7 +46,7 @@ Deleting `dist`, `build`, `out`, `target` and similar folders that Git ignores a
 
 ## Commands left running
 
-What changes while a command can still write is nobody's starting point, in any session or client: it goes to a task or to the next `finish`. This counts for one in the background (`&`, `nohup`, `docker … -d`, or left there by your client) and for one whose end was never reported. One in the background is watched until a day passes with no sign of its session; one without a known end is forgotten when the response stops, if it changed nothing. Two things are not seen: a program that leaves another one running without saying so on its line, and what you change by hand with no task open and nothing running, which is where the next work starts.
+What changes while a command can still write is nobody's starting point, in any session or client: it goes to a task or to the next `finish`. This counts for one in the background (`&`, `nohup`, `docker … -d`, or left there by your client) and for one whose end was never reported. One in the background is watched until a day passes with no sign of its session; one without a known end is forgotten when the response stops, if it changed nothing. Two things are not seen: a program that leaves another one running without saying so on its line, and what you change by hand with no task open and nothing running, which is where the next work starts. Neither is what a line changes after the `finish` or the `checkpoint` that is in that same line.
 
 What you or a program change while a task is open is named and not asked, unless it deletes a file, weakens a test or changes something that always needs a person, such as access or infrastructure. A yes to a push or another command holds although a server or you write files before it runs, if the commit and the branch are the same; anything else that the assistant runs or edits first takes it back.
 
@@ -37,17 +54,25 @@ What you or a program change while a task is open is named and not asked, unless
 
 The assistant says another agent reviewed; AtipSpec checks which content, not who. An approval is a record, not a signature: a client hook or callback can answer the prompt, and AtipSpec cannot tell. The terminal check is a barrier, not a guarantee: a process cut loose from its client, such as one in its own `tmux`, looks like yours. A command that hides `approve` on purpose (`app?ove`, `${X#x}`, an encoded text, a script written in one call and run in another) is not recognised. A test report does not prove who ran it, nor that its tests are about what changed: any report whose tests passed is enough outside a specification. It does not say on which branch they ran either.
 
+That you wrote a yes is known from what Claude Code writes in the file of the session about who sent each message. No document of it says so, and it may change: without it, the client asks you itself. Codex does not say it: a program that drives your session through its own interface, and not through a command of the assistant, would look like you. If your editor writes something of its own before what you send, your yes arrives with it and is not taken as one: give it in your terminal.
+
+In Codex, that holds for every yes in its chat: to a specification, to a result, to sensitive code, to a push and to a deletion. Each one is recorded as a yes in the chat of Codex, and never as yours for sure. The assistant is refused the ways to decide for you that AtipSpec can read on a line: its own command, and code on the line that loads this program, in the ways to start an interpreter that AtipSpec reads. A program that it writes and then runs, or code started in a way that AtipSpec does not read, is not seen, and could make that yes. That is so for any place where you answer, your terminal included: it is a barrier, and not a proof. And AtipSpec reads the line of a push, not the settings of Git. The assistant is asked before it writes one that changes what a push sends or where; but a setting that was already there, in the repository or in your own configuration of Git, can make the same line do more than it says, wherever you answer it. If that is not enough for a project, answer in your terminal, or choose "Ask for approval" in Codex. That the assistant looked at something is known from a file that exists and is recent, not from what it shows.
+
+A specification that you accepted changes only with your yes when the assistant proposes it in a draft or writes it with its editor. When a line of a shell leaves in `.atipspec/specs/` a text that Git already has, it is taken for one that Git brought, as in a merge, and nobody is asked: commit what you accept.
+
 ## Tests in other languages
 
 Only Python, JavaScript and TypeScript are read test by test. In Go, Java, Kotlin, C#, PHP, Ruby and Rust lines are compared: to leave tests out by their group (`@Tag`, `[Trait]`, `#[Group]`) is not seen, nor is what `#[should_panic]` expects, and joining several tests in a table asks.
 
+That a test was seen failing shows that it can fail, and not that it fails for the right reason: the test of a criterion that [was already so](quality/tests.md#already) fails because the assistant made it expect the opposite. Whoever reviews the change is given the list of those.
+
 ## Not proven in daily use
 
-This version was tested with simulated client sessions. An earlier candidate was used once with the real Claude Code and Codex; this one has not been validated with real ones in everyday work. Approving in the chat from Codex relies on its rules, an experimental feature, and on a setting that Codex writes in the file of the session, in a format that can change: if AtipSpec cannot read it, you decide in your terminal.
+While it was being made, this version was used in short runs with the real Claude Code and Codex, always on copies of one small project, and what they showed was corrected. Nobody has used it in their daily work yet, and no team has. The rest is tested with simulated sessions, that repeat what each client really writes: a simulated session is not a real one. If AtipSpec cannot tell who writes, the client asks you.
 
 ## When a response ends without a check
 
-AtipSpec asks the assistant once to check what it changed, and tells you only if it did not. It relies on how each client continues a response, and we have not tried it with the real ones in this version. If the assistant ends with a question for you, nothing is said.
+AtipSpec asks the assistant once to check what it changed, and tells you only if it did not. If the assistant asks you to accept something without having shown it whole, AtipSpec sends it back once to show it. It relies on how each client continues a response.
 
 ## Signs, not analysis
 

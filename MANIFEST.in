@@ -1,0 +1,3 @@
+# The tests of the source package need their helpers and their data, not only the files named test_*.py.
+graft tests
+global-exclude __pycache__ *.py[cod]

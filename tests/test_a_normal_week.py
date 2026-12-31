@@ -71,7 +71,7 @@ class Week(Projects):
             self.hook("Stop", *self.at, stop_hook_active=False)
             self.prompt("Yes", *self.at)
             self.serve(code=True)
-            said = said.rpartition("alone: atipspec ")[2].splitlines()[0]
+            said = said.rpartition("in this same response: atipspec ")[2].splitlines()[0]
             code, text = self.agent(*said.split(), session=self.at[0], name=self.at[1])
             self.assertEqual(code, 0, text)
             self.serve(code=True)

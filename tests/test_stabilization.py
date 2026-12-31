@@ -420,6 +420,11 @@ class OneSessionPerClient(Clients):
         task = self.started()
         self.prompt("Edit permissions too", "codex-1", "codex")
         denied, _ = self.edit_file("permissions-demo/permissions.py", "x = 9\n", "codex-1", "codex")
+        # In the language in which the person last wrote: the first request is in Spanish.
+        self.assertIn("permissions-demo/permissions.py es de otra tarea sin terminar (claude)", denied)
+        self.assertIn(f"atipspec resume {task['id'][:12]}", denied)
+        self.prompt("Please edit the permissions of the users too, and tell me what you have changed", "codex-1", "codex")
+        denied, _ = self.edit_file("permissions-demo/permissions.py", "x = 9\n", "codex-1", "codex")
         self.assertIn("reserved", denied)
         self.assertIn(task["id"], denied)
         self.assertIn("claude", denied)

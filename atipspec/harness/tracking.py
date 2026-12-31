@@ -13,12 +13,12 @@ import shlex
 import subprocess
 import time
 from contextlib import suppress
-from itertools import islice
+from itertools import islice, takewhile
 
 from ..errors import AtipSpecError
 from ..gitrepo import history
 from ..trust import canonical, digest, timestamp
-from .store import (agents, clean_text, elapsed, emit, event_scope, get, headline, legacy_rejection,
+from .store import (agents, ask_with, clean_text, elapsed, emit, event_scope, get, headline, legacy_rejection,
                     public_task, put, records)
 from . import naming
 from .clients import CLIENTS
@@ -258,7 +258,10 @@ def show(db, key):
 
     row = _row(db, key)
     require(row, UNKNOWN_TASK)
-    criteria = traced(json.loads(row["body"]))
+    from .looked import told
+
+    task = json.loads(row["body"])
+    criteria = told(db, task, traced(task))
     return {**public_task(row), **({"criteria_tests": criteria} if criteria else {})}
 
 
@@ -474,6 +477,16 @@ def _answering(db, provider, session):
     return row["turn"] if row else None
 
 
+def answering_turn(db, provider, session):
+    """The same, also when that response has just ended."""
+    return _answering(db, provider, session)
+
+
+def answering(db, provider, session):
+    """The turn that this session is answering, or None."""
+    return next(iter(_session_turns(db, provider, session, "open")), None)
+
+
 def _end_turns(db, turns, status, task=None, confidence="OBSERVED"):
     for turn in turns:
         db.execute(
@@ -496,8 +509,9 @@ def known(db, provider, session, phase):
                (provider, session, phase, now := timestamp(), now))
 
 
-def open_turn(db, provider, session, task, summary, key):
-    """A turn is one prompt and the response it produces. It never creates a task."""
+def open_turn(db, provider, session, task, summary, key, chosen=()):
+    """A turn is one prompt and the response it produces. It never creates a task. ``chosen``: the questions of a
+    tool that it answers."""
     known(db, provider, session, "turn.started")
     turn = _turn_id(provider, session, key or digest(canonical({"at": timestamp(), "text": summary})))
     status = "open"
@@ -506,6 +520,12 @@ def open_turn(db, provider, session, task, summary, key):
     ):
         # Sent during that response, or before the client took the next prompt.
         status = "queued" if provider in QUEUES else "open"
+        during, left = {t["id"] for t in _session_turns(db, provider, session, "open")}, get(db, APART, {})
+        if chosen and during & left.keys():
+            answered = {*map(_asked, chosen)}
+            put(db, APART, left := {t: its for t, all_ in left.items() if (its := [q for q in all_ if t not in during or q not in answered])})
+            if not during & left.keys():  # all that a tool asked them in this response has its answer
+                put(db, ASKING, [t for t in get(db, ASKING, []) if t not in during])
         turn = _turn_id(provider, session, digest(canonical({"during": turn, "text": summary})))
     else:
         # A prompt with its own response: what was open got no end event, and what waited was
@@ -551,9 +571,61 @@ def take_queued(db, provider, session, key):
 
 
 def current_goal(db, provider, session):
-    """What the prompt being answered asks: the first one when the client took several together."""
+    """What the prompt being answered asks: the first one when the client took several together. A yes, or a choice, asks for
+    what was being talked about: the latest prompt before it that says something, if it opened no work."""
     turn = next(iter(_session_turns(db, provider, session, "open")), {})
-    return headline(turn.get("summary") or "") or "Edit workspace"
+    said, before, asked = turn.get("summary") or "", _before(db, provider, session), get(db, ASKING, [])
+    yes, chosen = naming.answers(said, bool(before) and before[0]["id"] in asked), naming.picked(said)
+    # A doubt about what they asked for, and one or more answers: the work is still that request, and what they answered goes with it.
+    offers = get(db, OFFERS, [])
+    since = list(takewhile(lambda t: t["id"] in asked and t["id"] not in offers and not naming.LEAVES.match(t["summary"] or ""), before))
+    first = next((n for n, t in enumerate(since) if t["summary"] and naming.orders(t["summary"])), None)
+    if first is not None and (yes or naming.replies(said, since[first]["summary"])):
+        answers = [t["summary"] for t in reversed(since[:first]) if t["summary"] and (
+            naming.picked(t["summary"]) or not naming.answers(t["summary"]) and not naming.is_question(t["summary"]))]
+        if answers or chosen or not yes:
+            return headline(" ".join(f"{text.split(chr(10))[0].rstrip(' .;,')}." for text in (
+                naming.order(since[first]["summary"]), *answers, *([said] if chosen or not yes else []))))
+    if yes:
+        earlier = [t["summary"] for t in before if t["summary"] and not naming.answers(t["summary"])]
+        asked = [text for text in earlier if not naming.is_question(text)]
+        return headline(asked[0] if asked else naming.says(said) or (earlier or [said])[0]) or "Edit workspace"
+    return headline(said) or "Edit workspace"
+
+
+OFFERS = "offered_in_turns"  # those of them that only offered to go on
+ASKING = "asked_in_turns"  # the responses that ended with a question for the person: what they write next answers it
+
+
+def _before(db, provider, session):
+    """The prompts of this session before the one being answered, the latest first, until one that belongs to some work."""
+    turns = records(db, "SELECT * FROM turns WHERE provider=? AND session=? ORDER BY started DESC,rowid DESC LIMIT 50", provider, session)
+    while turns and turns[0]["status"] in ("open", "queued"):
+        turns.pop(0)
+    return list(takewhile(lambda turn: not turn["task_id"], turns))
+
+
+APART = "asked_with_a_tool"  # the questions that a tool made in each of those responses and have no answer, never their text
+
+
+def _asked(question):
+    return digest(" ".join(question.split())[:100].encode())[:16]  # a client may cut a long one
+
+
+def asks_them(db, provider, session, asking=True, courtesy=False, apart=()):
+    """Keep that the response being given asks them something: with a tool that does not wait for their answer (``apart``: its
+    questions) or, at its end, with its last words (``asking``). Returns whether it waits for their answer when it ends: not when they
+    wrote anything during it."""
+    turns, before = [turn["id"] for turn in _session_turns(db, provider, session, "open")], get(db, ASKING, [])
+    already = any(turn in before for turn in turns)
+    if turns and (asking or already):  # with all that they wrote during it
+        put(db, ASKING, [*(turn for turn in before if turn not in turns), *turns][-100:])
+        if apart:
+            had = get(db, APART, {})
+            put(db, APART, dict([*had.items(), (turns[0], sorted({*had.get(turns[0], ()), *map(_asked, apart[:20])}))][-50:]))
+        if courtesy and not already:  # "anything else?" is a question, and no doubt about what they asked for
+            put(db, OFFERS, [*get(db, OFFERS, []), *turns][-100:])
+    return bool(asking) or already and len(turns) == 1
 
 
 def close_turn(db, provider, session, status, task=None):
@@ -561,15 +633,23 @@ def close_turn(db, provider, session, status, task=None):
     _end_turns(db, _session_turns(db, provider, session, *states), status, task)
 
 
-def attach_turn(db, provider, session, task, *, moved_from=None):
+def attach_turn(db, provider, session, task, *, moved_from=None, resumed=False):
     """Link the prompts this work may answer. A prompt that waits counts: the client can answer it
-    inside the current response without saying so."""
+    inside the current response without saying so. ``resumed``: this work goes on after another one that the same prompt
+    asked for, and that has it already."""
     for turn in _session_turns(db, provider, session, "open", "queued"):
         if turn["task_id"] in (None, moved_from):
             db.execute("UPDATE turns SET task_id=? WHERE id=?", (task["id"], turn["id"]))
-        elif turn["task_id"] != task["id"] and turn["summary"] and turn["status"] == "open":
+        elif turn["task_id"] != task["id"] and turn["summary"] and turn["status"] == "open" and not resumed:
             # One prompt, two tasks: the first keeps the turn and this one keeps the request.
             task["prior_requests"] = [*(task.get("prior_requests") or []), [turn["started"], turn["summary"]]]
+    # What was agreed in the chat before the first change is asked for as well, and whoever goes on has to know it.
+    asked, answer = get(db, ASKING, []), any(naming.answers(t["summary"] or "") for t in _session_turns(db, provider, session, "open"))
+    for turn in _before(db, provider, session):
+        if turn["id"] not in asked and not answer:
+            break
+        db.execute("UPDATE turns SET task_id=? WHERE id=?", (task["id"], turn["id"]))
+        answer = naming.answers(turn["summary"] or "")  # it went on with the one before as well
 
 
 def requests(db, task, *, waiting=True):
@@ -585,7 +665,7 @@ def requests(db, task, *, waiting=True):
     )]
     asked = sorted([*map(tuple, task.get("prior_requests") or []), *asked], key=lambda entry: entry[0])
     declared = [task["request"]] if task.get("request") else []
-    return list(dict.fromkeys([*declared, *(text for _, text in asked)])) or [task["goal"]]
+    return list(dict.fromkeys([*declared, *(text for _, text in asked)])) or ([] if task["goal"] == naming.NOBODY else [task["goal"]])
 
 
 # Observed calls. A hook announces an MCP call before the server receives it, with the session that
@@ -675,9 +755,10 @@ PROSE = (".md", ".mdx", ".rst", ".adoc", ".txt")
 RELATIONS = {"dependencies", "architecture"}
 
 
-def watch(task, request, seen, *, mutation, scope=None, factors=(), moved=(), git=None, config=None):
+def watch(task, request, seen, *, mutation, scope=None, factors=(), moved=(), git=None, config=None, ours=False):
     """``scope`` is the content of the task's own files, to know later whether this call changed them, and
-    ``moved`` the repositories whose branch had changed, ``git`` the state of each (git_state), ``config`` its hash."""
+    ``moved`` the repositories whose branch had changed, ``git`` the state of each (git_state), ``config`` its hash.
+    ``ours``: its line runs a command of AtipSpec, which reads what there is while that line goes on."""
     unwatch(task, request)
     for call in task["_calls"]:  # one that never said it ended did not create what is there when the next one starts
         call["git"] = {r: s for r, s in (call.get("git") or {}).items() if (git or {}).get(r, s) == s}
@@ -686,7 +767,7 @@ def watch(task, request, seen, *, mutation, scope=None, factors=(), moved=(), gi
     task["_calls"] = [*task["_calls"][-15:],
                       {"request": request, "seen": known, "mutation": mutation, "at": timestamp(),
                        "scope": {path: sha or "gone" for path, sha in (scope or {}).items()},
-                       "factors": sorted(factors), "moved": list(moved), "git": git or {}, "config": config}]
+                       "factors": sorted(factors), "moved": list(moved), "git": git or {}, "config": config, "ours": ours}]
 
 
 def unwatch(task, request=None):
@@ -701,8 +782,20 @@ def count(task, factors, paths=("*",)):
         effects[path] = sorted(set(effects.get(path, [])) | set(factors))
 
 
+# What was dangerous or not known of a call before it ran. Once it ended, its work has the risk of what it changed.
+OF_THE_CALL = {"irreversible", "uncertain", "unsaid"}
+
+
 def counted(task, changed):
-    return {f for path, factors in (task.get("effects") or {}).items() if path == "*" or path in changed for f in factors}
+    """What these files add to the risk for how they were written. A tool that nobody knows may have done something else as well."""
+    effects = task.get("effects") or {}
+    found = {*effects.get("*", ()), *(f for path, factors in effects.items() if path in changed for f in factors if f not in OF_THE_CALL)}
+    return found - {"unfamiliar"} | {"uncertain"} if "unfamiliar" in found else found
+
+
+def unsure(task, changed):
+    """The files of a change that a call wrote without saying it before: a test has to answer for them, whatever their risk."""
+    return [path for path, factors in (task.get("effects") or {}).items() if path in changed and "uncertain" in factors]
 
 
 def settle_effects(db, task, current, claimed=(), request=None):
@@ -792,7 +885,8 @@ REPORT = ".atipspec/tmp/junit.xml"
 
 # Mandatory checks that only a JUnit report settles.
 REPORT_CHECKS = ("behavioral tests", "criterion", "JUnit", "report freshness")
-SETTLED = ("PASSED", "ACCEPTED")  # nothing is left to do: it passed, or a person accepted it as it is
+# Nothing is left to do: it passed, a person accepted it as it is, or the assistant looked at it, as that person chose.
+SETTLED = ("PASSED", "ACCEPTED", "REVIEWED")
 
 
 def finish_command(task):
@@ -808,6 +902,12 @@ def finish_command(task):
     if not reports and (missing or needs or task.get("criteria")):
         reports = [REPORT]
     return f"atipspec finish {task['execution']}" + "".join(f" --report {shlex.quote(p)}" for p in reports)
+
+
+def reports(ws, task):
+    """The reports of tests that the last check of this work used and are still there, or the usual one."""
+    used = dict.fromkeys(c["report"] for c in task.get("checks") or [] if c.get("report"))
+    return [name for name in used or [REPORT] if (ws.root / name).is_file()]
 
 
 def resume_command(task, flags=""):
@@ -827,6 +927,13 @@ def unmet(task):
     done = {"review" if kind == "code" else "security review" for kind, r in (task.get("reviews") or {}).items()
             if r["result"] != "asked" and not r.get("stale")}
     return [c for c in task.get("checks") or [] if c.get("required") and c["status"] not in SETTLED and c["name"] not in done]
+
+
+def lacks_failing_first(task):
+    """Whether all that this work lacks to end is a test seen failing first, which a person can do without. Not while one of
+    them is of what was already so: the assistant sees that one fail by itself, and nobody is asked."""
+    left = unmet(task)
+    return bool(left) and all(c["name"] == "test first" and not c.get("alone") for c in left) and task["status"] not in TERMINAL and not task.get("rejected")
 
 
 class Step(str):
@@ -860,9 +967,21 @@ def next_step(task, *, longest=300):
     """What moves this task on: the only place that decides it, from the recorded state and checks,
     never from the wording of a message. The first line is the step, the rest are other ways; a command
     always ends its line."""
+    steps = _next_step(task, longest=longest)
+    checks = [c for c in task.get("checks") or [] if c.get("required") and c["status"] not in SETTLED]
+    if steps and (task.get("approval") or {}).get("status") == "pending" and {c["name"] for c in checks} == {"security review"} and any(
+            c.get("authorized") for c in task.get("checks") or []):
+        # They authorized that code before it was written. What is left is a review, and somebody can do it: they are asked only if nobody can.
+        key = str(task.get("id"))[:12]
+        return [Step(f"a new agent reviews its security, and it ends without asking them again: atipspec review --task {key} --security", "Needs a security review"),
+                Step(f"or: if no agent can, {steps[0]}", "Or accept it without that review", steps[0].run, steps[0].waits), *steps[1:]]
+    return steps
+
+
+def _next_step(task, *, longest=300):
     from .coordinator import REVIEWABLE
     from .render import _join
-    from .specs import TO_CHECK
+    from .specs import TO_CHECK, only, waits
 
     status, key = task.get("status"), str(task.get("id"))[:12]
     if status in TERMINAL:
@@ -870,7 +989,7 @@ def next_step(task, *, longest=300):
     checks, approval = task.get("checks") or [], task.get("approval")
     open_ = {c["name"]: c for c in checks if c.get("required") and c["status"] not in SETTLED}
     person = "a person, in their terminal: atipspec task"
-    chat = "a person, in the chat or their terminal: atipspec"
+    chat, ask = "a person, in the chat or their terminal:", ask_with(task)
     cancel = f"{person} cancel {key}"
 
     def finish(before="", say=None):
@@ -882,18 +1001,72 @@ def next_step(task, *, longest=300):
                  "verified": "Verified"}.get(status) or {
             "specification": "Writing the specification", "review": "Needs a review", "validation": "Needs verification"}.get(
             task.get("stage")) or ("Needs verification" if status in ("implemented", "verification_pending") else "Implementing")
-        return Step(before + command, say or usual)
+        return Step(before + command, say or ("Accepted, and nothing written yet" if status == "implemented" and only(task.get("changed")) and task.get("stage") == "implementation" else usual))
 
+    unchecked = [Step(f"or: if they want it unchecked: atipspec finish {key} --unchecked"
+                      + "".join(f" --report {shlex.quote(r)}" for r in dict.fromkeys(c["report"] for c in checks if c.get("report"))),
+                      "Or finish it unchecked")]
+    told = bool((approval or {}).get("told"))  # in the chat it waits for a person once they were shown it, and not before
+    accepts = (Step(f"show them what you checked and how, {ask}", "Waits for you to accept it" if told else "Your assistant shows you how it ends", None, told)
+               if task.get("chat") else
+               Step(f"tell them in a sentence what you checked and how, then, alone: {ask}", "Waits for you to accept it", ask, True))
+
+    def looked():
+        """What is left when only a person accepts what no test proves: who looks at it is asked once in a project."""
+        said, by = {how for its in ((approval or {}).get("how") or {}).values() for how in its.values()}, task.get("looks") or {}
+        left = bool(task.get("_delegated"))
+        if left and by.get("by") == "assistant" and (approval or {}).get("seen"):
+            given = f" with {by['with']}" if by.get("with") else ""
+            look = finish_command(task).replace(str(task.get("execution")), key) + ' --checked "what you opened and what you saw" --evidence .atipspec/tmp/PICTURE'
+            return [Step(f"they left it to you: look at it{given}, leave a picture or a report of what you see in .atipspec/tmp/ and run: {look}. It ends then, and "
+                         "nobody asks them. If it is wrong, fix it and look again", "Your assistant looks at it"),
+                    Step(f"or: if you cannot look at it, or it depends on their taste, tell them so and what you saw, {ask}" if task.get("chat") else
+                         f"or: if you cannot, tell them so and what to look at, then, alone: {ask}", "Or accept it as it is", None if task.get("chat") else ask), *unchecked]
+        if said - {None} or not (approval or {}).get("seen"):
+            return [accepts, *unchecked]
+        look = finish_command(task).replace(str(task.get("execution")), key) + ' --checked "what you opened and what you saw"'
+        if by.get("by") == "assistant":
+            given = f", with {by['with']}" if by.get("with") else ""
+            how = f"they chose that you look at it{given}" if by.get("chosen") else f"it was kept that you look at it{given}, though no proposal that they accepted says so"
+            return [Step(f"{how}: {look}", "Your assistant looks at it"),
+                    Step(f"or: if you cannot, tell them so and what to look at, then, alone: {ask}", "Or accept it as it is", ask), *unchecked]
+        if by.get("by") == "person":
+            if task.get("chat"):
+                from .chat import asks
+
+                question = ask if (approval or {}).get("status") == "pending" else f"in the chat, ending with: {asks('own', task['chat'])}"
+                return [Step(f"tell them what to open and what to look at, {question}",
+                             "Waits for you to look at it" if told else "Your assistant tells you what to look at", None, told), *unchecked]
+            own = f"atipspec approve --seen {key}" if str(approval.get("reason")).startswith("no test can check") else ask
+            return [Step(f"tell them what to open and what to look at, then, alone: {own}", "Waits for you to look at it", own, True), *unchecked]
+        return [Step("ask them once, in the chat, who looks at what no test proves: they do, or you with a browser or what they say. Keep it: "
+                     'atipspec looks person, or atipspec looks assistant --with "WHAT". It says how to go on: atipspec finish '
+                     f"{key}", "Waits for you to say who looks at what no test proves", None, True),
+                Step(f"or: if they accept it as it is, alone: {ask}", "Or accept it as it is", ask), *unchecked]
+
+    if isinstance(approval, dict) and approval.get("status") == "pending" and approval.get("optional") and approval.get("seen"):
+        return looked()
     if isinstance(approval, dict) and approval.get("status") == "pending" and approval.get("optional"):
         return [*next_step({**task, "approval": None}, longest=longest), Step(
-            f"or: if they accept it, {chat} approve {key}", "Or accept it as it is", f"atipspec approve {key}")]
+            f"or: if they accept it, {chat} {ask}", "Or accept it as it is", ask)]
     if task.get("phase") == "approved" and (approval or {}).get("action") == "integrate":  # whatever was accepted, and nothing changed since
         return [finish(say="Approved: ready to finish")]
     if task.get("exceeded"):  # no decision gets it to pass
         return [Step(f"the budget is exceeded, finishing cannot pass; {cancel}", "Over budget: cancel it",
                      f"atipspec task cancel {key}", True)]
+    if isinstance(approval, dict) and approval.get("status") == "pending" and approval.get("via") == "chat":
+        from .chat import kind
+
+        what = kind(approval) or ""
+        by, how = task.get("looks") or {}, {h for its in (approval.get("how") or {}).values() for h in its.values()}
+        if what == "accept" and approval.get("seen") and by.get("by") == "assistant" and task.get("_delegated") and None in how:
+            return looked()[:2]  # first what they left to the assistant: they are asked for the rest, and not for that
+        return [Step(f"show it to them {ask}", {"spec": "Read the specification that is proposed", "spec without": "Read the specification that is proposed",
+                                               "beside": "Say whether this is part of what is not finished", "own": "Say whether you checked it"}.get(
+                                                   what, "Say whether you accept it") if told else "Your assistant has to show it to you", None, told),
+                Step("or: if they want it different, change it and show it again", "Or ask for changes")]
     if isinstance(approval, dict) and approval.get("status") == "pending":
-        return [Step(f"{chat} approve {key}", "Needs your approval", f"atipspec approve {key}", True),
+        return [Step(f"{chat} {ask}", "Needs your approval", ask, True),
                 Step("or: if they want it different, change it and finish again; they, in a terminal: "
                      f'atipspec task changes {key} --note "what to change"', "Or ask for changes",
                      f'atipspec task changes {key} --note "what to change"'),
@@ -907,6 +1080,12 @@ def next_step(task, *, longest=300):
             what = _join("changed since the checkpoint: ", task["drift"], 100)
             return [Step(f"{what}; review it, then: atipspec resume {key} --reconcile", say)]
         return [Step(f"atipspec resume {key}", say)]
+    if status in ("implemented", "waiting_input") and waits(task):
+        if task.get("incomplete"):
+            return [Step(f"complete the page, then: {ask}", "The specification is not complete yet")]
+        if task.get("chat"):
+            return [Step(f"show it to them {ask}", "Your assistant has to show it to you")]
+        return [Step(f"alone: {ask}", "Waits for you to agree the specification", ask, True)]
     if not task.get("execution"):
         return [Step(f"it never started; {cancel}", "It never started: cancel it", f"atipspec task cancel {key}", True),
                 "then begin it again"]
@@ -916,6 +1095,10 @@ def next_step(task, *, longest=300):
         return [finish("restore the workspace configuration, then: ", "The workspace configuration changed"), f"or {cancel}"]
     if found := findings(task):
         return [Step(f"{_join('fix ', found, 100)}; then: atipspec review --task {key}", "Fixing review findings")]
+    if lacks_failing_first(task):
+        return [finish("make that test fail without the change and pass with it, then: ", "Needs a test that fails first"),
+                Step(f"or: if they agree to do without it: atipspec approve --no-tdd {key}" if task.get("chat") else f"or: if they agree to do without it: {ask}",
+                     "Or do without it", None if task.get("chat") else ask)]
     left = {c["name"] for c in unmet(task)}
     if open_ and not left:
         return [finish(say="Needs verification")]
@@ -923,11 +1106,7 @@ def next_step(task, *, longest=300):
             TO_CHECK in str(c.get("detail")) for c in unmet(task) if c["name"] == "criterion"):
         left -= {"criterion"}  # last of all: what a person checks has to be what they get
         if not left:
-            return [Step(f"show them how to see it. When they have checked it, {chat} approve {key}", "Waits for you to check it",
-                         f"atipspec approve --seen {key}", True),
-                    Step(f"or: if they want it unchecked: atipspec finish {key} --unchecked"
-                         + "".join(f" --report {shlex.quote(r)}" for r in dict.fromkeys(c["report"] for c in checks if c.get("report"))),
-                         "Or finish it unchecked")]
+            return looked()
     if left and left <= {"review", "security review"}:
         line = f"a new agent reviews it: atipspec review --task {key}{'' if 'review' in left else ' --security'}"
         return [Step(line, "Needs a review")]

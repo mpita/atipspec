@@ -843,6 +843,7 @@ class Stopped(Shared):
     CHECKS = {
         "implementation": ("agent", "make the change"),
         "scope": ("chat", "the other changes stay as they are"),
+        "refused change": ("chat", "it stays, although they did not want what it was for"),
         "authorship": ("chat", "the other changes stay as they are"),
         "deletion": ("chat", "the files stay deleted"),
         "reference revisions": ("chat", "it was done for this other branch"),
@@ -889,7 +890,7 @@ class Stopped(Shared):
             text = (ROOT / "atipspec/harness" / file).read_text(encoding="utf-8")
             named |= {name for name in re.findall(r"(?:\badd|\bentry|\byield)\s*\(?\s*\"([\w ]+)\",", text)}
         named |= coordinator.REVIEWABLE
-        advisory = {"objective", "specifications", "code", "feature"}
+        advisory = {"objective", "specifications", "code", "feature", "look"}
         self.assertEqual(named - advisory, set(self.CHECKS) - {"review"})
         self.assertEqual(set(hooks.NEXT), set(self.ACTIONS))
 
@@ -907,6 +908,18 @@ class Stopped(Shared):
         for path, text in self.many().items():
             self.write(path, text)
         return "gen/a0.py"
+
+    def _refused_change(self):
+        """As a no in the chat leaves it: see test_tenth_run.py."""
+        from atipspec.harness import store, tracking
+
+        self.prompt("Change x")
+        self.edit_file(APP, "x = 2\n")
+        with store.connect(self.ws) as db, store.transaction(db, write=True):
+            task = tracking.required_task(db, self.tasks("claude-1")[0]["id"])
+            task["_unwanted"] = {ref: sha for ref, sha in tracking.footprint(db).items() if ref == f"file:root:{APP}"}
+            tracking.persist(db, task)
+        return "They did not want what this was changed for, and it is still there: app.py"
 
     def _authorship(self):
         self.prompt("Change x")

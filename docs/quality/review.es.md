@@ -46,4 +46,4 @@ Accepted by a person without a review  security review
 
 ## Qué no demuestra
 
-El asistente dice que revisó otro agente. AtipSpec comprueba qué contenido se revisó, no quién lo hizo.
+El asistente dice que revisó otro agente. AtipSpec comprueba qué contenido se revisó, y si el asistente lanzó otro agente después de preparar la revisión: no lo que ese agente leyó. Un agente que empieza con toda la conversación no cuenta como otro lector, y en Codex empieza así si no se le dice lo contrario. Si no lanzó ninguno que cuente, la revisión se cuenta como suya («el asistente lo revisó él mismo»), la ves en el resumen, y no sustituye a tu mirada al final del [código sensible](../decide/approve.md#before). Nunca se te pide que revises tú el código.

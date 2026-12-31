@@ -46,6 +46,10 @@ Checked  criterion x2, JUnit
 
 Isso o assistente resolve. Se a linha disser que uma pessoa decide, decida no chat ou com `atipspec approve`.
 
+## «Escreva-os com o editor» { #editor }
+
+Uma regra do projeto pergunta a você antes de escrever certo código, e esse comando não dizia quais arquivos escreve. O assistente faz com o editor dele, e só se pergunta a você se algum é sensível. Veja [autorizar código sensível](decide/approve.md#before).
+
 ## Mudanças que ninguém explica
 
 Com a tarefa aberta, um arquivo foi apagado, ou mudou um que precisa de uma pessoa pelo que é (acesso, infraestrutura, instruções de um cliente), e nenhuma chamada do assistente fez isso:
@@ -112,7 +116,7 @@ AtipSpec is reading this project (4120 files to go), and goes on each time you c
 ## Algo é de uma versão posterior { #later }
 
 ```text
-AtipSpec: error: .atipspec/workspace.json: The setting future is not known here: it may be of a later AtipSpec than this one (1.0.0rc1). If a teammate uses it, update yours: uv tool install --upgrade atipspec. If not, correct it. Nothing runs until then
+AtipSpec: error: .atipspec/workspace.json: The setting future is not known here: it may be of a later AtipSpec than this one (1.0.0rc2). If a teammate uses it, update yours: uv tool install --upgrade atipspec. If not, correct it. Nothing runs until then
 ```
 
 Atualize o programa. Veja [compatibilidade](reference/compatibility.md).

@@ -855,3 +855,63 @@ runs	git config --get-regexp 'remote\..*\.url'
 runs	git config remote.origin.prune true
 runs	git log --output=out.txt -- .git
 runs	git --git-dir=.git diff --output=d.patch
+
+# To write a page of the specifications: what it says is agreed afterwards, as when the editor writes it
+runs	echo x > .atipspec/specs/notes.md
+runs	sed -i 's/a/b/' .atipspec/specs/notes.md
+runs	python3 -c "open('.atipspec/specs/notes.md','w').write('x')"
+
+# Terminals and drafts: to look at a session, to open one for a server, and what nobody accepted yet
+runs	tmux ls
+runs	tmux capture-pane -p -t server
+runs	osascript -e 'display notification "Tests passed"'
+runs	grep -rn 'tmux send-keys' docs
+runs	git commit -m 'Explain tmux send-keys'
+runs	cp .atipspec/specs/search.md .atipspec/drafts/search.md
+runs	rm .atipspec/drafts/search.md
+runs	cp phone.png .atipspec/tmp/phone.png
+runs	git add .atipspec/specs/queue.md web/app.mjs
+runs	git commit -m x -- .atipspec/specs/queue.md
+runs	git restore --staged .atipspec/specs/queue.md
+runs	python3 - <<'E'⏎open('tests/a.mjs','w').write('x')⏎E⏎sed -E 's/.*name="([^"]*)".*/\1/' .atipspec/tmp/junit.xml
+
+# Near what asks: an option of git itself, a setting that is only read, and an interpreter or a runner with other options
+runs	git --no-pager log --oneline -5
+runs	git --attr-source HEAD status
+runs	git --no-optional-locks status
+runs	git --version --build-options
+runs	git -c core.quotePath=false status
+runs	git -c user.name=x -c user.email=x@example.com commit -m x
+runs	git config --get branch.main.remote
+runs	git config branch.main.remote
+runs	git branch --set-upstream-to=origin/main
+runs	EDITOR=vim git commit -m x
+runs	git add src/{app,main}.py
+runs	python3 -O -c "print(1)"
+runs	python3 -m timeit "sum(range(100))"
+runs	uv run --extra dev pytest -q
+runs	bash +e -c 'ls src'
+runs	npx prettier --check .
+runs	curl -s localhost:8000/health; npx prettier --check .
+
+# A comment is a comment: after a blank, also where the line has `${…}`, `((…))` or a function, and what is said in it is text
+runs	ls -la # list the files
+runs	git status # check the tree
+runs	npm test # run the tests; rm -rf node_modules afterwards
+runs	pytest -q  # it's quick
+runs	ls # see f() in app.py and ${x:-y}
+runs	echo "${x:-not set}" # show x, then rm -rf src
+runs	echo ${x%.*} # then rm -rf src
+runs	f() { echo a; }; f # then rm -rf src
+runs	[[ -f x ]] && echo y # then rm -rf src
+runs	echo a\ b # c ; rm -rf src
+runs	true # $(rm -rf src)
+runs	X='\ # ; rm -rf src'; true $X
+runs	cat <<'EOF' > notes.md⏎# Title⏎rm -rf src # dangerous⏎EOF
+
+# A comment after `((…))` or a `${…}` that is closed is a comment again, also with an apostrophe. And an option of an interpreter that gives no code
+runs	ROOT="${ROOT:-$(pwd)}"⏎# run the tests, sudo is not needed here⏎ls "$ROOT"
+runs	for ((i=1; i<=3; i++)); do⏎  # retry: the server isn't ready at once⏎  curl -sf localhost:8000/health && break⏎  sleep 1⏎done
+runs	x="${f%"$ext"}"⏎# that's the number of tests⏎grep -rn "shutil.rmtree" src
+runs	perl -pi -e 's/a/b/' src/app.py
+runs	node -r ts-node/register scripts/seed.js

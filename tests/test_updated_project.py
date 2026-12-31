@@ -191,7 +191,7 @@ class Pieces(unittest.TestCase):
         self.assertEqual(pieces.found("<!-- atipspec:workspace -->\nanything\n<!-- /atipspec:workspace -->\n", "workspace"), [])
 
     def test_the_order_of_versions(self):
-        listed = ["0.3.1", "0.5.0rc1", "0.5.0rc3", "0.5.0", "1.0.0rc1", "1.0.0rc10", "1.0.0", "1.0.1", "1.10.0"]
+        listed = ["0.3.1", "0.5.0rc1", "0.5.0rc3", "0.5.0", "1.0.0rc2", "1.0.0rc20", "1.0.0", "1.0.1", "1.10.0"]
         self.assertEqual(sorted(reversed(listed), key=pieces.order), listed)
 
 

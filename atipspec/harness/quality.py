@@ -29,6 +29,7 @@ CONFIG_PATH = re.compile(
     r"karma\.conf\.\w+|\.mocharc\.\w+|package\.json|phpunit\.xml|codecov\.ya?ml)$"
 )
 CI_PATH = re.compile(r"(^|/)(\.github/workflows/[^/]+\.ya?ml|\.gitlab-ci\.yml|Jenkinsfile|azure-pipelines\.yml)$")
+PROGRAM = re.compile(r"\.(?:py|[cm]?[jt]sx?|vue|svelte|go|rs|rb|java|kt|cs|php|swift)$")
 # Configuration patterns that exclude, deselect or tolerate failing checks.
 RELAXING = re.compile(
     r"(--deselect|--ignore(?:-glob)?=?|-k\s+['\"]?not\b|testPathIgnorePatterns|coveragePathIgnorePatterns|"
@@ -50,7 +51,7 @@ def _literal(node):
 def _python(text):
     try:
         tree = ast.parse(text)
-    except SyntaxError:
+    except (SyntaxError, ValueError, MemoryError, RecursionError):
         return None
     tests = {}
     skips = 0
@@ -86,7 +87,7 @@ def _python(text):
                         expected.extend(filter(None, map(_literal, args[1:])))
                     else:
                         weak += 1
-            tests[node.name] = {"strong": strong, "weak": weak, "trivial": trivial, "expected": sorted(expected)}
+            tests[node.name] = {"strong": strong, "weak": weak, "trivial": trivial, "expected": sorted(expected), "times": tests.get(node.name, {}).get("times", 0) + 1}
         elif isinstance(node, ast.Call):
             name = ast.unparse(node.func)
             if re.fullmatch(r"(pytest\.)?(skip|importorskip)|unittest\.skip\w*", name):
@@ -107,7 +108,7 @@ def _javascript(text):
         weak = len(re.findall(r"\.(?:toBeTruthy|toBeFalsy|toBeDefined|toBeUndefined|toBeNull)\(", body))
         trivial = len(re.findall(r"expect\(\s*(?:true|1)\s*\)\.(?:toBe\(\s*(?:true|1)\s*\)|toBeTruthy\(\))", body))
         expected = sorted(re.findall(r"\.(?:toBe|toEqual|toStrictEqual)\(\s*([^()]{1,80})\)", body))
-        tests[match.group(3)] = {"strong": strong - trivial, "weak": weak, "trivial": trivial, "expected": expected}
+        tests[match.group(3)] = {"strong": strong - trivial, "weak": weak, "trivial": trivial, "expected": expected, "times": tests.get(match.group(3), {}).get("times", 0) + 1}
     return {
         "tests": tests,
         "skips": len(re.findall(r"\b(?:it|test|describe)\.(?:skip|todo)\b|\bx(?:it|describe|test)\s*\(", text)),
@@ -139,6 +140,55 @@ def committed_shapes(ws, asked):
     for repo, its in places.items():
         held = _held(ws, repo, its.values())
         found.update({key: _shape(place, held[place].decode("utf-8", "replace")) for key, place in its.items() if place in held and len(held[place]) <= 1_000_000})
+    return found
+
+
+def held_before(ws, start, task, files):
+    """What these test files held when the work began or first touched them, and what the commit of then has of the others. Its end is
+    compared with this, and a proposal says with this which tests go: the two cannot differ."""
+    known = {**start.get("tests", {}), **task.get("_tests", {})}
+    return known, committed_shapes(ws, dict.fromkeys(sorted({*files} & {*(start.get("before") or {})} - known.keys()), start.get("revisions")))
+
+
+# How a file of tests is called, and where they are: whoever runs them looks for one or the other.
+NAMED = re.compile(r"(?:^|/)(?:test_[^/]*|[^/]*_test|[^/]*(?:Tests?|Spec)|[^/]*[._](?:test|spec)|__tests__/[^/]+)\.\w+$|\.bats$")
+HOME = re.compile(r"(?:^|/)(?:tests?|__tests__|spec)/")
+CODE = re.compile(PROGRAM.pattern[:-2] + r"|dart|exs?|c|cc|cpp|cxx|m|mm|scala|groovy|fs|vb|clj|hs|lua|pl|t|bats|sh)$")
+# What declares a test, and what else may check something in a file beside the tests that are read one by one.
+DECLARED = re.compile(r"\b(?:it|test)(?:\.\w+)*\s*[(`]|\bdef\s+test")
+BESIDE = re.compile(r"^assert\b|\bload_tests\b|\.each\b|\bspecify\b|^class\s+\w+\s*\((?!\s*(?:unittest\.)?TestCase\s*\))|"
+                    r"^(?!(?:describe|it|test|before\w*|after\w*|jest|vi|sys|unittest|import|require|if|for|from)\b)[\w.]+\(", re.M)
+
+
+def _still_run(name, other):
+    """Whether whoever runs the tests of one file runs those of the other: it is code as it was, and is called or placed as tests are."""
+    scripts = name.endswith(SCRIPTS) and other.endswith(SCRIPTS)
+    return ((scripts or name.rpartition(".")[2] == other.rpartition(".")[2]) and _kind(other) == "test" and bool(NAMED.search(other) or not NAMED.search(name))
+            and bool(HOME.search(other) or not HOME.search(name) or scripts and NAMED.search(other)) and not (other.endswith(".go") and re.search(r"(?:^|/)(?:[_.][^/]*$|testdata/)", other)))
+
+
+def _has_tests(name, shape):
+    """Whether a file has tests, or is called as one of them and is a program."""
+    return bool(shape.get("cases") or any(row[0] in "tsw" for row in shape.get("lines") or ()) or CODE.search(name) and NAMED.search(name))
+
+
+def tests_gone(before, after, paths, held, allowed, let):
+    """The test files that are there no more, {file: what a person is asked, or None}. That one is gone is a fact, and only another fact says that
+    nothing was lost: they had let it go (``allowed``), this work leaves the same content with another name where tests are run, it was
+    empty, or their yes to a proposal named each test that it had, and it had nothing else (``let``). That its tests may be in other files is no fact: they are asked.
+    One that is not called as a test, and where no test was seen, is in no answer. ``held``: what was read of each one."""
+    new, found = {}, {}
+    for path, sha in after.items():
+        if path not in before:
+            new.setdefault(sha, []).append(path.split(":", 2)[2])
+    for path in paths:
+        name, shape = path.split(":", 2)[2], held.get(path) or {}
+        tests = shape.get("cases") or {}
+        if path in allowed or before[path] == digest(b"") or any(_still_run(name, other) for other in new.get(before[path], ())) or (
+                tests and shape.get("only") and all((path, test) in let and case.get("times") == 1 for test, case in tests.items())):
+            found[path] = None
+        elif _has_tests(name, shape):
+            found[path] = f"{path}: test file deleted"
     return found
 
 
@@ -238,6 +288,7 @@ def _shape(name, text):
         "skips": shape["skips"],
         "focus": shape["focus"],
         "cases": tests,
+        "only": len(DECLARED.findall(text)) == len(tests) and not BESIDE.search(text),
     }
 
 
@@ -376,7 +427,6 @@ def entry(name, status, detail, required=True, **more):
     return {"name": name, "status": status, "detail": detail, "required": required, **{k: v for k, v in more.items() if v}}
 
 
-PROGRAM = re.compile(r"\.(?:py|[cm]?[jt]sx?|vue|svelte|go|rs|rb|java|kt|cs|php|swift)$")
 DEFINES = re.compile(r"^[ \t]*(?:(?:export|default|async|public|static|pub|open)[ \t]+)*(?:"
                      r"(?:def|function\*?|class|func|fn|fun|interface|struct|trait)[ \t]+(\w+)|"
                      r"(?:const|let|var)[ \t]+(\w+)[ \t]*=[ \t]*(?:async[ \t]*)?(?:function\b|\([^()\n]*\)[ \t]*=>|\w+[ \t]*=>))", re.M)
@@ -455,8 +505,12 @@ def checks(db, ws, start, task, after, risk, changed, unexpected, reports, *, un
     before = start["before"]
     deleted = delicate([key for key in own if key in before and key not in after], risk)
     back = given_back(db, before, deleted)
-    unauthorized = [key for key in deleted if key not in (task.get("authorized_deletions") or []) and key not in back]
-    if deleted and not unauthorized and back:
+    new = {sha: key for key, sha in after.items() if key not in before}
+    moved = {key: new[before[key]] for key in deleted if before[key] in new}  # it has another name, and the same content: nothing was lost
+    unauthorized = [key for key in deleted if key not in (task.get("authorized_deletions") or []) and key not in back and key not in moved]
+    if deleted and not unauthorized and moved.keys() >= {*deleted} - {*back} - {*(task.get("authorized_deletions") or [])} and moved:
+        add("deletion", "PASSED", "Another name, and the same content: " + ", ".join(f"{key} is {now}" for key, now in moved.items()), True)
+    elif deleted and not unauthorized and back:
         add("deletion", "PASSED", f"{GIT_KEEPS}{', '.join(back)}", True)
     elif deleted:
         what = "Taken out of Git" if "taken out of Git" in map(absent.get, unauthorized) else "Deleted"
@@ -490,23 +544,37 @@ def checks(db, ws, start, task, after, risk, changed, unexpected, reports, *, un
         True,
     )
     current = initial_tests(ws, changed)
-    baseline = {**start.get("tests", {}), **task.get("_tests", {})}
     weakened, review = [], []
     existed = set(start.get("before") or {})
     # Changed without a captured baseline (a shell command wrote it): compare with the committed
     # version; with none, weakening cannot be ruled out and a person reviews it.
-    committed = committed_shapes(ws, dict.fromkeys(sorted(set(current) & existed - set(baseline)), start.get("revisions")))
-    unknown = [path for path, shape in committed.items() if shape is None and current[path].get("lines") != []]
+    away = [path for path in changed if path in existed and path not in after and _kind(path.split(":", 2)[2]) == "test"]
+    baseline, committed = held_before(ws, start, task, {*current, *away})
+    unknown = [path for path, shape in committed.items() if shape is None and path in current and current[path].get("lines") != []]
     baseline.update({path: shape for path, shape in committed.items() if shape is not None})
+    from .specs import let_go
+
+    let = let_go(db, ws, task)
+    lost = tests_gone(start["before"], after, away, baseline, task.get("authorized_deletions") or (), let)
+    let_go_whole = [path for path in lost if path in (task.get("authorized_deletions") or ()) and _has_tests(path.split(":", 2)[2], baseline.get(path) or {})]
+    # Those that are let go with all that they had are said, as each test of a file that stays.
+    accepted = [f"{path}: test {name} removed" for path, name in sorted(let) if path in lost and not lost[path]]
+    baseline = {path: shape for path, shape in baseline.items() if path not in away}
     # What is there and could not be read (over 1 MB), or is gone and nobody had read.
     unlike = [f"{path} (its content was not read)" for path in changed
-              if _kind(path.split(":", 2)[2]) and path not in current and (path in after or path not in baseline)]
+              if _kind(path.split(":", 2)[2]) and path not in current and path not in lost and (path in after or path not in baseline)]
     # Code of a language that writes its tests in the same file is no test, if it has none.
     current = {path: s for path, s in current.items() if s.get("lines") != [] or baseline.get(path, {}).get("lines")}
     new, gone = testlines.moved([[side.get(path, {}).get("lines") for side in (baseline, current)]
                                  for path in changed if path not in unknown])
+    # One of two with the same name, or of a work that an earlier version began, is not told from the other: that is asked.
+    given = {f"{path}: test {name} removed" for path, name in let if (baseline.get(path) or {}).get("cases", {}).get(name, {}).get("times") == 1}
+    weakened += filter(None, lost.values())
     for path in sorted(set(changed) & set(baseline)):
         for reason in weakening(path, baseline[path], current.get(path), new, gone):
+            if reason in given:
+                accepted.append(reason)
+                continue
             mark, _, said = reason.partition(": ")
             kind = {"review": review, "unlike": unlike}.get(mark)
             weakened.append(reason) if kind is None else kind.append(said)
@@ -524,6 +592,8 @@ def checks(db, ws, start, task, after, risk, changed, unexpected, reports, *, un
                + (f". Not compared, read it: {', '.join(unlike)}" if unlike else ""), "")
     elif unlike:
         add("test strength", "SKIPPED", f"Not compared, read it: {', '.join(unlike)}")
+    elif accepted:  # they read it with what they no longer ask for: it is not asked again
+        add("test strength", "ACCEPTED", f"Accepted before it was written, with what the specification no longer asks for: {'; '.join(accepted)}")
     else:
         add("test strength", "PASSED" if tests_changed or current else "SKIPPED", f"Compared {len(current)} changed test or verification files")
     def explained(reason):
@@ -553,7 +623,9 @@ def checks(db, ws, start, task, after, risk, changed, unexpected, reports, *, un
                 db, ws, task, start, found or {}, risk, own, reports,
                 new_tests=[case for path in tests_changed for case in current[path].get("cases", {}).keys()
                            - baseline.get(path, {}).get("cases", {}).keys()]):
+            more = spec.pop() if spec and isinstance(spec[-1], dict) else {}  # who settled it, or that it was already so
             add(name, status, detail, needed, items, None, *spec)
+            outcomes[-1].update(more)
         if not found and not task.get("specs"):
             files, names = additions(ws, start, own, after)
             lacks = ["specification", *["new test"] * (not tests_changed), *["review"] * (not reviewed(task))]
@@ -580,6 +652,14 @@ def checks(db, ws, start, task, after, risk, changed, unexpected, reports, *, un
     if risk["level"] == "FORBIDDEN":
         # Never reviewable: no decision turns a forbidden change into an integrable one.
         add("risk", "FAILED", "FORBIDDEN change: it stays blocked and cannot be approved", True)
+    elif (given := risk.get("authorized_before")) and not unseen:
+        # They decided on it before it was written, which is what the rule asks for. How it ended is checked, and not asked again:
+        # whatever else they accept at its end, the record never says that they accepted this risk then.
+        from .approvals import UNSIGNED
+
+        add("risk", "PASSED", f"{risk['level']} by a rule of this project. {'It was authorized' if set(given.values()) == {UNSIGNED} else 'A person authorized it'} before it was written: "
+            + ", ".join(f"{ref.split(':', 2)[2]} ({who})" for ref, who in given.items()) + ". Nobody accepted how it ended: it was checked", True)
+        outcomes[-1]["authorized"] = [ref.split(":", 2)[2] for ref in given]
     elif risk.get("approved_by") and not unseen:
         add("risk", "PASSED" if risk["level"] in ("LOW", "MODERATE") else "ACCEPTED",
             f"{risk['level']} change approved for integration by {risk['approved_by']}", True, items=opened)
@@ -593,8 +673,10 @@ def checks(db, ws, start, task, after, risk, changed, unexpected, reports, *, un
     else:
         add("risk", "PASSED", risk["level"])
     from .policy import forbids_untested, needs_tests
+    from .tracking import unsure
 
-    required = bool(needs_tests(risk, changed, after) or task["criteria"] or weakened or removals)
+    required = bool(needs_tests(risk, changed, after) or needs_tests({"level": "MODERATE", "factors": ()}, unsure(task, changed), after) or task["criteria"] or weakened or removals
+                    or let_go_whole and any(_has_tests(path.split(":", 2)[2], current[path]) for path in tests_changed))  # they let tests go: those that this work leaves are run
     forbidden = forbids_untested(ws, risk) or bool(task["criteria"]) and "the criteria of this task"
     given, failing = not_given(ws, task, changed) if required and not reports else ((), ())
     if not reports and required and (agreed := risk.get("untested")) and not (forbidden or given or failing):

@@ -11,10 +11,10 @@ Instalas el programa una vez por máquina y preparas cada proyecto una vez. Desp
 
 ## Instalar el programa
 
-Desde [PyPI](https://pypi.org/project/atipspec/1.0.0rc1/):
+Desde [PyPI](https://pypi.org/project/atipspec/1.0.0rc2/):
 
 ```bash
-uv tool install atipspec==1.0.0rc1
+uv tool install atipspec==1.0.0rc2
 atipspec --version
 ```
 
@@ -23,10 +23,10 @@ Es una versión candidata, así que pídela por su número. Sin el número recib
 Si tus contratos son archivos OpenAPI en YAML, añade el extra que los lee. Para JSON no hace falta nada:
 
 ```bash
-uv tool install "atipspec[openapi]==1.0.0rc1"
+uv tool install "atipspec[openapi]==1.0.0rc2"
 ```
 
-`uv tool install` deja `atipspec` en tu `PATH`. Los hooks del asistente ejecutan la orden por ese nombre, así que el cliente debe verla. Si tu terminal no la encuentra, ejecuta `uv tool update-shell` y abre uno nuevo. Si prefieres un entorno virtual, instala con `python -m pip install atipspec==1.0.0rc1` y actívalo antes de abrir el cliente.
+`uv tool install` deja `atipspec` en tu `PATH`. Los hooks del asistente ejecutan la orden por ese nombre, así que el cliente debe verla. Si tu terminal no la encuentra, ejecuta `uv tool update-shell` y abre uno nuevo. Si prefieres un entorno virtual, instala con `python -m pip install atipspec==1.0.0rc2` y actívalo antes de abrir el cliente.
 
 ## Preparar un proyecto
 
@@ -54,7 +54,7 @@ La primera vez, tu asistente te pide confiar en la carpeta y sus hooks. Di que s
 
 !!! note "Si usas Codex"
 
-    Codex no puede preguntar por la edición de un archivo. AtipSpec la rechaza y tú la apruebas con `atipspec approve ID`. Mira [cómo se ve](../work/specification.md#codex).
+    En el chat contestas lo que decides sobre el trabajo, un push sencillo y el borrado de archivos nombrados uno a uno. Codex no puede preguntar por ninguna otra acción: AtipSpec la rechaza y tú la apruebas en tu terminal con `atipspec approve ID`. Ver [en Codex](../decide/approve.md#codex).
 
 `init` dice `ready` solo si no conoce nada que apague los hooks. No puede ver si has confiado en ellos, ni si [tu empresa](../company.md#managed) los apaga, así que añade `not seen acting yet` (aún no se les ha visto actuar) hasta que tu asistente contesta por primera vez. Si `atipspec tasks` sale vacío después de un cambio pequeño, ve a [Si algo falla](../troubleshooting.md#no-hooks).
 
@@ -63,7 +63,7 @@ La primera vez, tu asistente te pide confiar en la carpeta y sus hooks. Di que s
 Instala la versión nueva de la misma forma, con su número:
 
 ```bash
-uv tool install --force atipspec==1.0.0rc1
+uv tool install --force atipspec==1.0.0rc2
 ```
 
 Tus proyectos siguen funcionando. Si uno tiene instrucciones de la versión anterior, tu asistente te lo dice una vez y pregunta: di que sí, o ejecuta ahí `atipspec init`. Conserva lo que escribiste y lo que editaste, y da el mismo resultado en todos los clones. Lo que conserva cada versión está en [compatibilidad](../reference/compatibility.md).
@@ -81,7 +81,7 @@ atipspec init --guided
 ```
 
 ```text
-  spec-driven delivery with a deterministic gate · v1.0.0rc1
+  spec-driven delivery with a deterministic gate · v1.0.0rc2
 ```
 
 Pregunta el nombre del proyecto, el idioma de los documentos y tus clientes.

@@ -90,6 +90,10 @@ class Part:
     files: list[tuple[str, str]] = field(default_factory=list)  # what the line wrote before in files that it names
     opaque: bool = False  # nobody knows what it does with the words it is given
     lines: bool = False  # it runs as lines the texts it is given
+    alone: bool = False  # it only looks, and what it says goes to nobody who does something else
+    stages: bool = False  # it changes what Git keeps for a commit, and no file
+    marks: str = ""  # what the line has between the previous command and it: `;`, `|`, `(`…
+    listed: tuple[str, ...] = ()  # it takes the names of files that another command lists: the variables of its loops, or "|" by `xargs`
 
     def __post_init__(self):
         self.named = self.named or list(self.written)
@@ -176,6 +180,9 @@ def _program(part):
     at = 1
     while at < len(words) and (words[at].startswith("-") and words[at] != "-" or words[at] in ("run", "exec", "x", "eval")):
         option = words[at]
+        if option == "--":  # what follows is the file, whatever its name looks like
+            at += 1
+            break
         if re.fullmatch(short, option) or option.lower() in ("-command", "--command"):
             return next((w for w in words[at + 1:] if not (part.shell and re.fullmatch(r"-\S*", w))), ""), ""
         if option in LOOKS_ONLY:
@@ -213,13 +220,21 @@ class _Word:
     inner: list[tuple]
 
 
+TEMPORARY = re.compile(r"\w+\+?=(?:\S*/)?(?:\.atipspec/tmp|(?:/private)?/(?:tmp|var)|\$\{?TMPDIR)(?:\W|$)")
+
+
 class Reader:
     """Reads lines, and the ones inside them, the way a shell does. It keeps the variables that they set."""
 
     def __init__(self):
         self.known: dict[str, _Word] = {}
+        self.doubt: set[str] = set()  # the variables that perhaps have not the temporary place that a word of the line says
         self.room = 200_000  # how much the variables may add
         self.text, self.at = "", 0
+        # A `#` starts a comment for every shell only at the start of a line or after a blank, and outside what is not read here
+        # as a shell reads it. Any other is a doubt: a comment as always, or a part of its word when ``literal`` is set.
+        self.literal = False
+        self.doubted = False  # one of those was found
 
     def read(self, text):
         """The simple commands of a line, in order. Raises ValueError when it cannot be read whole."""
@@ -232,11 +247,30 @@ class Reader:
     def _commands(self, close):
         """The commands from here to what closes them."""
         found, words, redirected, waiting = [], [], [], []
-        pieces, arrow, before, groups, cases = [], "", "", 0, 0
+        pieces, arrow, before, groups, cases, last, clear = [], "", "", 0, 0, "", True
+        # What is open and is not read here as a shell reads it: the `${` that no `}` has ended, without quotes and within a string
+        # that a quote inside one ended too early; `((` or a `(` glued to a word, which is a pattern, and what follows `=~`, with the
+        # level of the parentheses they opened at.
+        braces, quoted, pattern, regular = 0, 0, None, None
         while True:
             token = _TOKEN.match(self.text, self.at)
             kind, value = (token.lastgroup, token[0]) if token else ("end", "")
+            prior, following = self.text[self.at - 1:self.at], self.text[self.at + 1:self.at + 2]
+            if kind == "joined" and value[0] == "#":
+                # ``clear``: nothing comes before it in its line but a blank. A line that goes on is not there for a shell.
+                if braces or quoted or regular is not None or pattern is not None or not clear or close and close in value:
+                    self.doubted = True
+                    kind, value = ("text", "#") if self.literal else (kind, value)
+            elif value == "(" and kind == "separator" and pattern is None and (prior == "(" or last not in ("", "space", "separator") and following != ")" and not (
+                    prior == "=" and re.fullmatch(r"\w+\+?=", "".join(text for text, _, _ in pieces)))):  # no function, and no list given to a name
+                pattern = max(groups - (prior == "("), 0)
+            elif kind == "text" and value[0] != "\\":
+                # Some shells count the `{` within one too.
+                braces = max(braces + value.count("{") * bool(braces or value[0] == "{" and prior == "$" and last == "text") - value.count("}"), 0)
+                regular = groups if value == "=~" else None if value == "]]" and regular is not None and groups <= regular else regular
             self.at += len(value)
+            last = kind
+            clear = clear if value == "\\\n" else kind == "space" and value[-1] in " \t" or value == "\n"
             choice = cases or words and words[0].text == "case"  # its `)` closes nothing
             closes = kind == "end" or value == close and not groups and not choice
             if pieces and (closes or kind in ("space", "document", "arrow", "separator")):
@@ -255,6 +289,7 @@ class Reader:
                     words, redirected, before = [], [], ""
                 before += value
                 groups = max(groups + {"(": 1, ")": -1}.get(value, 0), 0)
+                pattern = None if value == ")" and pattern is not None and groups <= pattern else pattern
             if closes:
                 if kind == "end" and (close or groups or self.at < len(self.text)):
                     raise ValueError("unbalanced shell line")
@@ -270,15 +305,19 @@ class Reader:
                 arrow = value.lstrip("0123456789")
             elif kind == "double":
                 pieces.append(("", "", []))
-                self._quoted(pieces)
+                quoted = self._quoted(pieces, quoted)
             elif kind not in ("space", "joined", "separator"):
                 pieces.append(self._piece(kind, value))
 
-    def _quoted(self, pieces):
+    def _quoted(self, pieces, open_=0):
+        """Take a string in double quotes. Returns how many `${` of it no `}` has ended: for a shell a quote inside one does not end
+        the string, so what follows is read here in another way until a string ends them."""
         while token := _QUOTED.match(self.text, self.at):
             kind, value, self.at = token.lastgroup, token[0], token.end()
             if kind == "end":
-                return
+                return open_
+            if kind == "text" and value[0] != "\\":
+                open_ = max(open_ + value.count("{") * bool(open_ or value[0] == "{" and self.text[token.start() - 1] == "$") - value.count("}"), 0)
             if kind == "text":
                 value = value[1:].strip("\n") if value[0] == "\\" and value[1:] in tuple("\\\"$`\n") else value
                 pieces.append((value, value, []))
@@ -332,6 +371,9 @@ class Reader:
 
     def _learn(self, words):
         """Note what a command assigns, and the list of a ``for``, which is written ``{a,b}``."""
+        # `echo D=/tmp/x` or `D=/tmp/x true` may give no value to D: then what is removed there is not known to be temporary.
+        sure = bool(words) and (words[0].text in ("export", "declare", "typeset", "local", "readonly") or all(re.match(r"\w+=", w.text) for w in words))
+        self.doubt |= {word.text.partition("=")[0].rstrip("+") for word in words if not sure and TEMPORARY.match(word.text)}
         for word in words:
             if (match := re.match(r"(\w+)=", word.text)) and len(word.text) < 2000:
                 self.known[match[1]] = _Word(word.text[match.end():], word.named[match.end():], word.inner)
@@ -363,7 +405,7 @@ class Reader:
         parts, wrote = [], {}
         for before, words, redirected in found:
             words = self._without_prose(words)
-            part = Part([w.text for w in words], [w.named for w in words], piped="|" in before.replace("||", ""))
+            part = Part([w.text for w in words], [w.named for w in words], piped="|" in before.replace("||", ""), marks=before)
             part.inner = [i for w in [*words, *(w for _, w in redirected)] for i in w.inner]
             given = [parts[-1].says] if part.piped and parts else []
             for arrow, word in redirected:

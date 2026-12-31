@@ -23,7 +23,7 @@ The risk says who decides. What has to be tested [depends on what changes](../qu
 
 ## A specification
 
-Besides risk, you agree each new or changed specification once. [See how](../work/specification.md).
+Besides risk, you accept each new or changed specification once, in the chat. It has no risk: nothing was changed yet. [See how](../work/specification.md).
 
 ## Commands
 

@@ -23,9 +23,11 @@ def run(root: Path, module: str) -> tuple[str, int, str, float]:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--jobs", type=int, default=4, help="test modules run at the same time")
+    parser.add_argument("--part", default="1/1", help="only one part of the modules, as 1/2: the others go in other machines")
     args = parser.parse_args()
+    part, parts = map(int, args.part.split("/"))
     root = Path(__file__).resolve().parent.parent
-    modules = sorted(f"tests.{path.stem}" for path in (root / "tests").glob("test_*.py"))
+    modules = sorted(f"tests.{path.stem}" for path in (root / "tests").glob("test_*.py"))[part - 1::parts]
     failed = []
     with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
         for future in concurrent.futures.as_completed([pool.submit(run, root, module) for module in modules]):

@@ -57,29 +57,16 @@ Slow with many notes.
   - Code: notes.py
 ```
 
-## 2. Acepta una vez
+## 2. La aceptas una vez
 
-Antes de cambiar otro archivo, tu cliente muestra esto y pregunta:
+El asistente te la enseña en el chat, y nada se guarda ni se escribe antes de que contestes:
 
-```text
-Do you agree the specification before the code is written?
-Risk: LOW
-Specification: .atipspec/specs/search.md (new, 2 criteria)
-  + AC-001: when the text is 'Tea', a search shall return the note 'Tea' (REQ-001: Find notes)
-  + AC-002: when the text is empty, a search shall return 0 notes (REQ-001)
-  | ### REQ-001: Find notes
-  | Out of scope: Spelling mistakes.
-Goal: People find a note by its text.
-Where it fits: `notes.py`, used by the command line. It changes no contract.
-Risks: Slow with many notes.
-Proposed: edit on .atipspec/specs/search.md, tests/test_search.py
-Situation: Let people search their notes
-AtipSpec task 892a017a9151
-```
+<div class="chat">
+<p class="ai"><b>Asistente</b> Esto es lo que propongo. Si el texto es «Té», la búsqueda devuelve la nota «Té». Si el texto está vacío, devuelve 0 notas. Las faltas de ortografía quedan fuera. ¿Damos por buena esta especificación?</p>
+<p class="you"><b>Tú</b> Sí, adelante.</p>
+</div>
 
-!!! note "Si usas Codex"
-
-    AtipSpec rechaza la edición en vez de preguntar. El asistente te enseña este texto y lo apruebas con `atipspec approve ID`. Ver [en Codex](../work/specification.md#codex).
+Todo lo que no sea un sí a secas es un cambio, y se te enseña otra vez. [Más](../work/specification.md#proposal).
 
 ## 3. Primero las pruebas
 

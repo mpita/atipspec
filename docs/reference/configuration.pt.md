@@ -105,6 +105,18 @@ Uma regra assim trata de como um trabalho termina, por isso não aceita uma `act
 {"rules": [{"path": "src/payments/**", "level": "HIGH", "allow_untested": false}]}
 ```
 
+O nível diz quando uma pessoa decide:
+
+| `level` | Quando |
+| --- | --- |
+| `HIGH` | no final: a mudança é escrita, e ela a aceita com os testes |
+| `CRITICAL` | [antes de escrevê-la](../decide/approve.md#before). Também no final, quando ainda há algo para decidir |
+| `FORBIDDEN` | nunca: nenhum cliente a escreve |
+
+`factor` é do que trata uma mudança, esteja onde estiver: `authentication`, `authorization`, `security`, `migration`, `infrastructure`, `dependencies` ou `architecture`. Uma regra só aumenta o que se pede; não diminui nada.
+
+`evidence_days` diz por quanto tempo se guardam as capturas e os relatórios do [que nenhum teste prova](../quality/tests.md#kept): 90 por padrão. Uma pessoa só pode pedir menos, em `.atipspec/local.json`: `{"preferences": {"evidence_days": 30}}`.
+
 Um valor, um ajuste ou uma regra que esta versão não conhece é um erro: veja [compatibilidade](compatibility.md). Tudo isto
 pertence à configuração da equipe: `.atipspec/local.json` não pode alterá-lo.
 

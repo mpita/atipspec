@@ -11,7 +11,7 @@ import json
 
 from ..errors import AtipSpecError
 from ..trust import canonical, digest
-from . import approvals, specs, tracking
+from . import approvals, looked, policy, specs, tracking
 from .clients import describe
 from .context import Budget, context
 from .coordinator import begin, coordinate, finish
@@ -68,6 +68,7 @@ OPERATIONS = {
     "cancel": ("state", ("cli",), True, True),
     "withdraw": ("state", ("cli",), True, True),
     "title": ("state", ("cli",), False, True),
+    "looks": ("state", ("cli",), False, True),
     **dict.fromkeys(("approve", "reject", "changes", "redirect"), ("approval", ("cli",), False, True)),
     **dict.fromkeys(("scope", "reopen"), ("approval", ("cli",), True, True)),
 }
@@ -195,7 +196,7 @@ def dispatch(ws: Workspace, command: str, **args):
 
 
 # Operations that are one function of the engine.
-PLAIN = {"examine": specs.review, "checkpoint": checkpoint, "cancel": cancel, "withdraw": take_back, "title": entitle, "begin": begin, "search": find,
+PLAIN = {"examine": specs.review, "checkpoint": checkpoint, "cancel": cancel, "withdraw": take_back, "title": entitle, "looks": specs.who_looks, "begin": begin, "search": find,
          "context": context, "task": coordinate}
 READS = {"tasks": tasks, "agents": agents, "approvals": approvals.listing, "events": events}
 
@@ -237,7 +238,13 @@ def _operation(db, ws, command, args):
         if args.get("direction", "out") != "out":
             found.update(impact(db, ws, start, **{k: args[k] for k in ("depth", "relation", "history") if k in args}))
             if start.startswith("file:"):
-                found["criteria"] = specs.naming_file(db, ws, start.partition("#")[0])
+                file = start.partition("#")[0]
+                found["criteria"] = specs.naming_file(db, ws, file)
+                # What the assistant has to know before it changes this file, so that it asks well the first time.
+                found["authorized_before"] = sorted({w for why in policy.guarded(db, ws, [file]).values() for w in why} or (
+                    {"authorization"} if policy.unread_access(db, ws, [file]) else ()))
+                known = [(ac, looked.seen(one)) for its in looked.held(db, ws, tracking.footprint(db)).values() for ac, one in its.items() if file in one["files"]]
+                found["looked_at"], found["never_looked"] = (sorted({ac for ac, seen in known if seen is which}) for which in (True, False))
         return found
     if command == "handoff":
         state = args.pop("state")

@@ -15,7 +15,7 @@ import re
 import shlex
 from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
-from itertools import pairwise, takewhile
+from itertools import pairwise, takewhile, zip_longest
 
 from . import remote
 from .remote import UNKNOWN
@@ -79,6 +79,8 @@ NATIVE = {
     "TaskUpdate": ("interaction", "inspect"),
     "TaskList": ("interaction", "inspect"),
     "TaskGet": ("interaction", "inspect"),
+    "TaskOutput": ("interaction", "inspect"),
+    "TaskStop": ("interaction", "inspect"),  # a command that the session itself left running
     "AskUserQuestion": ("interaction", "inspect"),
     "ExitPlanMode": ("interaction", "inspect"),
     "EnterPlanMode": ("interaction", "inspect"),
@@ -94,6 +96,13 @@ NATIVE = {
     "apply_patch": ("write", "edit"),
     "update_plan": ("interaction", "inspect"),
     "spawn_agent": ("delegate", "inspect"),
+    # A tool of a group comes with the name of the group before it, and nothing between them.
+    "collaborationspawn_agent": ("delegate", "inspect"),
+    **dict.fromkeys(("collaborationwait_agent", "collaborationlist_agents", "collaborationsend_message", "collaborationfollowup_task",
+                     "collaborationinterrupt_agent"), ("interaction", "inspect")),
+    # To ask the person, to tell them something, to wait or to know the time change nothing of the project.
+    **dict.fromkeys(("request_user_input", "request_user_input_async", "send_message_to_user_async", "clocksleep", "clockcurr_time",
+                     "get_goal", "create_goal", "update_goal"), ("interaction", "inspect")),
     "view_image": ("read", "inspect"),
 }
 SHELLS = {"Bash", "PowerShell", "exec_command", "shell", "local_shell", "Monitor"}
@@ -118,7 +127,7 @@ WRITE_OPTIONS = {program: re.compile(pattern) for program, pattern in {
 ARGUMENTS = {"uniq": 1, "hostname": 0}
 # Variables that make a reading program run another one.
 RUNS_OTHER = re.compile(
-    r"(?:PATH|LD_\w+|DYLD_\w+|BASH_ENV|ENV|PAGER|LESSOPEN|LESSCLOSE|GIT_(?:EXTERNAL_DIFF|PAGER|SSH\w*|\w*EDITOR|ASKPASS|"
+    r"(?:PATH|LD_\w+|DYLD_\w+|BASH_ENV|ENV|PAGER|LESSOPEN|LESSCLOSE|EDITOR|VISUAL|GIT_(?:EXTERNAL_DIFF|PAGER|SSH\w*|\w*EDITOR|ASKPASS|"
     r"EXEC_PATH|CONFIG\w*))=(?!(?:cat|/dev/null)?$)"
 )
 # What agents ask of a toolchain, and nothing else, before working.
@@ -136,6 +145,13 @@ RUNNERS = {
 GIT_READ = {"status", "diff", "log", "show", "blame", "rev-parse", "ls-files", "grep", "describe", "shortlog",
             "ls-tree", "cat-file", "rev-list", "merge-base", "name-rev", "for-each-ref", "show-ref", "check-ignore",
             "diff-tree", "count-objects", "version"}
+# The options of git itself that take the next word as their value, and those that take none. Of any other, nobody knows which
+# word is the subcommand.
+GIT_VALUED = {"-C", "-c", "--git-dir", "--work-tree", "--namespace"}
+GIT_VALUED_TOO = {"--attr-source", "--shallow-file", "--super-prefix"}  # read before as taking none: what that reading asked is still asked
+GIT_ALONE = {"-p", "--paginate", "-P", "--no-pager", "--bare", "--no-replace-objects", "--no-lazy-fetch", "--literal-pathspecs",
+             "--no-literal-pathspecs", "--glob-pathspecs", "--noglob-pathspecs", "--icase-pathspecs", "--no-optional-locks", "--no-advice",
+             "--exec-path", "--html-path", "--man-path", "--info-path"}
 # Subcommands that throw away work which is not committed, by the options that make them do it.
 GIT_DISCARDS = {
     "checkout": r"-[a-zA-Z]*[fp]|--force$|--patch$|--$", "switch": r"-[a-zA-Z]*f|--force$|--discard-changes$", "reset": r"--(?:hard|keep|merge)$",
@@ -264,12 +280,18 @@ OPENS = re.compile(r"\b(?:load_dotenv|dotenv_values|config)\([^()]*\)|[(,]\s*(?:
 GLUED = re.compile(r"^-[A-Za-z]+(?=[.~/])")  # `-o.claude/x` is `-o .claude/x`
 ATIPSPEC_READ = {"status", "tasks", "agents", "search", "context", "graph", "impact", "doctor", "monitor", "events",
                  "review", "approvals", "evidence", "show", "--version", "--help", "help", "provider"}
-ATIPSPEC_STATE = {"begin", "finish", "checkpoint", "resume", "verify", "sync", "index", "title", "withdraw"}
+ATIPSPEC_STATE = {"begin", "finish", "checkpoint", "resume", "verify", "sync", "index", "title", "withdraw", "looks"}
 # In a text that nobody understands, the words worth looking at what follows them.
 GRAVE = DELETE_PROGRAMS - {"rd", "del"} | PRIVILEGED - {"chmod"} | CLIENTS | {
     "git", "find", "terraform", "tofu", "terragrunt", "kubectl", "helm", "pulumi", "cdk", "docker", "gh", "npm", "cargo", "twine", "vercel",
     "netlify", "fly", "firebase", "alembic", "flyway", "prisma", "knex", "rails", "manage.py", "aws", "gsutil", "scp", "rsync",
-    "make", "just", "pnpm", "yarn", "gcloud", "heroku", "wrangler", "serverless", "sls", "ansible-playbook"}
+    "make", "just", "pnpm", "yarn", "gcloud", "heroku", "wrangler", "serverless", "sls", "ansible-playbook",
+    "tmux", "screen", "osascript", "xdotool", "ydotool", "wtype", "cliclick", "wezterm", "kitty", "kitten", "zellij"}
+# What writes in a terminal or in a window as the person would: what is written in the chat is theirs, and decides.
+TYPES = re.compile(
+    r"(?:xdotool|ydotool|wtype|cliclick)\b|tmux\b.*\s(?:send(?:-keys?|-prefix)?|paste-buffer|pasteb)\b|screen\b.*\s-X\s+(?:stuff|paste|readbuf|process)\b|"
+    r"(?:wezterm|kitty|kitten|zellij)\b.*\s(?:send-text|send-key|write|write-chars|paste)\b|"
+    r"(?s:osascript\b.*(?:keystroke|key code|do script|write text|input text|System Events|set value of))", re.IGNORECASE)
 WRITES = {"cp", "mv", "touch", "mkdir", "ln", "tee", "patch", "install"}
 INSTALLERS = {"pip", "pip3", "npm", "pnpm", "yarn", "bun", "brew", "apt", "apt-get", "cargo", "go", "gem"}
 # Known, and with nothing grave to say: what they name is data.
@@ -288,10 +310,17 @@ NAMES = (READ_PROGRAMS | PLAIN | {"git", "find"}) - {"atipspec", "echo", "printf
 # They take a whole command line in one of their arguments.
 TAKE_COMMANDS = {"watch", "script", "flock", "trap", "alias", "tmux", "screen", "entr"}
 CONTAINERS = {"docker", "podman", "docker-compose", "kubectl"}
-# Settings of git that name a program for it to run, or where a remote is and what it brings: that tells whose a commit is.
+# Settings of git that name a program for it to run, or that say of a remote where it is, what it brings and what a push
+# sends to it, or of a branch which remote is its own: that tells whose a commit is, and what a plain `git push` does.
 RUNS_PROGRAM = re.compile(
-    r"(?i)alias\.|(?:core|sequence)\.(?:pager|editor|sshcommand|fsmonitor|hookspath|askpass)|pager\.|diff\..*(?:external|command|textconv)|"
-    r"(?:filter|merge|mergetool|difftool|credential)\.|gpg\..*program|include|remote\..*\.(?:url|fetch)$")
+    r"(?i)alias\.|(?:core|sequence)\.(?:pager|editor|sshcommand|fsmonitor|hookspath|askpass|gitproxy)|pager\.|diff\..*(?:external|command|textconv)|"
+    r"(?:filter|merge|mergetool|difftool|credential|url)\.|gpg\..*program|include|push\.(?:default|followtags|recursesubmodules|pushoption)|"
+    r"branch\..*\.(?:pushremote|(?:remote|merge)$)|remote\.(?:pushdefault|.*\.(?:url|fetch|push|pushurl|mirror|receivepack|uploadpack|vcs|proxy))$")
+# The options of `git config` that say where to look and how to print, each one ended here by a \0, with the file or the
+# value that some of them take: after them comes what it does.
+CONFIG_WHERE = re.compile(
+    r"(?:(?:--(?:global|local|system|worktree|show-origin|show-scope|null|name-only|(?:no-)?includes|fixed-value|bool|int|path|(?:type|file|blob|default)=[^\0]*)|-z)\0|"
+    r"(?:-f|--file|--blob|--default)\0[^\0]*\0)*")
 # To bring branches from a remote with a name only tells what others have. `main:main` moves one, and `x/y` may be a folder.
 FETCHES = re.compile(r"(?:-C \S+ )?fetch(?: -[apqtv]+| --(?:all|prune|tags|no-tags|quiet|unshallow|depth[= ]\d+))* \w[\w.-]*(?: --(?:prune|tags)| \w[\w./@#-]*)*")
 IGNORES = re.compile(r"(?:^|/)\.(?:git|docker|npm|eslint|prettier|vercel)ignore$")
@@ -306,6 +335,13 @@ TEMPLATE = re.compile(r"\.env[\w.-]*\.(?:example|sample|template|dist)$")
 SCRIPT = re.compile(r"(?:^|/)[^.]+$|\.(?:ba|z|k)?sh$")  # a file of lines for a shell
 COPY_OPTIONS = {"-e", "--rsh", "-f", "--filter", "--exclude", "--include", "-i", "-P", "-o"}  # a value follows
 SEARCHES = {"grep", "egrep", "fgrep", "rg", "ag", "ack"}
+# What only looks, whatever else the line does: see _alone.
+LOOK = {"grep", "egrep", "fgrep", "rg", "ls", "cat", "head", "tail", "wc", "git", "diff", "cmp", "sed", "awk", "stat", "file", "nl", "sort",
+        "uniq", "cut", "tr", "jq", "tree", "shasum", "sha256sum"}
+LOOK_GIT = {"diff", "status", "log", "show"}
+# After one of these, a name may be another program, or a word another text.
+OPENS_WITH = {"then", "do", "else", "if", "elif", "while", "until", "!", "time", "(", "{"}
+REDEFINES = {"function", "alias", "unalias", "eval", "source", ".", "hash", "enable", "trap", "exec", "set", "shopt", "setopt"}
 RANK = {"inspect": 0, "edit": 1, "integrate": 2, "migrate": 3, "export": 3, "delete": 3, "deploy": 4}
 # sed scripts that only print, delete lines from the output or substitute text. `w` and `e` write or run.
 _SED_ADDRESS = r"(?:\d+|\$|/(?:[^/\\\n]|\\.)+/)"
@@ -370,8 +406,27 @@ def _may_be_protected(path):
     return False
 
 
+# A page of the specifications, and the programs that only write what is in it: that is agreed afterwards, whatever wrote it. To
+# take it away, to move it or to leave it out of Git is another thing, and it is asked before.
+PAGE = re.compile(r"(?:^|/)\.atipspec/(?:specs|drafts)/[\w.-]+\.md$")
+DRAFT = re.compile(r"(?:^|/)\.atipspec/drafts(?:/[\w.-]+\.md)?$")  # nobody accepted it: to copy it, or to drop it, takes nothing from anybody
+WRITERS = {"cat", "echo", "printf", "tee", "sed", "perl", "awk", "gawk", "python", "python3", "node", "nodejs", "ruby", "deno", "bun"}
+TAKES_AWAY = re.compile(r"\bos\.(?:remove|unlink|rename|replace)\b|\.replace\(\s*[^,()]*(?:\([^()]*\))?\s*\)|\b(?:rename|unlink|move)\b|\.(?:unlink|rename|renames)\(|\brmtree\b|\bshutil\.move\b|\b(?:rm|unlink|rename)(?:Sync)?\(|\bFile\.(?:delete|rename)\b|\bsystem\(|\bsubprocess\b|\bexec(?:Sync|File)?\(")
 # The folder of the specifications. To make it is nobody's decision; what is written in it, is.
-SPECIFICATIONS = re.compile(r"(?:^|/)\.atipspec/specs$")
+SPECIFICATIONS = re.compile(r"(?:^|/)\.atipspec/(?:specs|drafts)$")
+
+
+def _alone(parts, text):
+    """Mark the commands of a line that only look: that they name a page says nothing of what another one changes. Not where what
+    one says goes to a command that does something else, nor where a name, or the last word, may have become another thing."""
+    first = [next((w for w in part.written if w not in OPENS_WITH), "") for part in parts]
+    if re.search(r"\$\{?_\b", text) or REDEFINES & {*first} or any(after.written[:1] == ["{"] and len(part.written) == 1 for part, after in pairwise(parts)) or any(
+            part.piped and part.program not in LOOK or any(RUNS_OTHER.match(w) or re.match(r"\w*(?:PATH|ENV)\+?=", w) for w in part.written) for part in parts):
+        return
+    for part in parts:
+        part.alone = part.program in LOOK and part.words == part.written and "/" not in part.words[0] and not part.inner and not part.sources and (
+            part.program != "git" or part.words[1:2] and part.words[1] in LOOK_GIT) and all(
+            w.isdigit() or w in ("/dev/null", "/dev/stdout", "/dev/stderr") for w in part.targets)
 
 
 def _scratch(path):
@@ -454,6 +509,131 @@ def _reads_only(program, words):
     return program not in ARGUMENTS or len([w for w in words[1:] if not w.startswith("-")]) <= ARGUMENTS[program]
 
 
+# Nothing else before it, and no name that node takes as an order (`inspect`) or that is known only when it runs.
+CHECKS = re.compile(r"(?:/(?:opt/homebrew|usr/local|usr)/bin/)?node\s+(?:--check|-c)")
+CHECKED = re.compile(r"\{\}|(?=.*[./])[\w./@*][^$`\x02]*")
+BEFORE = re.compile(r"time|command|timeout|\d+[smh]?|(?:CI|NO_COLOR|FORCE_COLOR|NODE_ENV)=\w*")
+LOADS = re.compile(r"NODE_(?!ENV\b)")  # a variable of node that may load code or write
+
+
+# What says only the names of files, each as it is from here, with the options that change nothing of that; and what leaves some of them out.
+LISTS = {"find": re.compile(r"(?!-(?:f|files0-from|f?ls|fprint\w*|printf|exec(?:dir)?|ok(?:dir)?)$).*"), "ls": re.compile("-1"),
+         "git ls-files": re.compile(r"--|-[mocdz]+|--(?:cached|modified|others|deleted|exclude-standard)"),
+         "git diff": re.compile(r"--|-z|--(?:name-only|cached|staged|diff-filter=\w+)"), "rg": re.compile(r"--files|--hidden|-[gt]|--(?:glob|type)(?:=.*)?")}
+PICKS = re.compile(r"(?:(?:e?grep|rg)(?: -[vEiFw]+)* (?!-)(?:[^\s$`\x02]|\$(?=$|[|)]))+|sort(?: -[uz]+)?|uniq|(?:head|tail)(?: -(?:n ?)?\d+)?)")
+TAKES = re.compile(r"read(?: -r| -r?d )* (\w+)")
+BY_XARGS = re.compile(r"xargs(?: -(?:[0rt]|[nPL] ?\d+|I ?\{\}))*")
+LOOPS = {"while", "until", "for", "select"}
+JOINS = re.compile(r"\|[|&]?|&&?|[;()\n]")
+
+
+def _before(part):
+    return part.written[:len(part.written) - len(part.words)]
+
+
+def _quiet(part):
+    """Whether a command reads nothing but what it is given, writes nowhere and is started by itself: with `xargs`, it says what the files hold. What it
+    has in a `>( )` says something of its own, and some shells end a group with a `}` anywhere: what follows is another command."""
+    return not (part.sources or part.document or part.inner or set(part.places) - {"/dev/null"} or "}" in part.words[1:]) and all(word in remote.KEYWORDS for word in _before(part))
+
+
+def _lists(part):
+    """Whether it says the names of files and nothing else: none of them is an option for who takes them."""
+    words = part.words
+    program = " ".join(words[:2]) if part.program == "git" else part.program
+    own = words[:words.index("--")] if "--" in words else words
+    needs = {"git diff": "--name-only", "rg": "--files"}.get(program)
+    return (program in LISTS and _quiet(part) and not part.piped and not any(re.search("[$`\x02]", word) for word in part.named)
+            and all(LISTS[program].fullmatch(word) for word in words[1:] if word.startswith("-"))
+            and (not needs or needs in own and own[own.index(needs) - 1] not in ("-g", "-t", "--glob", "--type"))
+            and (program != "ls" or any(map(str.strip, words[1:])) and all("*" in word for word in words[1:] if word != "-1")))
+
+
+def _names(parts):
+    """For each command, whether what it reads from a `|` are names of files and nothing else; and whether that is all that these commands say.
+    Between `{ }` or `( )` several say it together. Where each group begins and ends is not counted, as a shell may read it in another way: what a
+    group says are names only when nothing said something else since the first one began."""
+    fed, whole, group, says = [], True, None, None  # ``group``: None while there is none. ``says``: None when the last one says nothing
+    for part in parts:
+        takes = False
+        for mark in JOINS.findall(part.marks):
+            good = says is None if mark == "(" else says is not False and mark != "&"  # what a `&` leaves running may say it in the middle of another name
+            group = (group is not False if mark == "(" else group) and good
+            whole = whole and good
+            takes = bool(says) if mark == "|" else takes
+            says = bool(group) if mark == ")" else None
+        fed.append(takes)
+        group = group is not False if any(word[:1] == "{" for word in part.written) else group  # for some shells `{cat` begins one too
+        if part.written == ["}"]:
+            says = bool(group) and _quiet(part)
+        elif part.written:
+            says = None if _silent(part) else _lists(part) or takes and _quiet(part) and bool(PICKS.fullmatch(" ".join(part.words)))
+        else:  # where a group says it
+            says = bool(says) and _quiet(part)
+    return fed, bool(parts) and whole and says is not False
+
+
+def _silent(part):
+    """Whether it says nothing: `true`, or a word that only begins something. With a redirection and no command, some shells show what is there."""
+    return _quiet(part) and (part.words in (["true"], [":"]) or not (part.words or part.places))
+
+
+def _loops(parts):
+    """Each loop of these commands: where it begins and where it ends, which is None when it is not there."""
+    found, open_ = {}, []
+    for n, part in enumerate(parts):
+        for word in part.written:
+            if word in LOOPS:
+                open_.append(n)
+            elif word not in remote.KEYWORDS and word not in ("time", "-p"):
+                break
+        if part.written[:1] == ["done"] and open_:
+            found[open_.pop()] = n
+    return found
+
+
+def listed(parts, names=()):
+    """Mark the commands that take names of files from others of the line: with `xargs`, or in a loop that reads them. See Part.listed. ``names``: the
+    variables of the loops that these commands are inside of."""
+    if not any(CHECKS.match(" ".join(part.words[:2])) or part.inner for part in parts):
+        return  # it is for that alone
+    ends, takes = _loops(parts), _names(parts)[0]
+    inside = [(name, len(parts)) for name in names if name != "|" and not any(_gives(part, name) for part in parts)]
+    # What a command further on reads may be of all of these: a `<` after what closes a group.
+    reads = max((n for n, part in enumerate(parts) if part.sources or part.document), default=-1)
+    for n, part in enumerate(parts):
+        inside = [(name, end) for name, end in inside if n < end]
+        name, end = TAKES.fullmatch(" ".join(part.words)) if "while" in _before(part) else None, ends.get(n)
+        if name and end:
+            last = parts[end]
+            given = not part.piped and reads == end and len(last.sources) == 1 and [kind for kind, _, _ in last.inner] == ["<"] and _names(last.inner[0][2])[1]
+            if (takes[n] and reads < n or given) and not any(_gives(other, name[1]) for other in parts[n + 1:end]):
+                inside.append((name[1], end))
+        part.listed = (*(name for name, _ in inside), *("|",) * bool(takes[n] and reads < n and BY_XARGS.fullmatch(" ".join(_before(part)))))
+
+
+def _gives(part, name):
+    """Whether a command may give another value to this variable."""
+    words = part.words
+    return bool(words) and (words[0] in ("read", "mapfile", "readarray", "getopts", "unset") and name in " ".join(words[1:]) or words[0] == "printf" and "".join(words[1:2]).startswith("-v")
+                            or any(before in ("for", "select") and word == name for before, word in pairwise(part.written)))
+
+
+def only_parses(part, line):
+    """`node --check FILE` reads the file and runs nothing of it. Another option, or a variable of node, may load code or write."""
+    words, starts, names = part.words, _before(part), part.words[2:]
+    if not CHECKS.fullmatch(" ".join(words[:2])) or LOADS.search(re.sub(r"['\"\\]", "", line)):
+        return False
+    if "|" in part.listed:
+        starts, names = [], names or ["./x"]
+    # What is listed is a whole word, or the end of a path: with something after it, what it is would not be known.
+    whole = {form for kind, text, inner in part.inner if kind == "$" and _names(inner)[1] for form in (f"$({text})", f"`{text}`")}
+    ends = tuple(form for name in part.listed for form in (f"${name}", f"${{{name}}}"))
+    names = ["./x" if word in whole or ends and word.endswith(ends) and re.fullmatch(r"(?:[\w.@][\w./@-]*/)?", word[:word.rindex("$")]) else word for word in names]
+    return bool(names and all(word in remote.KEYWORDS or BEFORE.fullmatch(word) for word in starts)
+                and all(word.count(",") < 15 and len(each := _braces(word)) < 32 and all(map(CHECKED.fullmatch, each)) for word in names))
+
+
 def _words(text):
     """The words of a text that nobody understands: without quotes, brackets or commas."""
     return re.sub(r"([;|&<>]+)", r" \1 ", re.sub(r"""\\[nrt]|['"\[\](),`{}\\]|\$\(""", " ", text)).split()
@@ -499,10 +679,13 @@ class _Line:
         self.kept = getattr(exists, "kept", None)  # what Git gives back, where nobody wants to be asked for it
         self.folder = ""  # where the line is, from where it started
         self.depth = 0
-        self.scanning = False
+        self.doubts = 0  # the lines being judged both ways, one inside another
+        self.scanning = self.starting = False
+        self.aliases = set()  # the aliases of git being put in their place: one that comes back to itself runs nothing
         self.governs = False  # it names what governs AtipSpec or its clients
         self.decides = False  # it may record a decision that belongs to a person
         self.halves = set() if "atipspec" in whole.lower() else None  # the same, divided: who leaves it unsaid, and who says it
+        self.whole = whole
         self.read_back = bool(READ_BACK.search(whole))
         self.gathers, self.other_git = self.halves is not None and GATHERS.search(whole), "fetch" in whole and re.search(
             r"\bGIT_(?!TERMINAL_PROMPT=)\w|\bconfig (?!--get|get )[^;&|\n]{0,80}\b(?:remote|url)\.", whole)
@@ -514,20 +697,59 @@ class _Line:
         return self.exists(posixpath.join(self.folder, path))
 
     def line(self, text, fed=False):
-        """What a text does as a line. ``fed``: it reads what something else on the line writes."""
+        """What a text does as a line. ``fed``: it reads what something else on the line writes. Where a `#` may be no comment
+        for a shell, the line is judged both ways, and the worst one counts: nothing that follows it is left unseen."""
+        parts, doubted = self.read(text, False)
+        if not doubted or self.doubts > 1:  # inside two such lines nobody reads a third one both ways: a person decides
+            return _worst(self.judged(parts, text, fed), *[("edit", ["irreversible", "uncertain"])] * doubted)
+        self.doubts += 1
         try:
-            return self.commands(self.reader.read(text), text, fed) if self.depth < 6 else self.unreadable(text)
-        except ValueError:
-            return self.unreadable(text)
+            found, reader = self.judged(parts, text, fed), self.reader
+            # The other reading leaves nothing behind, whatever happens in it: what follows is judged as after the first one.
+            kept = dict(reader.known), set(reader.doubt), reader.room
+            state = self.depth, self.folder, self.scanning, self.starting, set(self.aliases), self.trail.flows
+            try:
+                other = self.judged(self.read(text, True)[0], text, fed)
+            except Exception:  # noqa: BLE001 - deeper than can be followed: the first reading stands, and a person decides
+                other = "edit", ["irreversible", "uncertain"]
+            reader.known, reader.doubt, reader.room = kept
+            *state, flows = state
+            (self.depth, self.folder, self.scanning, self.starting, self.aliases), self.trail.flows = state, flows or self.trail.flows
+            return _worst(found, other)
+        finally:
+            self.doubts -= 1
 
-    def commands(self, parts, text, fed=False):
-        folder, self.depth = self.folder, self.depth + 1
+    def read(self, text, literal):
+        """The commands of a text, None when it cannot be read whole, and whether a `#` in it may be no comment: it is read as one,
+        or as text when ``literal``."""
+        reader, parts = self.reader, None
+        reader.literal, reader.doubted = literal, False
+        try:
+            parts = reader.read(text) if self.depth < 6 else None
+        except ValueError:
+            pass
+        reader.literal = False
+        return parts, reader.doubted
+
+    def judged(self, parts, text, fed):
+        if parts is not None:
+            try:
+                return self.commands(parts, text, fed)
+            except ValueError:
+                pass
+        return self.unreadable(text)
+
+    def commands(self, parts, text, fed=False, names=()):
+        folder, starting, self.depth, self.starting = self.folder, self.starting, self.depth + 1, False
+        listed(parts, names)
         for part in parts:
             part.piped = part.piped or fed
+        if self.depth == 1:
+            _alone(parts, text)
         self.trail.fetches |= {part.program for part in parts if self.trail.brings(part)}
-        hidden = any(part.reads_code and not part.given for part in parts)  # it may be anywhere on the line
+        hidden = any(part.reads_code and not part.given and not only_parses(part, self.whole) for part in parts)  # it may be anywhere on the line
         found = _worst(("inspect", []), *map(self.part, parts), *([self.anywhere(text)] if hidden else []))
-        self.folder, self.depth = folder, self.depth - 1
+        self.folder, self.depth, self.starting = folder, self.depth - 1, starting
         return found
 
     def part(self, part):
@@ -535,7 +757,7 @@ class _Line:
         outcomes, brought = [], []
         for kind, text, parts in part.inner:
             flows, self.trail.flows = self.trail.flows, False
-            outcomes.append(self.commands(parts, text, fed=kind == ">"))
+            outcomes.append(self.commands(parts, text, fed=kind == ">", names=part.listed))
             brought += [text] if self.trail.flows and kind != ">" else []
             self.trail.flows = flows
         outcomes.append(self.simple(part))
@@ -555,7 +777,8 @@ class _Line:
         names, text = self.shown(part, code, opaque)
         self.reveals = self.reveals or _names_secret(names) or bool(NETWORK.search(text) and _names_secret(_words(OPENS.sub(" ", text))))
         outcomes += [("edit", ["sensitive"])] * (text != "" and _names_secret(_words(text)))
-        self.governs = self.governs or self.protected(part, [*part.named, *opaque])
+        looks = all(outcome == ("inspect", []) for outcome in outcomes)
+        self.governs = self.governs or not (looks and part.alone and self.only_pages(part)) and self.protected(part, [*self.places(part, looks), *opaque])
         if self.trail.follow(part, self.folder, brought):
             outcomes.append(("edit", ["remote-code"]))
         said = f"{part.code}{part.given}" if part.runs and not part.shell and self.trail.brings(part) else ""
@@ -606,10 +829,38 @@ class _Line:
         return any(name == ".git" or _wild(name) and _may_name(name, ".git") for word in words for piece in _pieces(word)
                    for name in posixpath.normpath(posixpath.join(self.cwd, self.folder, piece)).lower().split("/"))
 
+    def only_pages(self, part):
+        """Whether all that a command names of what governs is the pages, or for git their folder: whoever may write a page may look at it."""
+        named = [posixpath.normpath(posixpath.join(self.cwd, self.folder, w)) for w in self.places(part, True)[1:] if not w.startswith("-")]
+        return all(PAGE.search(w) or SPECIFICATIONS.search(w) or part.program == "git" and re.search(r"(?:^|/)\.atipspec$", w) or not (
+            PROTECTED.search(w) or _wild(w)) for w in named)
+
+    def places(self, part, looks):
+        """The words of a command that may name a file: not what it looks for, nor the script of one that only shows it."""
+        if part.program in SEARCHES:
+            return _without_pattern(part.named)
+        if looks and part.program in ("sed", "awk", "gawk", "mawk"):
+            script = next((w for before, w in pairwise(part.words) if before in ("-e", "--expression") or not w.startswith("-")), None)
+            return [w for w, written in zip_longest(part.named, part.written) if written is None or written != script]
+        return part.named
+
     def protected(self, part, words):
+        if part.stages:
+            words = part.named[len(part.written):]  # what it names stays as it is, but not where it leaves what it says
         folder, known = posixpath.join(self.cwd, self.folder), set()
-        words = _copied(part.words, folder) + part.targets if part.program == "cp" else [READ_ONLY.sub("", w) for w in words]
+        words = _copied(part.words, folder) + part.targets if part.program == "cp" and not any(
+            re.fullmatch(r"-[a-zA-Z]*[ls][a-zA-Z]*|--l[ink]*|--sy[\w-]*", w) for w in part.words) else [READ_ONLY.sub("", w) for w in words]
+        if part.program == "ln":  # what a link says is from where the link is
+            words += [posixpath.join(posixpath.dirname(words[-1]), w) for w in words[:-1] if not w.startswith("-")]
+        if part.program == "sed":  # a script of it can write other files than those that it is given
+            words += [w for text in part.words[1:] if re.search(r"\bw\s", text) or re.search(r"/w\S*\s", text) for w in _words(text)]
         makes = part.program == "mkdir"
+        # Git only shows it, and leaves what it says in a draft: that is how one begins from what a commit has. Anywhere else it asks.
+        shows = part.program == "git" and part.words == part.written and part.words[1:2] and part.words[1] in LOOK_GIT and not any(w.startswith("--ou") for w in part.words) and (
+            part.targets and all(DRAFT.search(posixpath.normpath(posixpath.join(folder, w))) and w.endswith(".md") for w in part.targets))
+        # The program of `python3 build.py` is the script, and what it says was read with the line.
+        writes = WRITERS & {part.program, *map(remote.name, part.written[:1])} and (part.program in ("cat", "echo", "printf", "tee") or not TAKES_AWAY.search("\n".join([
+            part.given, part.code or "", *(text for _, text in part.files)])))  # what those say is a text, and no code
         deletes = part.program in DELETE_PROGRAMS or part.words[:2] == ["git", "rm"] and "--cached" not in part.words  # to delete a specification is already the question
         for before, word in pairwise(["", *words]):
             if part.opaque and before in ("cd", "pushd") and len(folder) < 4096:
@@ -619,7 +870,7 @@ class _Line:
             known.add((folder, word))
             for piece in _pieces(word):
                 path = posixpath.normpath(posixpath.join(folder, piece))
-                if not (deletes and re.search(r"(?:^|/)\.atipspec/specs/[^/]+\.md$", path) or makes and word not in part.targets and SPECIFICATIONS.search(path)) and (
+                if (part.program == "ln" or not (DRAFT.search(path) and (not deletes or path.endswith(".md")) or (deletes or writes or shows and word not in part.targets) and PAGE.search(path) or makes and word not in part.targets and SPECIFICATIONS.search(path))) and (
                         PROTECTED.search(path) or PROTECTED.search(piece) and ".." not in piece.split("/")
                         or _wild(path) and _may_be_protected(path)):
                     return True
@@ -651,13 +902,15 @@ class _Line:
         if DELETES.search(text) or SQL.search(text):
             outcomes.append(("delete", []))
         return _worst(("edit", ["uncertain"]), *(
-            o for o in outcomes if RANK[o[0]] > 1 or {"privileged", "destructive", "irreversible"} & set(o[1])))
+            o for o in outcomes if RANK[o[0]] > 1 or {"privileged", "destructive", "irreversible", "typing"} & set(o[1])))
 
     def code(self, text):
         """What the code of another language does, as far as its names tell. A name in it is a command only
         where something runs commands."""
         runs = remote.RUNS.search(text) or "getattr(" in text or "`" in text
         drops = SQL.search(text) and re.search(r"\b(?:execute\w*|query|exec)\b", text)
+        # Code that loads the inside of this program can make the event that a hook answers, or the decision itself.
+        self.decides = self.decides or bool(re.search(r"\batipspec\s*\.\s*harness\b|\bfrom\s+atipspec\s+import\b[^;\n]{0,200}\bharness\b", text))
         return _worst(("delete" if drops or DELETES.search(text) else "edit", ["uncertain"]), *([self.anywhere(text)] if runs else []))
 
     def simple(self, part):
@@ -691,6 +944,8 @@ class _Line:
             return "inspect", []  # and `command -v`: with another command, that one is judged
         if program in CLIENTS:
             return "edit", ["irreversible"]
+        if TYPES.match(f"{program} {told} {part.given or ''} {part.code or ''}"):
+            return "edit", ["typing"]
         if program == "chmod" and re.fullmatch(r"[ugoa]*\+x", second) and self.exists and all(map(self.there, words[2:])):
             return _worst(("edit", []), *(self.file(file, text) for file, text in part.files))
         if program in PRIVILEGED:
@@ -711,10 +966,12 @@ class _Line:
         if program == "git":
             return self.git(part)
         if program in DELETE_PROGRAMS:
+            if (named := [w for w in words[1:] if not w.startswith("-")]) and all(w.endswith(".md") and DRAFT.search(posixpath.normpath(w)) for w in named):
+                return "edit", []  # a draft that nobody accepted
             return self.delete(program, words)
         if program == "find":
             return self.find(words)
-        if program in ("mkdir", "touch", "tee") and all(_scratch(w) for w in words[1:] if not w.startswith("-")):
+        if program in ("mkdir", "touch", "tee") and "xargs" not in part.written and all(_scratch(w) for w in words[1:] if not w.startswith("-")):
             return "inspect", []  # the folder every test report goes to; it holds no source and no record
         if program == "atipspec" and (second == "help" or (ATIPSPEC_READ | ATIPSPEC_STATE) - {"help"} & set(words[1:])):
             return "inspect", []  # queries and AtipSpec's own validated state. Decisions are refused earlier
@@ -726,6 +983,8 @@ class _Line:
                 or words[:2] == ["ruff", "format"] and {"--check", "--diff"} & set(words)):
             only = all(map(_scratch, _outputs(program, words)))
             return ("inspect", ["execution"]) if only else ("edit", ["execution", "uncertain"])
+        if only_parses(part, self.whole):
+            return "inspect", []
         if program in SENDS or program in remote.TRANSFERS | remote.LISTENERS | {"aws", "gsutil", "ssh"} | remote.DOWNLOADERS:
             return self.network(part)
         if part.runs:
@@ -745,18 +1004,37 @@ class _Line:
             part.lines, part.opaque = bool(at), not at
             if not at:
                 return self.anywhere(told)
-            inside = remote.Part(words[at:], sources=part.sources, given=part.given, document=part.document, piped=part.piped)
-            return _worst(("edit", ["uncertain"]), self.part(inside))
+            inside, self.starting = remote.Part(words[at:], sources=part.sources, given=part.given, document=part.document, piped=part.piped), True
+            try:
+                first = self.part(inside)
+            finally:
+                self.starting = False
+            return _worst(("edit", ["uncertain"]), first, *self.within(part, words[at:]))
         if program in WRITES:
             return "edit", []
-        if program in PLAIN:
-            return "edit", ["uncertain"]
+        if program in PLAIN and not (program in remote.LAUNCHERS and "run" in words[1:]):
+            return "edit", ["uncertain"]  # with `run`, and options that are not known here, it starts another program
         part.lines = program in TAKE_COMMANDS
         part.opaque = not part.lines
         if part.lines:
             texts = [re.sub(r"^[\w.-]+=", "", w) if program == "alias" else w for w in words[1:] if w[:1] != "-"]
-            return _worst(self.anywhere(" ".join(w for w in words[1:] if not re.search(r"\s", w))), *map(self.line, texts))
-        return _worst(self.anywhere(" ".join([told, part.given])), *(self.file(file, text) for file, text in part.files))
+            # The code of a shell is one of those texts already.
+            return _worst(self.anywhere(" ".join(w for w in words[1:] if not re.search(r"\s", w))), *map(self.line, texts), *self.within(part, words, False))
+        return _worst(self.anywhere(" ".join([told, part.given])), *(self.file(file, text) for file, text in part.files), *self.within(part, words))
+
+    def within(self, part, words, shells=True):
+        """The interpreters that a command starts with its last words, when it starts another one: each is judged as a command with
+        the words up to the next one, for the code that an option gives it or that the line feeds it. The name of a file is not one."""
+        if self.starting:
+            return []  # what one of them starts in its turn is in the same words
+        fed = {"sources": part.sources, "given": part.given, "document": part.document, "piped": part.piped}
+        found = [at for at, word in enumerate(words) if at and (words[at + 1][:1] in ("-", "+") if at + 1 < len(words) else any(fed.values())) and (
+            (name := remote.name(word)) in remote.INTERPRETERS or name in remote.SHELLS and shells or remote.PYTHON.fullmatch(name) and name[-3:] != ".py")]
+        self.starting = True
+        try:  # what the line feeds is judged a few times at most
+            return [self.part(remote.Part(words[at:end], **fed if n < 6 else {})) for n, (at, end) in enumerate(zip(found, [*found[1:], len(words)], strict=False))]
+        finally:
+            self.starting = False
 
     def file(self, file, text):
         """What a file that the line wrote does if it runs."""
@@ -776,29 +1054,72 @@ class _Line:
             outcomes.append(self.line(code, fed=part.piped) if shell else _worst(self.code(code), ("edit", execution)))
             if shell and code != part.words[-1] and re.search(r"\$[@*\d]", code):  # the words that follow are its arguments
                 outcomes.append(self.anywhere(" ".join(part.words)))
+        outcomes += self.started(part) if program not in remote.EVALUATORS | {"make"} and not program.endswith(".py") else []
         if part.given and (not code or "xargs" in part.written):
             outcomes.append(self.anywhere(part.given) if program == "make" else judge(part.given))
         return _worst(*outcomes)
 
+    def started(self, part):
+        """The code of an interpreter that is not where it was read: it may follow any option that gives code, further on or after
+        one that is no code, be glued to it, or be what is said to a module. Each is judged, once, as the code it may be; of a
+        shell, only what follows `-c`."""
+        words, python = part.words[1:], part.program.startswith("py")
+        short, option = (r"-\w*c", "-c") if part.shell or python else (r"-\w*[eEpr]|--eval|--print", "-e")
+        given = [next((w for w in words[at + 1:] if not (part.shell and re.fullmatch(r"[-+]\S*", w))), "")
+                 for at in [at for at, word in enumerate(words) if re.fullmatch(short, word)][:6]]
+        given += [glued[1] for word in words if python and (glued := re.fullmatch(r"-[a-zA-Z]*?c(.+)", word, re.DOTALL))][:6]
+        found = [self.part(remote.Part([part.words[0], option, code], sources=part.sources, given=part.given, document=part.document,
+                                       piped=part.piped)) for code in dict.fromkeys(given) if code and code != part.code]
+        # What is said to a module is read as code. What is said to a file that is there is its own.
+        module = python and any(re.match(r"-[a-zA-Z]*m", word) for word in words)
+        if not part.code and not part.shell and (module or not (self.exists and part.script and self.there(part.script))):
+            found.append(self.code(" ".join([*words, *(w[at:] for w in words if w[:1] == "-" for at in range(2, min(len(w), 10)))])))
+        return found
+
     def git(self, part):
-        rest, options, folder, outcomes = part.words[1:], [], "", []
+        """What git does with its words, as they are written and as a shell spells them out of `{a,b}`: the worst of both."""
+        said = part.words[1:]
+        spelled = [each for word in said for each in reversed(_braces(word))]
+        found, stages = self.told(part, said, spelled == said), part.stages
+        if spelled != said:
+            found, part.stages = _worst(found, self.told(part, spelled, True)), part.stages and stages
+        return found
+
+    def told(self, part, said, expands):
+        rest, folder, outcomes, aliases, moved, shows, floors = said, "", [], {}, False, False, 0
         while rest and rest[0].startswith("-"):
             option, value = rest[0], rest[1] if len(rest) > 1 else ""
+            setting, _, runs = value.partition("=")
             if option.startswith("--config-env"):
                 return "edit", ["irreversible"]  # what it runs is in another variable
-            if option == "-c" and RUNS_PROGRAM.match(value) or option.startswith("--exec-path="):
-                setting, _, runs = value.partition("=")
+            if option == "-c" and (RUNS_PROGRAM.match(value) or RUNS_PROGRAM.match(setting)) or option.startswith("--exec-path="):
                 outcomes.append(("edit", ["uncertain"]))
+                moved = moved or option == "-c" and bool(re.match(r"(?i)(?:url|remote|branch)\.|include", setting))  # from where, or what
                 if runs not in ("", "cat", "true", "false"):
                     part.opaque = True
                     alias = setting.lower().startswith("alias.") and not runs.startswith("!")
                     outcomes.append(self.line(f"git {runs}" if alias else runs.lstrip("!")))
+                    aliases |= {setting[6:].lower(): runs} if setting.lower().startswith("alias.") else {}
+            elif option in ("--version", "-v", "--help", "-h"):
+                shows = True  # the options that follow are theirs
+            elif option in GIT_VALUED_TOO:
+                floors += 1  # the first ones of a line: no line that is written has more
+                outcomes += [] if not value else [self.subcommand(part, value, rest[2:], folder, moved) if floors < 4 and value[0] != "-" else ("edit", ["irreversible"])]
+            elif option not in GIT_VALUED | GIT_ALONE and "=" not in option and not shows:
+                outcomes.append(("edit", ["irreversible"]))  # the next word may be its value, or what git does
             folder = posixpath.join(folder, value) if option == "-C" else folder
-            rest = rest[2:] if option in ("-C", "-c", "--git-dir", "--work-tree", "--namespace") else rest[1:]
-        sub, options = (rest[0], rest[1:]) if rest else ("", [])
-        return _worst(self.subcommand(part, sub, options, folder), *outcomes)
+            rest = rest[2:] if option in GIT_VALUED | GIT_VALUED_TOO else rest[1:]
+        sub, options, part.stages = *((rest[0], rest[1:]) if rest else ("", [])), False
+        if expands and sub.lower() in aliases and sub.lower() not in self.aliases:  # git puts what the alias says in its place, before the words that follow
+            runs, before = aliases[sub.lower()], said[:len(said) - len(rest)]
+            self.aliases.add(sub.lower())
+            try:
+                outcomes.append(self.line(" ".join([runs[1:], shlex.join(options)] if runs.startswith("!") else ["git", shlex.join(before), runs, shlex.join(options)])))
+            finally:
+                self.aliases.discard(sub.lower())
+        return _worst(self.subcommand(part, sub, options, folder, moved), *outcomes)
 
-    def subcommand(self, part, sub, options, folder):
+    def subcommand(self, part, sub, options, folder, moved=False):
         def has(pattern):
             return any(re.match(pattern, o) for o in options)
 
@@ -825,14 +1146,24 @@ class _Line:
         if (sub == "branch" and has(r"-[a-zA-Z]*[Df]|--force") or sub == "reflog" and options[:1] in (["expire"], ["delete"])
                 or sub == "update-ref" and has(r"(?i)refs/remotes/|--stdin")):
             return "edit", ["destructive"]
-        if sub == "config" and len(named) > 1 and RUNS_PROGRAM.match(named[-2]) and not has(r"--get|--list|-l"):
+        # One of those settings, wherever the line names it, when the line writes. It only reads when that is the first thing it
+        # says, after where to look, or when the name of a setting is all that it says: `--get` further on may be the value of
+        # another option, and Git then writes; an empty value is a value; and Git takes an option by its first letters.
+        said = CONFIG_WHERE.sub("", "".join(f"{o}\0" for o in options), count=1).split("\0")[:-1]
+        sections = has(r"--re[nm]") or said[:1] in (["rename-section"], ["remove-section"])  # all that a section holds
+        edits = has(r"-[lz]*e|--ed") or said[:1] == ["edit"]  # with an editor, which writes what the line does not say
+        if sub == "config" and (edits or (sections or any(map(RUNS_PROGRAM.match, named))) and not (
+                said and re.fullmatch(r"--get\S*|--list|-l|get|list", said[0]) or len(said) == 1)):
             return "edit", ["irreversible"]
         if (sub in GIT_READ or any(fnmatchcase(" ".join(options), form) for form in GIT_LISTS.get(sub, ()))) and not has(
                 r"--ou|-[A-Za-z]*O|--op" if sub == "grep" else r"--ou"):
             return "inspect", []
         if sub == "fetch":
             known = FETCHES.fullmatch(" ".join(part.words[1:])) and not self.other_git and not any(map(RUNS_OTHER.match, part.written))
-            return ("integrate", []) if not known and has(r"--upload-pack|[^-].*[:/]|\.") else ("inspect", ["network"])
+            # A setting given to it with `-c` that says from where, or what it brings.
+            return ("integrate", []) if not known and (moved or has(r"--upload-pack|[^-].*[:/]|\.")) else ("inspect", ["network"])
+        # What Git keeps for a commit leaves the files as they are. To force in what it leaves out is another thing.
+        part.stages = sub == "add" and not has(r"-[a-zA-Z]*f|--force") or sub == "commit" or sub == "restore" and staged or sub == "reset"
         if sub in GIT_INTEGRATE | GIT_WRITE:
             return "integrate" if sub in GIT_INTEGRATE else "edit", []
         part.opaque = True
@@ -841,7 +1172,8 @@ class _Line:
     def delete(self, program, words):
         # What is in a temporary folder is nobody's work, if the line says exactly what.
         named, recursive = [w for w in words[1:] if not w.startswith("-")], any(re.match(r"-\w*[rR]|--rec", w) for w in words)
-        if named and all(SCRATCH.search(posixpath.normpath(w)) and "$" not in w or not recursive and TEMPORARY.fullmatch(
+        doubt = any(re.search(rf"\$\{{?{name}\b", self.whole) for name in self.reader.doubt)
+        if named and not doubt and all(SCRATCH.search(posixpath.normpath(w)) and "$" not in w or not recursive and TEMPORARY.fullmatch(
                 posixpath.normpath(w)) for w in named):
             return "inspect", []
         if named and self.made and program == "rm" and all(self.made(posixpath.join(self.folder, w)) for w in named):
@@ -964,7 +1296,7 @@ def _classify(command, cwd, exists, downloaded, least=("inspect", ())):
         action, factors = _worst(least, line.line(command))
     except (ValueError, RecursionError):
         # It cannot be read whole: what it names is enough to ask.
-        line.scanning = False
+        line.scanning = line.starting = False
         action, factors = _worst(least, line.unreadable(command))
     if line.decides or line.halves and len(line.halves) > 1:
         return Effect("execute", "edit", ("credentials",))

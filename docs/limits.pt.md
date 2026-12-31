@@ -21,7 +21,24 @@ Muitos comandos rodam sem perguntar. Alguns:
 
 ## Um script esconde os passos
 
-`bash deploy.sh`, `npm exec` ou `pip install` de um endereço fazem o que fizerem. Também: um comando codificado ou montado na mesma linha, e trabalho perdido sem apagar (`mv`, `truncate`, `: > arquivo`). O Git mostra se estava num commit.
+`bash deploy.sh`, `npm exec` ou `pip install` de um endereço fazem o que fizerem. Um que escreve os seus arquivos sem nomeá-los na linha só é visto quando termina, e não antes: se a especificação ainda não estava aprovada, esse comando se adiantou à sua resposta, e o seguinte espera por ela. Também: um comando codificado ou montado na mesma linha, e trabalho perdido sem apagar (`mv`, `truncate`, `: > arquivo`). O Git mostra se estava num commit.
+
+## Código sensível, antes de escrevê-lo { #before }
+
+Uma [regra que pergunta antes](decide/approve.md#before) se baseia no que cada chamada diz que escreve. Isto é o que vale, sem nada mais:
+
+| O que escreve o arquivo | Claude Code | Codex |
+| --- | --- | --- |
+| O editor, ou um patch | Não é executado até você autorizar, no chat | Igual. O Codex não diz quem escreve no chat dele: o seu sim ali fica registrado como isso |
+| Um comando que nomeia seus arquivos | Igual | Igual |
+| Código na linha que não os diz | Não é executado. O assistente usa o editor dele | Igual |
+| Um programa que os decide: um gerador, um formatador, `./script` | Pede permissão, para esse comando exato, e outra vez se mudar um programa ou uma configuração que ele possa executar. Um sim o deixa escrever em qualquer arquivo | Igual, na pergunta dele ou no seu terminal |
+| Testes, compilações e servidores com o nome de costume (`npm test`, `pytest`, `npm run build`, `make test`) | São executados. Se algum escreve um arquivo sensível, isso é visto quando termina, e nada mais é escrito até você decidir | Igual |
+| Uma ferramenta que não chega aos hooks, um programa que já estava em execução, ou você | É visto depois, ou no final | Igual |
+
+Restaurar um arquivo não é ter perguntado antes, e por isso o AtipSpec não o apresenta assim. O que um código abre, em um arquivo que não dizia nada de acessos, é conhecido pelo conteúdo: só o editor o diz antes. Para fechar o resto use o que o sistema impõe: [o sandbox](#sandbox), um contêiner, ou `CODEOWNERS` no seu repositório. Sobre um programa iniciado com `node -r` ou `ruby -r` não se pergunta: o que ele escreve é visto quando termina.
+
+Quando você já autorizou esse código e o trabalho está verificado, não se pede que você o aceite no final: os testes, e as revisões do código e da segurança dele feitas por outros agentes, ocupam o lugar do seu olhar. O AtipSpec sabe sobre qual conteúdo foi cada revisão, e não o quão bem foi lida. Se você quer ver cada mudança assim antes que termine, dê à regra o nível `HIGH`: então ela é aceita no final.
 
 ## Pastas de build
 
@@ -29,7 +46,7 @@ Apagar `dist`, `build`, `out`, `target` e parecidas que o Git ignora só pergunt
 
 ## Comandos que continuam rodando
 
-O que muda enquanto um comando ainda pode escrever não é ponto de partida de ninguém, em nenhuma sessão nem cliente: vai para uma tarefa ou para o próximo `finish`. Vale para um em segundo plano (`&`, `nohup`, `docker … -d`, ou deixado lá pelo seu cliente) e para um cujo fim ninguém comunicou. O que está em segundo plano é observado até passar um dia sem sinais da sessão; o que não comunicou o fim é esquecido quando a resposta termina, se não mudou nada. Duas coisas não são vistas: um programa que deixa outro rodando sem dizer isso na linha, e o que você muda à mão sem tarefa aberta nem nada rodando, que é onde começa o próximo trabalho.
+O que muda enquanto um comando ainda pode escrever não é ponto de partida de ninguém, em nenhuma sessão nem cliente: vai para uma tarefa ou para o próximo `finish`. Vale para um em segundo plano (`&`, `nohup`, `docker … -d`, ou deixado lá pelo seu cliente) e para um cujo fim ninguém comunicou. O que está em segundo plano é observado até passar um dia sem sinais da sessão; o que não comunicou o fim é esquecido quando a resposta termina, se não mudou nada. Duas coisas não são vistas: um programa que deixa outro rodando sem dizer isso na linha, e o que você muda à mão sem tarefa aberta nem nada rodando, que é onde começa o próximo trabalho. Também não é visto o que uma linha muda depois do `finish` ou do `checkpoint` que está nessa mesma linha.
 
 O que você ou um programa muda com uma tarefa aberta é nomeado e não perguntado, a menos que apague um arquivo, enfraqueça um teste ou mude algo que sempre precisa de uma pessoa, como o acesso ou a infraestrutura. Um sim a um push ou a outro comando vale mesmo que um servidor ou você escreva arquivos antes de ele rodar, se o commit e a branch são os mesmos; qualquer outra coisa que o assistente rode ou edite antes o retira.
 
@@ -37,17 +54,25 @@ O que você ou um programa muda com uma tarefa aberta é nomeado e não pergunta
 
 O assistente diz que outro agente revisou; o AtipSpec confere qual conteúdo, não quem. Uma aprovação é um registro, não uma assinatura: um hook ou função do cliente pode responder ao diálogo, e o AtipSpec não distingue. A verificação do terminal é uma barreira, não uma garantia: um processo solto do seu cliente, por exemplo no próprio `tmux`, parece seu. Um comando que esconde `approve` de propósito (`app?ove`, `${X#x}`, um texto codificado, um script escrito em uma chamada e executado em outra) não é reconhecido. Um relatório de testes não prova quem os rodou, nem que os testes tratam do que mudou: fora de uma especificação, basta qualquer relatório cujos testes passaram. Também não diz em qual branch eles rodaram.
 
+Que foi você quem escreveu um sim sabe-se pelo que o Claude Code anota no arquivo da sessão sobre quem enviou cada mensagem. Nenhum documento dele diz isso, e pode mudar: sem isso, o próprio cliente pergunta. O Codex não diz: um programa que controle a sua sessão pela interface dele, e não com um comando do assistente, pareceria você. Se o seu editor escreve algo dele antes do que você envia, o seu sim chega com isso e não conta como um sim: dê-o no seu terminal.
+
+No Codex, isso vale para qualquer sim no chat dele: a uma especificação, a um resultado, ao código sensível, a um envio e a um apagamento. Cada um fica registrado como um sim no chat do Codex, e nunca como seu com certeza. Ao assistente são recusadas as formas de decidir por você que o AtipSpec consegue ler num comando: o próprio comando dele, e o código escrito no comando que carregue este programa, nas formas de iniciar um interpretador que o AtipSpec lê. Um programa que ele escreva e depois execute, ou um código iniciado de uma forma que o AtipSpec não lê, não é visto, e poderia fabricar esse sim. Isso vale para qualquer lugar onde você responda, também o seu terminal: é uma barreira, não uma prova. E o AtipSpec lê o comando de um envio, não os ajustes do Git. Ao assistente pergunta-se antes de escrever um que mude o que um envio manda ou para onde; mas um ajuste que já estava lá, no repositório ou na sua própria configuração do Git, pode fazer o mesmo comando fazer mais do que diz, onde quer que você responda. Se isso não basta para um projeto, responda no seu terminal, ou escolha «Ask for approval» no Codex. Que o assistente olhou algo sabe-se porque há um arquivo recente, não pelo que ele mostra.
+
+Uma especificação que você aceitou só muda com o seu sim quando o assistente a propõe em um rascunho ou a escreve com o editor dele. Quando uma linha de terminal deixa em `.atipspec/specs/` um texto que o Git já tem, é tomado por algo que o Git trouxe, como em um merge, e ninguém pergunta: faça commit do que você aceita.
+
 ## Testes em outras linguagens
 
 Só Python, JavaScript e TypeScript são lidos teste a teste. Em Go, Java, Kotlin, C#, PHP, Ruby e Rust comparam-se linhas: não se vê que testes fiquem de fora pelo grupo (`@Tag`, `[Trait]`, `#[Group]`), nem o que `#[should_panic]` espera, e juntar vários testes em uma tabela pergunta.
 
+Um teste que foi visto falhando mostra que pode falhar, e não que falha pelo motivo certo: o de um critério que [já se cumpria](quality/tests.md#already) falha porque o assistente o fez esperar o contrário. Quem revisa a mudança recebe a lista desses.
+
 ## Sem comprovação no uso diário
 
-Esta versão foi testada com sessões de cliente simuladas. Uma candidata anterior foi usada uma vez com o Claude Code e o Codex reais; esta não foi validada com sessões reais no trabalho do dia a dia. Aprovar no chat pelo Codex depende das regras dele, um recurso experimental, e de um ajuste que o Codex escreve no arquivo da sessão, num formato que pode mudar: se o AtipSpec não consegue lê-lo, você decide no seu terminal.
+Enquanto era feita, esta versão foi usada em testes curtos com o Claude Code e o Codex reais, sempre em cópias de um mesmo projeto pequeno, e o que eles mostraram foi corrigido. Ninguém a usou ainda no trabalho diário, nem uma equipe. O resto foi testado com sessões simuladas, que repetem o que cada cliente escreve de verdade: uma sessão simulada não é uma real. Se o AtipSpec não consegue saber quem escreve, o cliente pergunta a você.
 
 ## Quando uma resposta termina sem conferência
 
-O AtipSpec pede uma vez ao assistente que confira o que mudou, e só avisa você se ele não conferiu. Isso depende de como cada cliente continua uma resposta, e não o testamos com os clientes reais nesta versão. Se o assistente termina com uma pergunta para você, nada é dito.
+O AtipSpec pede uma vez ao assistente que confira o que mudou, e só avisa você se ele não o fez. Se o assistente pede que você aceite algo sem ter mostrado tudo, o AtipSpec o manda uma vez mostrar. Depende de como cada cliente continua uma resposta.
 
 ## Sinais, não análise
 

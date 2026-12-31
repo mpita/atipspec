@@ -6,7 +6,9 @@ O AtipSpec roda na sua máquina. Não tem serviço próprio, não chama nenhum m
 
 As tarefas, os pedidos que você digitou, aprovações, pontos de controle e evidências ficam em `.atipspec/`, em arquivos que o Git ignora e só você pode ler. Cada pedido é guardado inteiro, até 12.000 caracteres, para que nada do que você pediu se perca quando outra sessão ou outro assistente continua. Os segredos comuns nele são ocultados antes. Não conte com isso para todo segredo: uma senha escrita numa frase (`a senha é …`) não é reconhecida, fica guardada com o seu pedido e chega a quem retomar a tarefa. Não a escreva no chat.
 
-O AtipSpec não abre as conversas que os seus clientes guardam, com uma exceção. Do arquivo onde o Codex guarda cada sessão ele lê um só ajuste, quem responde às perguntas, quando disso depende uma aprovação ou a exclusão de um arquivo. Não guarda nada desse arquivo. Quando uma resposta termina, o cliente envia a última mensagem ao hook: o AtipSpec só olha se ela termina com uma pergunta, e não a guarda.
+Os seus clientes guardam cada sessão em um arquivo deles, e o AtipSpec lê um pouco dele, na sua máquina. No Claude Code, quem enviou cada uma das últimas mensagens, para saber que um sim é seu. No Codex, se a sessão é de uma pessoa e quem responde às perguntas dele. Não guarda nada desse arquivo. Quando uma resposta termina, o cliente envia a última mensagem ao hook: o AtipSpec olha se ela mostrou a você o que você decide e como termina, e não a guarda.
+
+Quando você decide, as palavras da sua resposta ficam guardadas com a decisão. As capturas e os relatórios que mostram [o que nenhum teste prova](quality/tests.md#kept) também são copiados ali, por 90 dias.
 
 ## O que vai para o Git
 

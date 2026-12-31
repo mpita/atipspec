@@ -5,23 +5,30 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import subprocess
+import tempfile
 import time
 from contextlib import suppress
+from itertools import islice
 from pathlib import Path
 
 from ..errors import AtipSpecError
 from ..gitrepo import git
 from ..trust import canonical, digest
 from .approvals import IN_CHAT, approving
+from .chat import Message, apart, author, language, no, ours, yes
 from .clients import CLIENTS
-from .effects import NATIVE, SHELLS, classify_tool, command_of
+from .drafts import page
+from .effects import ATIPSPEC_READ, ATIPSPEC_STATE, NATIVE, SCRATCH, SHELLS, Effect, classify_tool, command_of
+from .quality import PROGRAM
+from .remote import Reader
 from .specs import SPEC, only
 from .store import Busy, Told, bounded, bounded_command, connect, get, put, view_line, whole_request
-from . import tracking
+from . import chat, tracking, words, writes
 from .tracking import call_digest, downloaded, session_id, unpacking
 from .index import raise_error
-from .naming import unpasted
+from .naming import chosen, unpasted, wrapped
 from .workspace import Workspace, local, require
 
 STAGES = {
@@ -37,7 +44,18 @@ STAGES = {
 # Events each adapter subscribes to. Only documented events of each provider are listed.
 EVENTS = {"claude": tuple(event for event in STAGES if event != "PostModelRequest"), "codex": tuple(STAGES)}
 SETTINGS = re.compile(r"\.atipspec/(?:workspace(?:\.shared)?|local)\.json\b")
-PATCH_PATH = re.compile(r"^\*\*\* (Add File|Update File|Delete File|Move to): (.+)$", re.MULTILINE)
+
+
+def patched(cwd, patch):
+    """What a patch does, in order: (what, the file)."""
+    def holds(path, line):
+        with suppress(OSError, UnicodeDecodeError, ValueError):
+            return line in (cwd / path).read_text(encoding="utf-8").split("\n")
+        return False
+
+    return [(op, path) for _, op, path in writes.marks(patch, holds) if path]
+
+
 # Seconds within which an identical prompt without a turn ID is taken as the same submission.
 DUPLICATE_WINDOW = 10
 # Permission modes in which Claude Code shows a hook's "ask" to the person, as documented in
@@ -97,6 +115,33 @@ def _rules_changed(ws):
     return max(stat.st_mtime, stat.st_ctime)
 
 
+PUSHES = {"-u", "--set-upstream", "-q", "--quiet", "-v", "--verbose"}  # with these a push is still only that: every other option is not
+
+
+def said_there(cwd, root, line, ruled=False):
+    """Whether a line is one that a person may allow by writing in the chat of Codex. Nothing in it is read as a shell would:
+    it is only letters, digits and `_ . / -` in words with one space between them, which every shell gives to the program as
+    they are written. It pushes, to a remote and a branch if it names them, or it deletes files that it names one by one and
+    that are plain files of the project, through no link. All else is theirs to answer in their terminal; and so is a line that
+    deletes where the project has rules (``ruled``): which file each one guards is not read here."""
+    if not re.fullmatch(r"[A-Za-z0-9_./-]+(?: [A-Za-z0-9_./-]+)*", line):
+        return False
+    words = line.split(" ")
+    if words[:2] == ["git", "push"]:
+        rest = [word for word in words[2:] if word not in PUSHES]
+        return len(rest) <= 2 and all(re.fullmatch(r"[A-Za-z0-9][\w.-]*", word) for word in rest[:1]) and all(
+            re.fullmatch(r"[A-Za-z0-9][\w./-]*", word) and ".." not in word for word in rest[1:])
+    names = [] if ruled else words[2:] if words[:2] == ["git", "rm"] else words[1:] if words[:1] == ["rm"] else []
+    names = [word for word in names if word not in ("-q", "--quiet")]
+
+    def own(name):
+        path = Path(os.path.normpath(cwd / name))
+        return (not name.startswith(("-", "/")) and not any(part.startswith(".") for part in Path(name).parts) and path.is_file() and not path.is_symlink()
+                and path.resolve() == Path(os.path.normpath(root.resolve() / path.relative_to(root))) if path.is_relative_to(root) else False)
+
+    return 0 < len(names) <= chat.MOST_NAMED and all(map(own, names))
+
+
 def _channel(ws, name, payload):
     """How this client asks the person about an approval command, and why it cannot."""
     if name == "claude":
@@ -121,6 +166,76 @@ class Refused(AtipSpecError):
     """A refusal whose text is written here for the model: it holds no payload and no local path."""
 
 
+PAGE_PATH = re.compile(r"[\w@+./~-]*\.atipspec/specs/[\w.-]+\.md\b")
+
+
+NO_WRITES = re.compile(r"\s*(?:(?:rm|unlink)(?:\s+-f)?\s+[^\s;&|<>$`(){}*]+|(?:ls|cat|head|tail|readlink|stat|file|wc|git|atipspec|grep)\b[^;&|<>$`(){}\n]*)\s*")
+
+
+def _through(name, line):
+    """Whether a line may write through this link of the temporary folder: it names it from there, or a name there is known only when it runs.
+    The rest goes on: a script there may have a link to the packages of the project."""
+    return bool(re.search(rf"(?:(?:^|[\s'\"=<>(,;&|])(?:\./)?|\.atipspec/tmp/|\$\{{?(?!PWD\b)\w+\}}?/){re.escape(name)}(?![\w.-])", line)
+                or re.search(r"\.atipspec/tmp/?[^\s;&|]*[*?\[$`{]", line))
+
+
+def _link(ws, cwd, line):
+    """A link among what AtipSpec lets anybody write (the pages, the drafts and the temporary files), when this line may write there."""
+    if ".atipspec" not in line.lower() or NO_WRITES.fullmatch(line):
+        return None
+    for folder in [ws.repository(repo) / ".atipspec" / name for repo in ws.repos for name in ("specs", "drafts", "tmp")]:
+        with suppress(OSError):
+            for one in os.scandir(folder) if folder.is_dir() else ():
+                if (one.is_symlink() and not Path(os.path.realpath(one.path)).is_relative_to(folder.resolve()) and (
+                        folder.name != "tmp" or _through(one.name, line))) or (one.is_file() and one.stat().st_nlink > 1 and _through(one.name, line) and _shared(ws, Path(one.path))):
+                    return Path(one.path).relative_to(ws.root).as_posix()
+    for word in re.findall(r"[^\s'\";|&<>()=]*\.atipspec/tmp/[^\s'\";|&<>()]+", line):
+        with suppress(OSError, ValueError):
+            if (not Path(os.path.realpath(cwd / word)).is_relative_to(ws.root / ".atipspec/tmp") or _shared(ws, cwd / word)) and Path(os.path.normpath(cwd / word)).is_relative_to(ws.root / ".atipspec/tmp"):
+                return word
+    return None
+
+
+def _says(ws, cwd, line):
+    """What a command says that it writes in the project: its files, whether some code on the line does not say it, a program that
+    decides it, and the name of a task of the project that writes no source, as long as the project says the same of it."""
+    found = writes.said(line)
+    refs, code = _places(ws, cwd, sorted(found.files), found.trees)
+    return refs, code or found.code, found.program, found.task
+
+
+MOST_MOVED = 2000
+
+
+def _places(ws, cwd, names, trees=()):
+    """The files of the project that these names are, where they lead. Of a folder that is moved or taken away, all that is in it."""
+    refs, code = [], False
+    for name in names:
+        with suppress(OSError, ValueError):
+            place = Path(os.path.realpath(cwd / name))
+            if not place.is_relative_to(ws.root):
+                continue
+            if place.is_dir():
+                inside = list(islice((p for p in place.rglob("*") if p.is_file()), MOST_MOVED + 1)) if name in trees and place != ws.root else []
+                code |= name in trees and place == ws.root or len(inside) > MOST_MOVED  # more than what can be told
+            else:
+                inside = [place]
+            for one in inside:
+                try:
+                    refs.append(_scope(ws, cwd, str(one)))
+                except AtipSpecError:
+                    code = True
+    return refs, code
+
+
+def _named_page(ws, cwd, word):
+    with suppress(AtipSpecError, OSError, ValueError):
+        return [_scope(ws, cwd, word)]
+    return []
+
+
+# The tools with which an assistant can write to its own session later.
+SCHEDULES = re.compile(r"(?i)automat|schedul|cron|wake_?up|heartbeat|remind")
 OUTSIDE = (
     "is outside the workspace, where AtipSpec cannot check it, so the call is refused. Use a path inside the "
     "workspace (.atipspec/tmp/ for scratch files and reports), or ask the person to do it or to register that "
@@ -154,7 +269,183 @@ def _scope(ws: Workspace, cwd: Path, name: str):
         (len(root.parts), repo, root) for repo in ws.repos if target.is_relative_to(root := ws.repository(repo))
     ]
     _, repo, root = max(candidates)
-    return f"file:{repo}:{target.relative_to(root).as_posix()}"
+    return f"file:{repo}:{page(target.relative_to(root).as_posix(), root)}"
+
+
+FILE_TOOLS = ("Edit", "Write", "MultiEdit", "Read", "NotebookEdit", "NotebookRead")
+
+
+def _own_scratch(ws, payload):
+    """The folder that the client gives a session for its temporary files, as the client itself says it, or None. What is there
+    is nobody's work. One that holds the project, or a person's home, is no such folder."""
+    said = payload.get("scratchpad_dir")
+    if not isinstance(said, str) or not os.path.isabs(said):
+        return None
+    folder, temporary = Path(os.path.realpath(said)), {os.path.realpath(place) for place in (tempfile.gettempdir(), "/tmp", "/var/tmp")}
+    if len(folder.parts) < 4 or not any(map(folder.is_relative_to, temporary)) or any(place.is_relative_to(folder) or folder.is_relative_to(place) for place in (ws.root, Path.home().resolve())):
+        return None
+    return folder
+
+
+def _shared(ws, path):
+    """Whether this file has another name in the project: what is written in one is written in the other. A package has names of
+    its own files in the cache of its manager, and that is no matter."""
+    with suppress(OSError):
+        its = path.stat()
+        if not path.is_file() or its.st_nlink < 2:
+            return False
+        with connect(ws) as db:
+            names = [ws.repository(ref.split(":")[1]) / ref.split(":", 2)[2] for ref, in db.execute("SELECT id FROM files") if ref.split(":")[1] in ws.repos]
+        for repo in ws.repos:
+            names += [p for folder in (".claude", ".codex", ".atipspec", ".git") for p in (ws.repository(repo) / folder).glob("*") if p.is_file()]
+        for name in names:
+            with suppress(OSError):
+                if os.path.samestat(its, name.stat()):
+                    return True
+    return False
+
+
+def _in_tmp(ws, cwd, file):
+    """Whether this is in the folder of temporary files of the project, also where its links lead. A note there is nobody's work."""
+    with suppress(OSError, ValueError, TypeError):
+        lies, leads = Path(os.path.normpath(cwd / file)), Path(os.path.realpath(cwd / file))
+        return any(lies.is_relative_to(tmp) and leads.is_relative_to(os.path.realpath(tmp)) and lies != tmp for tmp in (
+            ws.repository(repo) / ".atipspec/tmp" for repo in ws.repos)) and not _shared(ws, leads)
+    return False
+
+
+def _in_scratch(folder, cwd, file):
+    return bool(folder) and isinstance(file, str) and Path(os.path.realpath(cwd / file)).is_relative_to(folder)
+
+
+def _links_out(folder, line):
+    """Whether something in this folder leads out of it. Looked at only for a line that takes something away or writes."""
+    looked = 0
+    with suppress(OSError):
+        for place, folders, files in os.walk(folder):
+            for name in (*folders, *files):
+                looked += 1
+                path = os.path.join(place, name)
+                if looked > 2000 or os.path.islink(path) and not Path(os.path.realpath(path)).is_relative_to(folder):
+                    return True
+    return False
+
+
+def _aside(root, line):
+    """Whether a command only copies, moves, makes or removes in the folders of temporary files."""
+    with suppress(ValueError):
+        words = shlex.split(line)
+        if re.search(r"[;&|<>$`(){}*?\n]", line) or len(words) < 2 or words[0] not in ("cp", "mv", "mkdir", "touch", "rm"):
+            return False
+        names = [w for w in words[1:] if not w.startswith("-")]
+        places = names[-1:] if words[0] == "cp" else names
+        return bool(places) and all(SCRATCH.search(os.path.normpath(p)) and ".." not in p.split("/") and (
+            not os.path.isabs(p) or Path(p).is_relative_to(root)) for p in places)
+    return False
+
+
+# One path, whole: a pattern only in its last name, where it takes a link and not what the link leads to.
+REMOVED = re.compile(r"/[\w./@+-]*/[\w.@+-]*\*?[\w.@+-]*")
+
+
+# A path in a folder of temporary files.
+PASSING = re.compile(r"(?<![\w./@+-])(?:/private)?/(?:tmp|var/tmp|var/folders)/[\w./@+-]+")
+
+
+def _where_it_leads(args, root):
+    """The same command with the real place of each temporary path that goes, through a link, into the project: only to judge it."""
+    def real(match):
+        place, _, name = match[0].rstrip("/").rpartition("/")
+        place = os.path.realpath(place)
+        return f"{place}/{name}" if Path(place).is_relative_to(root) else match[0]
+
+    line = command_of(args)
+    return {**args, "command": PASSING.sub(real, line)} if line and not Path(root).is_relative_to("/tmp") and PASSING.search(line) else args
+
+
+def _only_removes(folder, names, line):
+    """Whether a line does nothing else but remove things of this folder, and run AtipSpec. A link that is inside may lead out of
+    it, as those that a browser leaves in its profile: `rm` follows none, unless the path goes through one."""
+    if re.search(r"[$`\\{}()<>~#!?\[\]]", line):
+        return False  # a path that is not written whole
+    try:
+        parts = Reader().read(line)
+    except ValueError:
+        return False
+    removes = [part for part in parts if part.program == "rm"]
+
+    def inside(word):
+        place, _, name = word.rpartition("/")
+        return bool(REMOVED.fullmatch(word)) and name not in ("", ".", "..") and any(word.startswith(n + "/") for n in names) and Path(
+            os.path.realpath(place)).is_relative_to(folder)
+
+    return bool(removes) and all(part.written == part.words and part.words[0] == "rm" and not (part.inner or part.targets or part.sources or part.piped)
+                                 and all(re.fullmatch(r"-[rRfv]+", w) or inside(w) for w in part.words[1:]) for part in removes) and all(
+        part.words == part.written and part.words[0] == "atipspec" and {*part.words[1:2]} & (ATIPSPEC_READ | ATIPSPEC_STATE)
+        and not (part.inner or part.targets or part.sources) for part in parts if part.program != "rm")
+
+
+def _calls_us(line):
+    """Whether this line may run a command of AtipSpec, that looks at the work while the rest of the line has not run yet. It is only
+    of use when one did: what else has that word in it changes nothing."""
+    return bool(re.search(r"(?<![.\w-])atipspec(?![\w-])", line))
+
+
+def _kept_by(names, line):
+    """Whether each variable that a line gives this folder has it for sure when it is used: set once, by itself, and never in another way."""
+    place = "|".join(map(re.escape, names))
+    given = set(re.findall(rf"(\w+)(?:\[[^\]]*\])?\+?=['\"]?(?:{place})", line))
+    return all(re.search(rf"(?:^|[;\n])[ \t]*{var}=['\"]?(?:{place})[\w./@+-]*['\"]?[ \t]*(?:;|\n|&&|$)", line)
+               and len(re.findall(rf"\b{var}(?:\[[^\]]*\])?\+?=", line)) == 1
+               and not re.search(rf"\b(?:read|unset|mapfile|readarray|for|select|getopts)\b[^;\n|&]*\b{var}\b|\bprintf\s+-v|\beval\b", line) for var in given)
+
+
+REMOVES = re.compile(r"\b(?:rm|unlink|rmdir|find|shred|truncate)\b")
+
+
+def _said_scratch(args, folder, said, root):
+    """The same command with the temporary folder of the client called as that of AtipSpec: only to judge it."""
+    line = command_of(args)
+    if not folder or not line:
+        return args
+    names = [name.rstrip("/") for name in dict.fromkeys(map(str, (said, folder, *([str(folder).removeprefix("/private")] if str(folder).startswith("/private/") else []))))]
+    # Not a line that may leave it: with `..` or a pattern that takes it, or by a link that is inside or that the line makes.
+    if re.search(r"(?:^|[/\s'\"=])\.\.(?:[/\s'\"`;|&)]|$)|/\.[?*\[{]|\bln['\"]?\s|symlink|\bIFS=", line) or not _kept_by(names, line):
+        return args
+    if _links_out(folder, line) and not _only_removes(folder, names, line):
+        # What it removes may be somewhere else: this folder is not taken for a temporary one.
+        for name in names * bool(REMOVES.search(line)):
+            line = re.sub(re.escape(name) + r"(?=[/\s'\"`;|&)]|$)", "/with-links", line)
+        return {**args, "command": line}
+    for name in names:
+        line = re.sub(re.escape(name) + r"(?=[/\s'\"`;|&)]|$)", lambda _: f"{root}/.atipspec/tmp/client", line)  # as it is: a path of Windows has `\`
+    return {**args, "command": line}
+
+
+# What a command writes by its text: its redirections, the programs that write what they are told, and the usual calls of a script.
+WRITING = re.compile(
+    r"(?:(?<![<>=\-0-9&])|(?<=[\s\w'\"]&))>{1,2}\|?\s*(?!&|/dev/|\S*\.atipspec/tmp/|(?:/private)?/tmp/)[\w./~$\"'{]|\b(?:tee|patch|install|rsync|apply_patch|truncate|touch|ed|dd)\b|(?:^|[\s;|&(])(?:cp|mv)\s|"
+    r"\b(?:sed|perl)\b[^\n]*\s(?:-\w*i|--in-place)|\bgit\s+(?:apply|am|cherry-pick|revert|merge)\b|\bopen\([^)\n]*,\s*(?:mode\s*=\s*)?['\"][rb]*[wax+]|"
+    r"\.write(?:_text|_bytes|lines)?\(|\b(?:write|append)File(?:Sync)?\(|\bcopyFile(?:Sync)?\(|\bshutil\.\w+\(|\bFile\.(?:write|open)\b|\bfile_put_contents\(|\bSet-Content\b|\bOut-File\b")
+
+
+def _mentioned(ws, cwd, line):
+    """The files of the workspace that the text of a command names: those that are there, and those of a program or a
+    specification that it may be about to write. The text of what it writes counts too: nothing else says where a script writes."""
+    found = set()
+    if first := re.match(r"\s*cd\s+([\w@+./~-]+)\s*(?:&&|;|\n)", line):
+        cwd = Path(os.path.normpath(cwd / first[1]))
+    # What a redirection or the file of a patch names is written whatever its kind, and also when it is not there yet.
+    written = [*re.findall(r"(?:(?<![<>=\-0-9&])|(?<=[\s\w'\"]&))>{1,2}\|?\s*['\"]?([\w@+./~-]+)", line), *re.findall(r"^\*\*\* (?:Add|Update|Delete) File: (.+)$", line, re.M),
+               *re.findall(r"\btee\s+(?:-a\s+)?([\w@+./~-]+)", line), *re.findall(r"\btouch\s+([\w@+./~-]+)", line)]
+    for word in dict.fromkeys([*written, *re.findall(r"[\w@+~-]?[\w@+./~-]*\.\w{1,12}\b", line)]):
+        path = Path(os.path.normpath(cwd / word))
+        if len(word) > 400 or not path.is_relative_to(ws.root) or ".." in Path(word).parts or not (
+                word in written or PROGRAM.search(word) or path.is_file() or "specs/" in word or "drafts/" in word):
+            continue
+        with suppress(AtipSpecError, OSError, ValueError):
+            found.add(_scope(ws, cwd, word))
+    return sorted(f for f in found if SPEC.fullmatch(f) or not f.split(":", 2)[2].startswith(".atipspec/"))[:200]
 
 
 def _saved_output(name, session, tool, file):
@@ -319,11 +610,33 @@ def _brought(ws, name, session, cwd, request, ended, line=""):
     return {way for n in known for way in ((n, near(n)) if os.path.isabs(n) else (n,))} - {""}
 
 
-def _action(ws, name, tool, args, cwd, session, ended=False, alone=lambda: False):
-    """Classify a tool call from the declared effect table; resolve its file scope. ``alone``: see acts_alone."""
+def _written_here(ws, name, session, paths):
+    """Remember what this session writes by itself in a folder that it unpacked: that is code that somebody has read."""
+    paths = [Path(os.path.normpath(path)).as_posix() for path in paths if not Path(path).exists()]
+    if not paths:
+        return
+    with connect(ws) as db:
+        whole = tuple(n for n in downloaded(db, name, session_id(session)) if n.endswith("/"))
+        if found := [OWN + path for path in paths if whole and path.startswith(whole)]:
+            downloaded(db, name, session_id(session), found)
+
+
+def _action(ws, name, tool, args, cwd, session, ended=False, alone=lambda: False, scratch=None, said=None):
+    """Classify a tool call from the declared effect table; resolve its file scope. ``alone``: see acts_alone. ``scratch``: the
+    temporary folder of the session, that its client calls ``said``."""
     require(isinstance(args, dict), "Unrecognized tool input")
     if tool in SHELLS and tool != "Monitor":
         require(command_of(args), "Missing shell input")
+    if tool in FILE_TOOLS and (_in_scratch(scratch, cwd, file := args.get("notebook_path") if tool.startswith("Notebook") else args.get("file_path"))
+                               or _in_tmp(ws, cwd, file)):
+        if not ended:
+            _written_here(ws, name, session, [cwd / file])
+        return "inspect", [], [], Effect("read", "inspect")  # it is no part of the work, whatever is done there
+    if tool == "apply_patch" and (said := patched(cwd, str(args.get("command") or args.get("input") or ""))) and all(
+            _in_tmp(ws, cwd, path.strip()) for _, path in said):
+        if not ended:
+            _written_here(ws, name, session, [cwd / path.strip() for op, path in said if op == "Add File"])
+        return "inspect", [], [], Effect("read", "inspect")
 
     def exists(path):
         target = Path(os.path.normpath(cwd / path))
@@ -353,11 +666,13 @@ def _action(ws, name, tool, args, cwd, session, ended=False, alone=lambda: False
         return True
 
     exists.made, exists.kept = made, kept
+    if tool in SHELLS and not ended and (link := _link(ws, cwd, str(command_of(args)))):
+        raise Refused(f"{link} is a link, and what is written there goes somewhere else. Remove that link first, alone: rm {link}")
     known = ()
     if tool not in NATIVE and command_of(args):
         known = _brought(ws, name, session_id(session), cwd, call_digest(tool, args),
                          ended and not args.get("run_in_background"), command_of(args))  # one in the background has only started
-    effect = classify_tool(name, tool, args, cwd.relative_to(ws.root).as_posix(), exists, known)
+    effect = classify_tool(name, tool, _said_scratch(_where_it_leads(args, ws.root), scratch, said, ws.root), cwd.relative_to(ws.root).as_posix(), exists, known)
     if (effect.unpacks or effect.downloads) and not ended:
         line, places = command_of(args), [f"{_at(cwd, f)}/" for f in effect.unpacks]
         if SURE.fullmatch(line) and not args.get("run_in_background"):
@@ -370,24 +685,66 @@ def _action(ws, name, tool, args, cwd, session, ended=False, alone=lambda: False
     if tool == "apply_patch":
         patch = args.get("command") or args.get("input") or ""
         require(isinstance(patch, str), "Invalid patch input")
-        matches = PATCH_PATH.findall(patch)
+        matches = patched(cwd, patch)
         require(matches, "Missing patch paths")
+        matches = [(op, path) for op, path in matches if not _in_tmp(ws, cwd, path.strip())]  # a note among them is no part of the work
         files = sorted({_scope(ws, cwd, path.strip()) for _, path in matches})
         if not ended and any(map(SPEC.fullmatch, files)) and not only(files):
             raise Refused("Change the specification in a patch of its own, before the other files: a person agrees its criteria first.")
-        if any(op == "Delete File" for op, _ in matches):
+        if _goes(ws, cwd, patch):
             action = "delete"
-    elif tool in ("Edit", "Write", "MultiEdit", "Read", "NotebookEdit", "NotebookRead"):
+    elif tool in FILE_TOOLS:
         file = args.get("notebook_path") if tool.startswith("Notebook") else args.get("file_path")
         files = [] if _saved_output(name, session, tool, file) else [_scope(ws, cwd, file)]
     new = [path for f in files if not (path := ws.repository(f.split(":")[1]) / f.split(":", 2)[2]).exists()]
     if new and not ended and action == "edit":
-        with connect(ws) as db:
-            whole = tuple(n for n in downloaded(db, name, session_id(session)) if n.endswith("/"))
-            downloaded(db, name, session_id(session), [OWN + p for p in map(Path.as_posix, new) if p.startswith(whole)])
+        _written_here(ws, name, session, new)
     if not ended and action != "inspect" and any(re.search(r":\.atipspec/specs/", f) and not SPEC.fullmatch(f) for f in files):
         raise Refused("Each specification is one file, .atipspec/specs/CAPABILITY.md, with no folder inside.")
     return action, files, list(effect.factors), effect
+
+
+def _one(path):
+    """The same for two names of one file that only differ in their capitals, on a disk that takes them for the same."""
+    path = os.path.normpath(path)
+    with suppress(OSError):
+        return os.stat(path).st_ino, path.casefold()
+    return path
+
+
+def _slashed(path):
+    return os.path.normpath(path).replace(os.sep, "/")
+
+
+DRAFTED, ACCEPTED = (re.compile(rf"/\.atipspec/{folder}/[^/]+\.md$") for folder in ("drafts", "specs"))
+
+
+def _goes(ws, cwd, patch):
+    """The files that a patch takes away, by what it does last with each one: one that it writes again after that is only changed. One
+    that it moves to the temporary files goes as well. A draft and its specification are two files here, and to drop a draft that
+    nobody accepted takes nothing from anybody."""
+    ends, now = {}, None
+    for op, path in patched(cwd, patch):
+        lies = _one(cwd / path)
+        if op == "Move to":  # a specification is in its place or it is gone, wherever it goes
+            if now and (_in_tmp(ws, cwd, path) or ACCEPTED.search(_slashed(cwd / ends[now][1]))):
+                ends[now] = (True, ends[now][1])
+            continue
+        now = lies
+        if not _in_tmp(ws, cwd, path):
+            ends[lies] = (op == "Delete File", path)
+        else:
+            ends.setdefault(lies, (False, path))
+    return sorted({_scope(ws, cwd, path) for gone, path in ends.values() if gone and not DRAFTED.search(_slashed(cwd / path))})
+
+
+def _deletes(ws, cwd, args):
+    """The files that a line deletes, if it does nothing else and names each one plainly."""
+    line, there = str(args.get("command") or args.get("cmd") or ""), cwd / str(args.get("workdir") or args.get("cwd") or "")
+    found = re.fullmatch(r"(?:git rm(?: -q)?|rm(?: -f)?)((?: [A-Za-z0-9_.][A-Za-z0-9_./-]*)+)", line)
+    with suppress(OSError, ValueError, AtipSpecError):  # a folder, or outside of the project
+        return sorted({_scope(ws, there, name) for name in found[1].split()}) if found else []
+    return []
 
 
 def _forward(ws, name, event, payload):
@@ -403,11 +760,12 @@ def _forward(ws, name, event, payload):
     )
     cwd = ws.root / _inside(ws, Path(payload.get("cwd", ws.root)), "The directory this call runs in")
     local(ws.root, cwd.relative_to(ws.root).as_posix())
-    options = {}
+    options = {"no_channel": lambda: _channel(ws, name, payload).get("no_channel"), "author": lambda turn=None: author(name, {**payload, "prompt_id": turn} if turn else payload), "client_turn": payload.get("prompt_id"), "program": os.environ.get("CLAUDE_CODE_ENTRYPOINT", "").startswith("sdk-")}
     if event == "Stop":
-        # Only whether it ends with a question: the text itself is not kept.
-        options.update(again=payload.get("stop_hook_active") is True,
-                       asking=bool(re.search(r"[?？][\s*_)\]»\"'`]*$", str(payload.get("last_assistant_message") or "")[-300:])))
+        # Whether it ends with a question, and whether it showed a person what they decide: the text itself is not kept.
+        options.update(message=Message(payload.get("last_assistant_message")), again=payload.get("stop_hook_active") is True,
+                       asking=bool(re.search(r"[?？][\s*_)\]»\"'`]*$", str(payload.get("last_assistant_message") or "")[-300:])),
+                       courtesy=bool(COURTESY.search(str(payload.get("last_assistant_message") or "")[-300:])))
         _brought(ws, name, session_id(session), cwd, None, False)  # what came out by now, also of a command that failed
     stage = STAGES[event]
     turn = payload.get("turn_id") or payload.get("prompt_id")
@@ -419,8 +777,14 @@ def _forward(ws, name, event, payload):
         prompt = payload.get("prompt")
         require(isinstance(prompt, str), "Missing objective")
         # Bounded and redacted, for whoever goes on with it. Never open transcript_path or store other conversation fields.
-        options["goal"] = bounded(unpasted(prompt).split("\n")[0])
-        options["asked"] = whole_request(unpasted(prompt))
+        if AUTOMATIC.match(prompt):  # the client says no other way that nobody wrote it: see AUTOMATIC
+            # Of what it says, only which agents it is of: one that was started here has answered.
+            options.update(goal="", asked="", automatic=True, reports=sorted(set(re.findall(r"(?:\bfrom=[\"']|<task-id>\s*)([\w.:-]{1,80})", prompt[:4000])))[:20])
+        else:
+            options.update(yes=yes(prompt), no=no(prompt), apart=apart(prompt), wrote_in=language(unpasted(prompt)), chosen=[question for _, question in chosen(prompt)],
+                           around=wrapped(prompt) and bool(yes(unpasted(prompt))))
+            options["goal"] = bounded(unpasted(prompt).split("\n")[0])
+            options["asked"] = whole_request(unpasted(prompt))
         if isinstance(correlation, str) and correlation:
             # Claude Code reuses the ID of the running turn for a prompt that waits: the same delivery
             # is the same ID with the same text.
@@ -430,9 +794,20 @@ def _forward(ws, name, event, payload):
         require(isinstance(tool, str) and re.fullmatch(r"[\w.:-]{1,200}", tool), "Invalid tool name")
         args = payload.get("tool_input")
         action, files, factors, effect = _action(ws, name, tool, args, cwd, session, event == "PostToolUse",
-                                                 lambda: acts_alone(ws, name, payload))
+                                                 lambda: acts_alone(ws, name, payload), _own_scratch(ws, payload), payload.get("scratchpad_dir"))
         correlation = payload.get("tool_use_id")
+        # The specifications that it names in their own place, and not through a draft.
+        text = command_of(args) if tool in SHELLS else str(args.get("file_path") or args.get("input") or args.get("command") or "")
+        options["pages"] = [f for word in set(PAGE_PATH.findall(text or "")) for f in _named_page(ws, cwd, word)]
         options["client_prompt"] = person_sees_prompt(name, payload)
+        options["asks_ours"] = event == "PreToolUse" and (tool == "AskUserQuestion" or tool.startswith("request_user_input")) and ours(args)
+        if name == "codex" and event == "PreToolUse" and tool in SHELLS and isinstance(args.get("command") or args.get("cmd"), str):
+            # The folder that is judged is the one of the session: a call that names another one is not this line.
+            options["said_there"] = lambda: (cwd / str(args.get("workdir") or args.get("cwd") or "")).resolve() == cwd.resolve() and said_there(
+                cwd, ws.root, args.get("command") or args.get("cmd"), bool(ws.config.get("rules")))
+        if event == "PreToolUse" and tool == "request_user_input_async":  # it does not wait: their answer is another message
+            options["asks_apart"] = [str(q.get("title")) for q in asked if isinstance(q, dict)] if isinstance(asked := args.get("questions"), list) else []
+        options["schedules"] = event == "PreToolUse" and bool(SCHEDULES.search(tool))
         options.update(
             tool=tool,
             effect=effect.effect,
@@ -442,13 +817,21 @@ def _forward(ws, name, event, payload):
                 tool == "Monitor" or args.get("run_in_background") or RUNS.search(str(payload.get("tool_response")))
                 or _left_running(command_of(args) or "")),
             matches=tool == "apply_patch" and "*** Add File" not in str(args),  # or the client refuses it
+            goes=_goes(ws, cwd, str(args.get("command") or args.get("input") or "")) if tool == "apply_patch" else [],
+            deletes=_deletes(ws, cwd, args) if tool in SHELLS and action == "delete" else [],
+            use=digest(canonical({"session": session, "use": correlation}))[:32] if isinstance(correlation, str) and correlation else None,
             delegation=effect.delegation,
+            inherits=effect.delegation and _inherits(tool, args),
+            # The name that the client gives to an agent that goes on working: its report comes with it.
+            agent_works=effect.delegation and event == "PostToolUse" and isinstance(payload.get("tool_response"), dict)
+            and payload["tool_response"].get("status") == "async_launched" and (bounded_command(str(payload["tool_response"].get("agentId") or ""), 80) or "?"),
             files=files,
             factors=factors,
             action=action,
             downloads=[f"{_at(cwd, n)}/" if n.endswith("/") else n for n in effect.downloads],
         )
         line = command_of(args) if tool not in NATIVE else None
+        options["calls_us"] = tool in SHELLS and _calls_us(line or "")
         asked = approving(args.get("command") or args.get("cmd")) if tool in SHELLS and tool != "Monitor" and not (
             args.get("run_in_background")) else None
         if asked is not None:
@@ -459,10 +842,24 @@ def _forward(ws, name, event, payload):
             if name == "codex" and event == "PostToolUse":
                 # Codex also reports commands that failed: the line of the CLI shows that this one ran.
                 options["ran"] = IN_CHAT in str(payload.get("tool_response"))
+        elif event == "PreToolUse" and effect.mutation and files:
+            options["future"] = lambda: writes.future(tool, args, {f: ws.repository(f.split(":")[1]) / f.split(":", 2)[2] for f in files})
         elif effect.mutation and not files:
             # What a person is asked about when no file is known: the command itself, redacted.
             named = "" if tool in SHELLS else f"{tool}: "
             options["command"] = named + bounded_command(line, LONGEST_COMMAND) if line else tool
+        if event == "PreToolUse" and tool not in NATIVE and tool not in SHELLS and not files and tool != "apply_patch":
+            named = [] if writes.LOOKS_AT.search(tool) else [v.removeprefix("file://") for k, v in args.items() if isinstance(v, str) and re.search(
+                r"(?i)path|file|target|dest|uri", str(k)) and 0 < len(v) < 1000]
+            unknown = tool if tool.startswith("mcp__") and not writes.LOOKS_AT.search(tool) else None
+            options["says"] = lambda: (*_places(ws, cwd, named), unknown, None)
+            options["told"] = f"{tool} " + bounded_command(json.dumps(args, ensure_ascii=False), 600)
+        if line and asked is None and effect.writes and not files and event == "PreToolUse":
+            options["says"] = lambda: _says(ws, cwd, line)
+            options.setdefault("command", bounded_command(line, LONGEST_COMMAND))
+        if line and asked is None and effect.writes:
+            options.update(mentions=_mentioned(ws, cwd, line), rewrites=bool(WRITING.search(line)),
+                           aside=_aside(ws.root, command_of(_said_scratch(args, _own_scratch(ws, payload), payload.get("scratchpad_dir"), ws.root))))
     elif event == "PostModelRequest":
         usage = payload.get("token_usage")
         tokens = None
@@ -495,6 +892,12 @@ def _forward(ws, name, event, payload):
     return handle_event(ws, name, stage, session, **options)
 
 
+# What a client sends by the way of a request, and no person wrote: the report of an agent, or that something in the background
+# ended. No field of the event tells it apart, only how it begins.
+# A client may put one line of its own before it ("Another session sent a message:").
+AUTOMATIC = re.compile(r"\s*(?:[^\n<]{1,80}:[ \t]*\n)?<(?:agent-message|task-notification|teammate-message|cross-session-message|system-reminder|bash-(?:input|stdout|stderr)|local-command-\w+)\b")
+
+
 # What each short policy reason means for the client and how to go on. The reason itself stays first.
 NEXT = {
     "authorization-required": "a person decides before this runs.",
@@ -517,9 +920,35 @@ NEXT = {
 }
 
 
+# How a response ends when it only offers to go on, and has no doubt about what they asked for: the short whole forms.
+COURTESY = re.compile(r"(?:^|[.!?\n])[\s*_>¿]*(?:(?:quieres|necesitas|hay) )?(?:algo más|alguna otra cosa)(?: en (?:que|lo que) [^.?\n]{0,30})?\?[\s*_)\]»\"'`]*$|"
+                      r"(?:^|[.!?\n])[\s*_>¿]*(?:quieres que (?:haga|mire) algo más|en qué más [^.?\n]{0,30}|(?:(?:is there|do you (?:need|want)) )?anything else(?: i can [^.?\n]{0,30})?|what else [^.?\n]{0,30}|"
+                      r"(?:(?:precisa de|quer) )?(?:mais alguma coisa|algo mais)|em que mais [^.?\n]{0,30})\?[\s*_)\]»\"'`]*$", re.IGNORECASE)
+
+
+def _inherits(tool, args):
+    """Whether the agent that this starts begins with the whole conversation: then it is no new reader of the work."""
+    turns = args.get("fork_turns") or ("all" if tool == "collaborationspawn_agent" else "none")  # that one does unless it is told otherwise
+    return str(turns).strip().casefold() != "none" or args.get("subagent_type") == "fork" or args.get("fork_context") is True
+
+
 NOT_CHECKED = "AtipSpec: what changed here is not checked yet."
 GO_ON = ("If the work is done, check it now: atipspec finish. If something is left, do it or say it in one sentence. "
          "Do not repeat what you already said.")
+NOT_AGREED = "AtipSpec: the specification is written and nobody agreed it."
+AGREE_NOW = ("If it is complete, run now, alone: {0}. That shows it to them and takes their answer: a yes in the chat is not "
+             "recorded. If you asked them something else, or it is not complete, end without repeating what you said.")
+NOT_ACCEPTED = "AtipSpec: how this work ends waits for a person."
+NOT_SHOWN = "AtipSpec: a person decides this in the chat, and they have not been shown it yet."
+NOT_ASKED = ("AtipSpec: nothing waits for their decision now, so a yes to that question would be kept nowhere. Do not end with it. "
+             "If the work is done, check it: {0}. It says what they decide, if anything, and how to ask it.")
+NOT_STOPPED = ("AtipSpec: nothing waits for their decision now, so a yes to that question would be kept nowhere. If they still want what AtipSpec stopped, try "
+               "it again as it was, with nothing else in that call: it is stopped, and it says what to show them. If not, do not end with that question.")
+CONTINUED = {"show": f"{NOT_SHOWN} {{0}}", "again": "AtipSpec: a yes to that would not count yet. {0}", "check": f"{NOT_CHECKED} {GO_ON}", "agree": f"{NOT_AGREED} {AGREE_NOW}", "accept": f"{NOT_ACCEPTED} {AGREE_NOW}", "unasked": NOT_ASKED, "stopped": NOT_STOPPED,
+             "undo": "AtipSpec: they do not want it. {0}"}
+SAID = re.compile("|".join(
+    re.escape(words.say(text, lang)).replace(r"\{0\}", {"show": r"(?s:.*)", "again": r"(?s:.*)", "undo": r"(?s:.*)", "unasked": r"atipspec finish[^\n]*"}.get(key, r"atipspec (?:task )?approve(?: [0-9a-f]+)?"))
+    for lang in ("en", "es", "pt") for key, text in CONTINUED.items()))
 ANSWER = re.compile(r"\batipspec\s[^\n]*\bapprove\b")
 # Clients take up to 10,000 characters from a hook.
 LONGEST_TEXT = 9000
@@ -533,29 +962,41 @@ def _lines(text):
     return text[:LONGEST_TEXT] + f"\n[CUT: the first {LONGEST_TEXT} of {len(text)} characters. See atipspec tasks]"
 
 
-def explain(reason, line=None):
+def explain(reason, line=None, lang=None):
     how = NEXT.get(reason.split(":", 1)[0].strip())
-    return f"{reason}: {how}{' ' + line if line else ''}" if how else reason
+    if how and lang and lang != "en":
+        return words.say(how, lang) + (f" {line}" if line else "")
+    return f"{reason}: {how}{' ' + line if line else ''}" if how else words.line(reason, lang)
 
 
 def handle_hook(ws: Workspace, name: str, payload: dict):
     """Never emit an allow decision or override a native permission prompt."""
     event = payload.get("hook_event_name")
-    if event == "UserPromptSubmit" and str(payload.get("prompt")).strip() == f"{NOT_CHECKED} {GO_ON}":
+    if event == "Stop" and payload.get("agent_id"):
+        return {}  # an agent of the session ended, and not the response that the person reads
+    if event == "UserPromptSubmit" and SAID.fullmatch(str(payload.get("prompt")).strip()):
         return {}  # what a client makes of what the hook of the end answered: no person asked for it
     try:
         result = _forward(ws, name, event, payload)
         denied = result["blocked"]
-        reason = explain(_lines(result.get("reason") or "Workspace policy blocked the action."), result.get("resolve"))
+        if denied and not result.get("speaks"):  # nobody works on anything yet, and it is read all the same
+            with connect(ws) as db:
+                result["speaks"] = get(db, "language")
+        code = str(result.get("reason"))
+        reason = explain(_lines(result.get("reason") or "Workspace policy blocked the action."), result.get("resolve"), result.get("speaks"))
         line = str((payload.get("tool_input") or {}).get("command"))
-        if reason.startswith("forbidden") and ANSWER.search(line) and "--no-tests" in line:
+        if code.startswith("forbidden") and ANSWER.search(line) and "--no-tests" in line:
             reason = ('forbidden: write it as `atipspec approve --no-tests "WHY" ID`, alone on its line. WHY is their reason: up to 400 characters, '
                       "without quotes, `$`, backticks or `\\`.")
-        elif reason.startswith("forbidden") and ANSWER.search(line):
-            reason = ("forbidden: only `atipspec approve` or `atipspec approve ID` runs from here, alone on its line and after their "
-                      "yes in the chat. Any other way to answer is theirs, in their terminal.")
-        if reason.startswith("unindexed-scope") and SETTINGS.search(str(payload.get("tool_input"))):
+        elif code.startswith("forbidden") and re.search(r"\batipspec\s[^\n]*\bassess\b|\bapprove\b[^\n]*(?:--help|-h\b)", line):
+            reason = ("forbidden: there is nothing to ask with a command. What a person authorizes goes in the proposal: write the draft, and AtipSpec says what to show. "
+                      "Without a draft, make the change with your editor: AtipSpec stops it and says what to ask. Only when a question waits, `atipspec approve` runs, alone on its line.")
+        elif code.startswith("forbidden") and ANSWER.search(line):
+            reason = ("forbidden: only `atipspec approve` or `atipspec approve ID` runs from here, alone on its line: the client asks "
+                      "them then. Any other way to answer is theirs, in their terminal.")
+        if code.startswith("unindexed-scope") and SETTINGS.search(str(payload.get("tool_input"))):
             reason = "AtipSpec settings: a person edits this file."
+        reason = words.known(reason, result.get("speaks"))
         text = result.get("text", "")
         notice = result.get("notice", "")
         require(isinstance(denied, bool) and isinstance(text, str), "Invalid hook response")
@@ -568,6 +1009,8 @@ def handle_hook(ws: Workspace, name: str, payload: dict):
         # Never leak hook payloads, local paths or tracebacks to either model.
         text = reason = str(exc) if isinstance(exc, (Refused, Told)) else (
             "AtipSpec could not validate the event. Check workspace status and run doctor.")
+        with suppress(Exception), connect(ws) as db:  # a client shows it to a person
+            text = reason = words.known(reason, get(db, "language"))
     if event == "PreToolUse" and (asks or denied):
         # The client asks the person in its own permission prompt; only the person can let it run.
         return {
@@ -583,7 +1026,7 @@ def handle_hook(ws: Workspace, name: str, payload: dict):
         return {}
     if event == "Stop":
         if result.get("go_on"):  # once: the assistant checks what it did, and nobody has to ask for it
-            return {"decision": "block", "reason": f"{NOT_CHECKED} {GO_ON}"}
+            return {"decision": "block", "reason": words.say(CONTINUED[result["go_on"]], result.get("speaks"), result.get("ask_with"))}
         message = notice or (reason if denied else "")
         return {"systemMessage": message} if message else {}
     if not text and not denied:

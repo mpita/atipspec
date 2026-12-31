@@ -23,7 +23,7 @@ O risco diz quem decide. O que precisa ser testado [depende do que muda](../qual
 
 ## Uma especificação
 
-Além do risco, você concorda uma vez com cada especificação nova ou alterada. [Como](../work/specification.md).
+Além do risco, você aceita uma vez cada especificação nova ou mudada, no chat. Ela não tem risco: ainda nada foi mudado. [Veja como](../work/specification.md).
 
 ## Comandos
 

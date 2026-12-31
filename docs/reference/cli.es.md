@@ -68,7 +68,7 @@ atipspec workspace graph ID [--direction in|out|both] [--depth D] [--limit N] [-
 atipspec workspace context GOAL [--ref ID] [--depth D] [--budget N] [--independent] [--restart] [--goal-changed] [--history]
 atipspec workspace task GOAL [--file FILE] [--factor FACTOR] [--action ACTION] [--budget N] [--depth D] [--role ROLE] [--client CLIENT]
 atipspec workspace begin GOAL --file FILE [--criterion TEST_ID] [--session ID] [--factor FACTOR] [--client CLIENT] [--budget N] [--depth D]
-atipspec workspace finish [EXECUTION] [--report JUNIT] [--unchecked]
+atipspec workspace finish [EXECUTION] [--report JUNIT] [--checked HOW [--evidence FILE] | --unchecked]
 atipspec workspace verify [--report JUNIT]
 atipspec workspace evidence SHA256
 atipspec workspace handoff GOAL [--state JSON_FILE|-] [--file FILE] [--action ACTION] [--factor FACTOR] [--budget N] [--depth D]
@@ -139,7 +139,7 @@ specification, business_rule, acceptance_criterion, risk, decision, architecture
 policy, contract, dependency y evidence. Para señalar un desacuerdo, da a dos definiciones
 vigentes la misma clave `claim`. La fuente opcional de un contrato es relativa al proveedor: un
 mapa JSON de operación a firma o un documento OpenAPI 3.0 o 3.1 en JSON o YAML (YAML necesita el
-opcional `uv tool install "atipspec[openapi]==1.0.0rc1"`, leído con el cargador seguro). De OpenAPI, cada
+opcional `uv tool install "atipspec[openapi]==1.0.0rc2"`, leído con el cargador seguro). De OpenAPI, cada
 operación se identifica por `operationId` (o `MÉTODO /ruta`) y su firma cubre método, ruta,
 parámetros, cuerpo de la petición y respuestas; los `$ref` locales se resuelven. Con
 `"exports": {}` el documento es la declaración. Un documento se reconoce por la versión `openapi`
@@ -229,7 +229,7 @@ salida como `curl -o`, `pytest --junitxml` o `eslint --fix`; escribir en `.atips
 `/dev/null` no lo es. También se clasifica lo que ejecutan `sh -c`, `eval`, `timeout`, `sudo` o `ssh`,
 y el `command` de cualquier otra herramienta. Descartar trabajo sin confirmar (`git checkout .`,
 `git restore`, `git stash drop`) es un borrado; `git checkout release/1.x` no, salvo que un archivo se
-llame así, y tampoco `rm` de algo en `.atipspec/tmp/` o de un archivo concreto de la carpeta temporal.
+llame así, y tampoco `rm` de algo en `.atipspec/tmp/`, de un archivo concreto de la carpeta temporal o de cualquier cosa de la carpeta que Claude Code da a cada sesión para sus archivos (`scratchpad_dir`; Codex no dice cuál es la suya).
 Tampoco lo es borrar lo que un build vuelve a crear (`dist`, `node_modules`, `__pycache__`…) si Git lo ignora. En `dist`, `build`,
 `out`, `target`, `coverage`, `htmlcov`, `bin`, `obj` y `_build` pregunta cuando encuentra algo que parece dejado por una persona: una base de
 datos, un volcado o una copia, también comprimidos, un documento de oficina o un PDF, una clave o un `.env`, otro checkout de Git, una
@@ -258,7 +258,12 @@ verificar hasta 5000 cambiados por sus órdenes.
 **Cómo se lee una orden.** Las órdenes habituales están en una tabla. De las demás (una shell, un intérprete, `ssh`, un
 programa que no está en la tabla) AtipSpec no averigua qué hacen: son una edición incierta y, si el texto que reciben nombra
 algo grave, como `rm` o `terraform apply`, decide una persona. El código que recibe un intérprete cuenta solo cuando ejecuta
-órdenes (`os.system`, `child_process`…), borra archivos, envía datos fuera o nombra un archivo con credenciales.
+órdenes (`os.system`, `child_process`…), borra archivos, envía datos fuera o nombra un archivo con credenciales. Cuenta también
+cuando el intérprete se arranca de otra forma: con otras opciones delante del código (`python3 -O -c …`, `node -r m -e …`,
+`bash +e -c …`), con el código pegado a su opción (`python3 -c"…"`), dado a un módulo (`python3 -m timeit …`) o a través de un programa
+que lo arranca (`uv run -- python -c …`, `flock x python3 -c …`). Un `#` es con seguridad un comentario al principio de una línea o tras
+un espacio o un tabulador. En cualquier otro sitio, y dentro de un `${…}`, un `((…))` o un patrón entre paréntesis que sigue abierto, o
+después de `=~`, puede no ser un comentario para un shell: la línea se juzga de las dos maneras y cuenta la peor.
 
 | Qué ocurre | Cuándo |
 | --- | --- |
@@ -279,11 +284,18 @@ especificación con `rm` o `git rm` es una sola pregunta.
 - Una herramienta, o una orden de una herramienta, que no está en la tabla: `redis-cli FLUSHALL`, `rclone copy`, `argocd app sync`,
   `mvn deploy`, `gradle publish`, `gem push`, `yarn npm publish`, `docker compose push`, `npm unpublish`,
   `aws ec2 terminate-instances`, `gh api -X DELETE`, `ssh` a otra máquina, `mail`, `kill`, `reboot`, `psql < archivo.sql`…
-- Lo que hace un script del proyecto o un paquete instalado: `bash deploy.sh`, `npm exec`, `pip install` de una dirección.
+- Lo que hace un script del proyecto o un paquete instalado: `bash deploy.sh`, `npm exec`, `pip install` de una dirección. Tampoco
+  el código dado a un intérprete a través de uno de ellos (`bundle exec ruby -e …`), ni lo que un módulo de Python trae y ejecuta.
 - Una página de especificación que escribe un script que además oculta su commit. `git reflog expire`, `git reflog delete`, `git
   update-ref refs/remotes/…`, `GIT_REFLOG_ACTION=` (también con `export` o `declare`), `core.logAllRefUpdates`, escribir dentro
-  de `.git/` (también con `git log --output=`) y `git config remote.NOMBRE.url` o `.fetch` con un valor sí preguntan cuando la
-  línea los nombra. `git config --unset` de esos y `url.….insteadOf` no.
+  de `.git/` (también con `git log --output=`) y `git config` cuando escribe dónde está un remoto o qué se le sube, `url.….insteadOf`,
+  `push.default`, `branch.NOMBRE.remote` o `branch.NOMBRE.pushRemote`, también para quitarlo, sí preguntan cuando la línea los nombra.
+  También `git config -e`, uno de esos ajustes dado con `-c` a un fetch o a través de un alias creado en la misma línea, y una opción
+  del propio `git` que AtipSpec no conoce.
+- Un ajuste de Git cuyo nombre la línea no dice entero (`git config "$K" …`), uno dado con `GIT_CONFIG_COUNT`, o el editor de
+  Git que pone otra orden de la línea (`export EDITOR=…`).
+- Un shell al que se le dice que no lea comentarios (`shopt -u interactive_comments`), y cualquier otra forma de escribir uno que
+  aquí no se conoce: la lectura de una línea no es un shell.
 - Un script, o un proceso en segundo plano, que falsifica el historial local de Git: una prueba debilitada en él puede pasar por
   un cambio de otra persona. Lo mismo con lo que vuelve del remoto como un commit que este clon no hizo: tu propia pull request
   integrada con squash o rebase, o lo que publicas desde otro worktree que ya no existe.
@@ -380,6 +392,7 @@ Lo que cada cliente permite a AtipSpec, verificado para esta versión (`doctor` 
 |---|---|---|
 | Hooks (con `--probe` y una versión compatible) | sí | sí, desde la versión que indica `doctor` |
 | La persona decide en el propio aviso del cliente | sí, en los modos de permisos default, acceptEdits, plan y auto | solo para aprobar, en el modo default, con las reglas que instala `connect` (experimental) |
+| La persona decide sobre el trabajo contestando en el chat | sí, cuando anota quién envió cada mensaje (visto en 2.1.358) | sí, en una sesión de la persona; no dice quién escribió |
 | Decisiones cuando se omiten los avisos (`bypassPermissions`, `dontAsk`, `claude -p`, Agent SDK) | solo CLI | solo CLI |
 | Consumo de tokens | no se informa | se informa (PostModelRequest) |
 | Coste, subagentes | no se informa | no se informa |
@@ -550,13 +563,17 @@ atipspec approve [TASK_ID] [--root DIR] [--as NAME] [--note TEXT] [--no-tdd | --
 Aprueba la decisión que espera. En tu terminal, el ID solo hace falta cuando esperan varias
 decisiones: entonces las lista con la orden de cada una. `atipspec task approve TASK_ID` es lo mismo.
 
-En el chat, di al agente que estás de acuerdo. Ejecuta exactamente `atipspec approve TASK_ID`, sola
-en su línea, y el cliente te pregunta. Claude Code muestra la pregunta en su aviso de
-permisos, cortada tras unas diez líneas si es larga: dicen cuántos criterios son nuevos, cambian o se quitan y empiezan por ellos, y `atipspec task show` la da entera; Codex muestra el informe como un mensaje y pregunta por la orden. Tu respuesta vale solo
-para esa llamada, esa pregunta y ese contenido: si algo cambió entre medias, no se aprueba nada. La
+En el chat no lo ejecuta nadie: la persona lee lo que decide sobre el trabajo, contesta ahí, y AtipSpec lo registra. Ver
+[qué respuesta cuenta](../decide/approve.md#chat). Si lo ejecuta el asistente, se le dice qué enseñar y con qué pregunta terminar.
+
+Para una acción, y en un cliente que no dice quién escribe, el agente ejecuta exactamente `atipspec approve TASK_ID`, solo en
+su línea, y el cliente te pregunta, una vez. Si algo va antes, se le dice al agente y no se pregunta a nadie. Claude Code enseña la pregunta en su diálogo de permisos, y corta una larga
+tras unas diez líneas: dicen cuántos criterios son nuevos, cambian o se quitan y empiezan por ellos, y `atipspec task show` la da entera;
+Codex la enseña como mensaje y pregunta por la orden. Tu respuesta vale solo para esa
+llamada, esa pregunta y ese contenido: si algo cambió mientras tanto, no se aprueba nada. La
 orden nunca registra nada por sí misma cuando la ejecuta un agente, y se deniega cuando el cliente
-no muestra sus avisos a una persona. Cualquier otra respuesta necesita tu terminal. También allí, si una especificación no
-es la que se preguntó, no se aprueba nada: la pregunta se retira y se repite cuando el trabajo sigue.
+no enseña sus diálogos a una persona. Cualquier otra respuesta necesita tu terminal. También ahí, si una especificación no es la
+que se preguntó, no se aprueba nada: la pregunta se retira y se hace otra vez cuando el trabajo sigue.
 
 `--no-tdd` pregunta si esa tarea sigue sin pruebas que fallen primero; cada criterio necesita igualmente una que
 pase. Si su especificación aún no está acordada, la misma pregunta dice las dos cosas. La respuesta no permite nada más.
@@ -567,8 +584,10 @@ falte su prueba o quede otra cosa por corregir. El motivo es un texto entre comi
 registra como `ACCEPTED`, con el motivo, en `approvals`, en la tarea y en `exceptions` de su evidencia. Vale mientras el contenido
 sea el mismo, y nadie puede hacerlo donde `allow_untested` es `false`.
 
-`--seen` pregunta a una persona si comprobó lo que la tarea marca `[manual]`. En el chat, `atipspec approve` lo pregunta cuando no
-espera nada más. La respuesta se registra como `ACCEPTED` para ese texto y ese código, nunca como prueba superada, y no permite nada más.
+`--seen` pregunta a una persona si comprobó ella misma lo que la tarea marca `[manual]`, y solo a quien dice que lo hizo. `atipspec approve` sin más
+pregunta si lo acepta, con lo que el asistente dice que comprobó y cómo. Las dos se registran como `ACCEPTED` para ese texto y ese código, nunca como prueba
+superada: la primera como `checked by a person` (comprobado por una persona) y la segunda como `accepted by a person` (aceptado). `--seen` no permite nada más.
+En un terminal, una pregunta que nadie te enseñó todavía se enseña primero, y la misma orden con el ID la contesta.
 
 Lo que escribas después retira la pregunta de una acción que no se ha ejecutado (un push, un borrado): un sí sigue valiendo y,
 con cualquier otra cosa, el trabajo sigue y la acción se vuelve a preguntar si se intenta. La pregunta de una especificación,
@@ -649,16 +668,24 @@ Reserva de forma cooperativa los archivos indicados. Repite la opción de archiv
 añadir rutas o IDs de casos JUnit obligatorios. La respuesta da el riesgo con sus factores y cómo leer aquello en lo que se apoya (`atipspec context ID`), y termina con la orden `finish` de esta tarea. `task assess` da lo mismo sin empezarla. Por MCP,
 begin, checkpoint y resume pertenecen a la sesión cuyo hook vio la llamada, escriba el agente la
 sesión que escriba. El trabajo HIGH se prepara y se decide antes de integrar; el CRITICAL se
-crea y espera la decisión de una persona.
+crea y espera la decisión de una persona. En una sesión que AtipSpec ya sigue con sus hooks, al asistente se le rechaza esta orden: su tarea ya existe, y una empezada a mano sería otra, con un riesgo que dice el propio asistente.
 
 ### `atipspec finish`
 
 ```text
-atipspec finish [EXECUTION|TASK_ID] [--root DIR] [--report JUNIT] [--unchecked] [--json]
+atipspec finish [EXECUTION|TASK_ID] [--root DIR] [--report JUNIT] [--checked HOW [--evidence FILE] | --unchecked] [--json]
 ```
 
 Con varias peticiones, o una larga, el final tiene una línea `Asked for` que dice cuántas hubo. Si un checkpoint dejó algo pendiente,
 una línea `Was left` lo enumera. El asistente mira cada cosa y te dice lo que no está hecho.
+
+`--checked "HOW"` dice cómo comprobó el asistente lo marcado `[manual]`: qué abrió y qué vio, en 10 caracteres o más. Se dice de los
+criterios que nombra el texto (`AC-003`) o, si no nombra ninguno, de todos. `--evidence FILE` nombra una captura o un informe de lo que vio, en
+`.atipspec/tmp/` (repetible): tiene que existir, no estar vacío y ser posterior al último cambio. Con los dos, lo que la persona dejó al asistente
+al aceptar la especificación queda resuelto como `REVIEWED`, y no se pregunta a nadie. Lo que no le dejó se le enseña, y decide ella.
+Vale mientras haya lo mismo.
+
+En una tarea que ya terminó, `--checked` con `--evidence` añade lo que se miró después, y el resumen dice `looked`. Ver [qué se guarda](../quality/tests.md#kept).
 
 `--unchecked` termina aunque nadie comprobara lo marcado `[manual]`: cada uno queda como `SKIPPED`. Sin ello, la tarea espera a
 [`atipspec approve`](#atipspec-approve).
@@ -683,7 +710,8 @@ despliegue o una publicación se preguntan aparte. Si hay muchos archivos, van p
 Un archivo de código nuevo, o una función nueva sin una prueba nueva, en una tarea sin especificación da una línea
 `Without specification, new test, review` con lo que falta: informa y no detiene nada. `Deleted` nombra lo que se borró sin preguntar porque Git
 lo guarda como estaba.
-Lo que una persona aceptó no aparece como comprobado: el resumen dice `Accepted by a person`, o `Accepted by a person without
+`Authorized before it was written` nombra el código sensible que una persona autorizó antes del cambio, cuando la regla que lo pide es lo único que lo hace suyo de decidir: el trabajo termina entonces sin otra pregunta, y esa comprobación nunca dice que aceptó el resultado. `Already so` nombra los criterios cuya prueba pasó antes de cambiar el código, en la ejecución en que fallaron las pruebas nuevas. `Changed again, and nobody ever checked it` nombra lo que una persona aceptó sin que nadie mirara, cuando un trabajo posterior lo cambia.
+Lo que una persona aceptó no aparece como comprobado: el resumen dice `Accepted by a person`, `Accepted by a person, no test proves it` para lo que es `[manual]`, o `Accepted by a person without
 a review` en la revisión de seguridad, o `without a test` con [`--no-tests`](#atipspec-approve), y esa comprobación tiene el estado
 `ACCEPTED`. Los recibos locales no prueban la aceptación funcional. Un informe es obsoleto cuando su archivo o su propia hora de ejecución (`timestamp`)
 son anteriores al último cambio, así que tocar un informe antiguo no lo renueva. Una hora
@@ -740,6 +768,19 @@ Da a una tarea el nombre que todas las vistas enseñan antes de su ID. Sin él, 
 escribe o la primera frase de la petición: no se llama a ningún modelo. Si la petición no se registró, el nombre sale de la
 especificación o de los archivos, y `task show` lo dice. Un asistente solo pone nombre al trabajo de su propia sesión, y no mientras una
 persona decide sobre él. La lista de decisiones pendientes dice qué permite cada una, no el nombre.
+
+### `atipspec looks`
+
+```text
+atipspec looks [person|assistant] [--with WHAT] [--root DIR] [--json]
+```
+
+Guarda quién mira lo que está marcado `[manual]` en este proyecto, como la persona dijo una vez: ella, o el asistente, y con qué. `WHAT` es un
+nombre, como `Chrome`: lo que se vio va en `atipspec finish --checked`. Sin
+argumentos dice quién lo hace ahora. Se guarda en esta máquina, cada sesión empieza sabiéndolo y `finish` dice cómo seguir. Es lo que propone cada
+especificación nueva, y vale para ella cuando una persona la acepta: el asistente no se lo puede conceder solo.
+
+Lo que una persona eligió solo lo cambia ella. Ejecutada por el asistente, la primera vez guarda lo que dijo. Después de que acepte una propuesta que lo dice, el asistente puede devolverle la revisión (`looks person`), y eso vale al momento; cualquier otra cosa que anote es una propuesta, que la siguiente especificación enseña con las palabras «Cambia lo que elegiste», y que su sí decide. Ejecutada por una persona en su terminal, cambia al momento. `WHAT` es un nombre de hasta tres palabras: una frase sobre qué mirar se rechaza. Lo que contesta está en el idioma de la persona.
 
 ### `atipspec checkpoint`
 

@@ -406,7 +406,7 @@ class AuditFindingTests(Hooks):
                 with patch.dict("os.environ", {"CLAUDE_CODE_ENTRYPOINT": entrypoint}):
                     reply = handle_hook(self.ws, "claude", payload)["hookSpecificOutput"]
                 self.assertEqual(reply["permissionDecision"], "deny")
-                self.assertIn("you must not decide for them", reply["permissionDecisionReason"])
+                self.assertIn("never decide for them", reply["permissionDecisionReason"])
 
     def test_h03_dropping_a_permission_after_the_decision_is_evaluated_again(self):
         code, tests = "file:root:auth/permissions.py", "file:root:tests/test_permissions.py"
@@ -477,10 +477,10 @@ class ShellChangeTests(Hooks):
     TEST = "tests/test_area.py"
     STRONG = "def test_a():\n    assert 1 + 1 == 2\n\ndef test_b():\n    assert 2 + 2 == 4\n"
 
-    def session_with_shell_edit(self, session):
+    def session_with_shell_edit(self, session, line="sed -i '' '/test_b/,$d' tests/test_area.py"):
         self.send("turn.started", session, goal="Tidy the area module")
         self.edit(session, content="x = 2")
-        command = {"tool_name": "Bash", "tool_input": {"command": "sed -i '' '/test_b/,$d' tests/test_area.py"}}
+        command = {"tool_name": "Bash", "tool_input": {"command": line}}
         self.hook("PreToolUse", session, tool_use_id=f"{session}-sed", **command)
         self.write(self.TEST, "def test_a():\n    assert 1 + 1 == 2\n")  # what the command did
         self.hook("PostToolUse", session, tool_use_id=f"{session}-sed-post", **command)
@@ -507,8 +507,18 @@ class ShellChangeTests(Hooks):
         self.write(".atipspec/tmp/junit.xml", '<testsuite><testcase name="test_a"/></testsuite>')
         receipt = self.command("finish", key=task["execution"], reports=[".atipspec/tmp/junit.xml"])
         self.assertNotEqual(receipt["result"], "passed")
-        self.assertIn("earlier version is unknown", str(receipt["failures"]))
+        self.assertIn("test test_b removed", str(receipt["failures"]))  # the command named it: what it held before was looked at
         self.assertIn("Situation:", receipt["decision"])
+        self.assertEqual(self.command("show", key=task["id"])["approval"]["status"], "pending")
+
+    def test_one_that_the_command_does_not_name_needs_a_person_too(self):
+        self.write(self.TEST, self.STRONG)
+        self.command("index")
+        task = self.session_with_shell_edit("shell-plain", "sh tidy.sh")
+        self.write(".atipspec/tmp/junit.xml", '<testsuite><testcase name="test_a"/></testsuite>')
+        receipt = self.command("finish", key=task["execution"], reports=[".atipspec/tmp/junit.xml"])
+        self.assertNotEqual(receipt["result"], "passed")
+        self.assertIn("earlier version is unknown", str(receipt["failures"]))
         self.assertEqual(self.command("show", key=task["id"])["status"], "waiting_approval")
 
 
