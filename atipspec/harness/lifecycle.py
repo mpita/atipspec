@@ -1275,7 +1275,7 @@ PAGE = re.compile(r"\n\[(?:legacy|draft):[^|]+ \| [^|]+ \| file:([^:]+):(\.atips
 
 def _named(page):
     where = f"{page[1]}:{page[2]}".removeprefix("root:")
-    return (f"\nProposed in {where} by another work. Nobody accepted it: what it adds, changes or takes out is not in force yet:" if page[2].startswith(drafts.FOLDER)
+    return (f"\nProposed in {where} by another work. Nobody accepted it: what it adds, changes or takes out is not in force yet:" if page[0].startswith("\n[draft:")
             else f"\nSpecification {where}:")
 
 
@@ -2438,37 +2438,55 @@ OF_OTHERS = "{0} resolves a conflict of Git, nobody accepted it yet, and the wor
 MARKED = "{0} has a conflict of Git, and it is not committed with its marks. Resolve it, show it, and commit after their yes."
 
 
-def _half_merged(db, ws, task, where):
+def _half_merged(db, ws, name, session, goal, task, extra):
     """Why a commit in one of these repositories waits: a specification has the marks of a conflict, or what the assistant wrote to resolve
-    it and nobody accepted. ``task``: that of this session, that may have written it in a line whose end nobody told. Or None."""
+    it and nobody accepted. That holds whatever became of the work that wrote it: if none that is open answers for it, this session does from
+    now on, as somebody has to ask. ``task``: that of this session, that may have written it in a line whose end nobody told. Or None."""
     def here(ref):
-        return git(ws.repository(ref.split(":")[1]), "rev-parse", "--show-toplevel").stdout in where
+        return git(ws.repository(ref.split(":")[1]), "rev-parse", "--show-toplevel").stdout in extra["commits"]
 
-    lang = get(db, SPEAKS, "en")
+    def said(what, ref, *more):
+        return words.say(what, get(db, SPEAKS, "en"), ref.split(":", 2)[2], *more)
+
+    drafts.restage(ws)
     if ref := next(filter(here, drafts.marked(ws)), None):
-        return words.say(MARKED, lang, ref.split(":", 2)[2])
+        return said(MARKED, ref)
     if not (waits := [ref for ref in drafts.recorded(ws) if here(ref)]):
         return None
     if task and task.get("execution"):
         specs.follow(db, ws, task, started(ws, task, db), tracking.footprint(db))
-    for work in [*([task] if task else []), *(other for other in tracking.open_tasks(db, limit=50) if not task or other["id"] != task["id"])]:
-        its = task is not None and work["id"] == task["id"]
-        for ref in waits:
-            if ref in specs.pending(work) or not its and ref in work["files"] and not specs.agreed_as_it_is(ws, work, ref):
-                return words.say(HALF_MERGED, lang, ref.split(":", 2)[2]) if its else words.say(OF_OTHERS, lang, ref.split(":", 2)[2], work["id"][:12])
-    return None
+    works, alone = [*([task] if task else []), *(other for other in tracking.open_tasks(db, limit=None) if not task or other["id"] != task["id"])], []
+    for ref in waits:
+        if not all(specs.unaccepted(ws, work, ref) for work in works or [{"files": ()}]):
+            if drafts.accept(ws, ref):  # a draft that says what is in force again, or this same text was accepted in that work
+                refresh(db, ws)
+            drafts.settled(ws, ref)
+        elif its := next((work for work in works if ref in work["files"] or ref in specs.pending(work)), None):
+            return said(HALF_MERGED, ref) if its is task else said(OF_OTHERS, ref, its["id"][:12])
+        else:
+            alone.append(ref)
+    if not alone:
+        return None
+    if task and specs.waits(task) and not tracking.paused(task):  # one thing at a time: what they are being asked comes first
+        return (_show(task) if chat.kind(approvals.pending(task)) else _unaccepted(db, task) or _how(task)) + "\n" + words.say(
+            "To leave that for later: {0}", get(db, SPEAKS, "en"), f"atipspec checkpoint {task['id'][:12]}")
+    had = _delivered(db, name, session)
+    result = _wrote(db, ws, name, session, goal, alone, extra)
+    # A line that does not run says only why: what this session was not told yet is told with the next thing.
+    db.execute("UPDATE agents SET delivered=? WHERE provider=? AND session=?", (json.dumps(sorted(had)), name, session))
+    return result["reason"] if result["blocked"] and result["reason"] else said(HALF_MERGED, alone[0])
 
 
 def _wrote(db, ws, name, session, goal, pages, extra):
-    """A line made Git stop and resolved it in these pages, so its work waits for that and answers for no file. What it wrote has to
-    be accepted all the same: it is followed and asked as if it had been written alone. Returns what is told of it."""
+    """What resolves a conflict in these pages is of no open work: the line that made Git stop wrote it, and answers for no file, or the work
+    that did was closed. It has to be accepted all the same: this session follows it and asks as if it had been written now, alone."""
     how = {**{key: its for key, its in extra.items() if key in ("turn", "author", "said_in", "client_turn")}, "tool": "Write", "matches": True,
            "request": f"{extra.get('request')}:pages"}
     for stage in ("pre_action", "post_action"):
         result = _dispatch(db, ws, name, session, stage, goal, sorted(pages), "edit", [], how)
         if result["blocked"]:
-            return ""
-    return result.get("text") or ""
+            break
+    return result
 
 
 def _dispatch(db, ws, provider, session, stage, goal, files, action, factors, extra):
@@ -2532,8 +2550,8 @@ def _dispatch(db, ws, provider, session, stage, goal, files, action, factors, ex
         task = task or taken
         if stage == "post_action" and extra.get("request"):
             _answered_as_it_ended(db, provider, session, extra)
-        if stage == "pre_action" and extra.get("commits") and (why := _half_merged(db, ws, task, extra["commits"])):
-            return _response(task, reason=why)
+        if stage == "pre_action" and extra.get("commits") and (why := _half_merged(db, ws, provider, session, goal, task, extra)):
+            return _response(tracking.session_task(db, provider, session) or task, reason=why)
         result = _act(db, ws, provider, session, task, stage, files, action, factors, extra)
         if confirmed and not result["blocked"]:
             result["text"] = confirmed + "\n" + result["text"]
@@ -2719,14 +2737,15 @@ def _handle(db, ws, name, session, stage, goal, files, action, factors, key, rea
             solved, ours = found
             its = tracking.session_task(db, name, session) or {}
             if solved and (its.get("status") != "in_progress" or not {*solved} <= {*(its.get("changed") or ())}):
-                result["text"] = (result.get("text") or "") + _wrote(db, ws, name, session, goal, solved, extra)
+                followed = _wrote(db, ws, name, session, goal, solved, extra)
+                result["text"] = (result.get("text") or "") + ("" if followed["blocked"] else followed.get("text") or "")
             if solved:
                 result["text"] = (result.get("text") or "") + (
                     f"\nWhat resolves the conflict of Git in {', '.join(ref.split(':', 2)[2] for ref in solved)} waits for their yes too. Tell them what it leaves out of "
                     "either side, if anything. After their yes, and not before: git add it, and in another line commit or go on with what Git left half way.")
             for ref in ours:
                 result["text"] = (result.get("text") or "") + f"\nYou left {ref.split(':', 2)[2]} as " + (
-                    "the other side has it. Tell them what they had accepted here and stays out." if drafts.rebasing(ws, ref) else "it was here. Tell them what of the other side stays out.")
+                    "the other side has it. Tell them what they had accepted here and stays out." if drafts.rebasing(ws, ref, specs.asks_more) else "it was here. Tell them what of the other side stays out.")
         if aside and stage not in ("pre_action", "post_action"):
             put(db, MOVED, [*get(db, MOVED, []), *aside])  # it is told with the next thing that happens
         elif stage in ("pre_action", "post_action", "turn.started") and (before := get(db, MOVED, [])) and told:

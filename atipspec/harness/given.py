@@ -114,8 +114,9 @@ def left_out(keys):
 
 
 def waiting(ws):
-    """{specification: its draft}, of those that nobody accepted yet, in the repositories that are here."""
-    found = {}
+    """{specification: the file with what is proposed of it}, of those where something waits for a person, in the repositories that are here:
+    its draft, or its own page when what it says resolves a conflict of Git and nobody accepted it."""
+    found = {ref: ref.split(":", 2)[2] for ref in drafts.recorded(ws)}
     for repo in ws.repos:
         try:
             root = ws.repository(repo)
@@ -126,11 +127,10 @@ def waiting(ws):
 
 
 def accepted(ws, ref):
-    """What a specification says as a person accepted it, while a draft of it waits, or None when there is none."""
-    _, repo, name = ref.split(":", 2)
+    """What a specification says as a person accepted it, while something else of it waits, or None when there is none."""
     try:
-        path = local(ws.repository(repo), name)
-        return frontmatter.split(read_regular(path).decode("utf-8", "replace"))[1].strip() if path.is_file() else None
+        said = drafts.agreed(ws, ref)
+        return None if said is None else frontmatter.split(said.decode("utf-8", "replace"))[1].strip()
     except (OSError, ValueError, AtipSpecError):
         return None
 

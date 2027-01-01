@@ -3,12 +3,14 @@ nobody asked. Now that line does not run. Beside it, what has to stay as it is: 
 
 from __future__ import annotations
 
+import json
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from atipspec.harness import criteria, dashboard, drafts, store
 from tests.test_chat_decisions import DRAFT, PROPOSAL, SPANISH, Chat
 from tests.test_daily_flow import git_in
 from tests.test_first_real_run import CLAUDE, CODEX
@@ -130,9 +132,8 @@ class APageThatACommandCommits(Committed):
                 self.assertIn("espera en api/.atipspec/drafts/queue.md", str(self.hook("PreToolUse", *CLAUDE, tool_name="Bash", tool_input={"command": line}, tool_use_id=self.call_id())))
 
 
-class AConflictInThePage(Committed):
-    """What resolves it is of both sides and of who writes it. It stays in the page, as Git needs one without marks, and the assistant
-    commits it after their yes, in whatever line it was written."""
+class Conflict(Committed):
+    """Git stops at the page, and the assistant resolves it."""
 
     MINE = BEFORE + "- AC-009: another thing\n"
     BOTH = MINE + NEW
@@ -175,6 +176,11 @@ class AConflictInThePage(Committed):
     def commits(self, at, line=SAVE):
         """Whether the line runs, and what stops it."""
         return self.do(line, self.steps("add -A", "commit -q --allow-empty -m merge"), at=at)
+
+
+class AConflictInThePage(Conflict):
+    """What resolves it is of both sides and of who writes it. It stays in the page, as Git needs one without marks, and the assistant
+    commits it after their yes, in whatever line it was written."""
 
     def test_it_waits_and_their_yes_ends_it(self):
         for at in CLIENTS:
@@ -399,6 +405,427 @@ class AConflictInThePage(Committed):
         self.assertIsNone(self.commits(CLAUDE))
         self.one("python3 tools/spec.py", (PAGE, self.BOTH + "- AC-010: one more\n"))
         self.assertEqual((self.there(), self.read(DRAFT)), (self.BOTH, self.BOTH + "- AC-010: one more\n"))
+
+
+class WhatWaitsInThePage(Conflict):
+    """What resolves a conflict was known to wait only while the work that wrote it was open, and only for a commit: the graph, the context
+    and the check of the criteria told it as accepted, and to cancel that work was as good as a yes. It waits by itself, for whoever asks."""
+
+    REF, KEY = f"file:root:{PAGE}", "legacy:root:specs:queue"
+    HAD, ALL = ["AC-001", "AC-009"], ["AC-001", "AC-002", "AC-003", "AC-009"]
+    OTHER = {CLAUDE: ("codex-2", "codex"), CODEX: ("claude-2", "claude")}
+
+    def proven(self):
+        """The criteria that the check of a pipeline looks at."""
+        with store.connect(self.ws) as db:
+            return [one["id"] for page in criteria.evaluate(db, self.ws)["specifications"] for one in page["criteria"]]
+
+    def states(self):
+        """What the dashboard, the search and the graph of the terminal say of each part of the page."""
+        self.command("index")
+        graph = dashboard.query(self.root, "/graph", {"id": [self.KEY], "depth": ["1"], "direction": ["both"]})
+        said = [{n["id"]: n["state"] for n in nodes if n["id"].startswith(self.KEY)} for nodes in (
+            [graph["focus"]], graph["nodes"], dashboard.query(self.root, "/search", {"q": ["queue order priority people"]}), self.command("graph", start=self.KEY)["nodes"])]
+        found = {key.removeprefix(self.KEY): {states[key] for states in said if key in states} for states in said for key in states}
+        self.assertEqual({key for key, its in found.items() if len(its) != 1}, set(), found)
+        return {key: its.pop() for key, its in found.items()}
+
+    def in_force(self, page, proven):
+        """Only what they had accepted is, and what resolves the conflict is a proposal, wherever it is told."""
+        self.assertEqual(self.states()[""], "proposed")
+        self.assertEqual(self.proven(), proven)
+        packet = self.command("context", goal="serve priority people first in the queue")
+        said = {source["state"]: packet["entries"][source["id"]] for source in packet["sources"] if source["owner"] == self.REF}
+        self.assertEqual(set(said), {"observed", "proposed, nobody accepted it"})
+        self.assertEqual([said["observed"].count(one) for one in ("AC-002", "AC-009")], [page.count(one) for one in ("AC-002", "AC-009")])
+        self.assertIn("AC-009", said["proposed, nobody accepted it"])
+        self.assertIn("AC-002", said["proposed, nobody accepted it"])
+
+    def cancel(self, at):
+        self.assertEqual(self.cli_as(("task", "cancel", self.key(at[0])), person=True)[0], 0)
+
+    def joins(self, at, said="Haz el commit"):
+        """A new session of this client, that somebody asks for something."""
+        self.hook("SessionStart", *at, source="startup")
+        return self.says(said, at)
+
+    def test_what_was_accepted_is_in_force_until_their_yes(self):
+        for at in CLIENTS:
+            for command in (("merge", "theirs"), ("rebase", "theirs"), *([("cherry-pick", "theirs"), ("merge", "--squash", "theirs")] if at == CLAUDE else [])):
+                with self.subTest(" ".join(command), client=at[1]):
+                    self.sides(at)
+                    self.assertEqual((self.states()[""], self.proven()), ("observed", self.HAD))
+                    self.resolve("in another line", at, command=command)
+                    self.in_force(self.MINE, self.HAD)
+                    self.assertEqual((self.states()["#REQ-001"], self.states()["#REQ-002"]), ("observed", "proposed"))
+                    lines = self.cli_as(("impact", "queue_app.py"), person=True)[1].splitlines()
+                    self.assertIn(f"Criteria in {PAGE}: AC-001", lines)
+                    self.assertIn(f"Draft criteria in {PAGE}: AC-002", lines)
+                    self.shown(at)
+                    self.assertIn("They accepted it", self.says("sí", at))
+                    self.assertEqual((set(self.states().values()), self.proven()), ({"observed"}, self.ALL))
+
+    def shown(self, at):
+        """They are shown it whole: what it lacks is said by who stops the response."""
+        said = [line for line in self.ends(PROPOSAL, at).splitlines() if line.startswith("- ")]
+        self.assertEqual(self.ends("\n".join([*said, PROPOSAL]), at) if said else "", "")
+
+    def test_a_criterion_that_it_takes_out_is_still_to_prove(self):
+        for at in CLIENTS:
+            with self.subTest(at[1]):
+                self.sides(at)
+                self.resolve("and added", at, WHOLE)
+                self.assertEqual((self.states()["#REQ-001"], self.proven()), ("proposed", self.HAD))
+
+    def test_in_a_rebase_what_was_accepted_goes_on_with_each_commit_of_here(self):
+        self.sides(CLAUDE)
+        self.write(PAGE, self.MINE + "- AC-010: one more\n")
+        self.git("commit", "-qam", "and another")
+        self.resolve("and added", CLAUDE, command=("rebase", "theirs"))
+        self.assertEqual(self.proven(), self.HAD)  # what the commit of here says, and not the other side, that is in HEAD
+        self.shown(CLAUDE)
+        self.says("sí")
+        subprocess.run(["git", "-c", "core.editor=true", "-c", "user.name=a", "-c", "user.email=a@example.com", "rebase", "--continue"], cwd=self.root, capture_output=True)
+        self.assertEqual((self.last(), "<<<<<<<" in self.there()), (self.BOTH, True))
+        self.one("python3 tools/spec.py && git add -A", (PAGE, self.BOTH.replace("another thing\n", "another thing\n- AC-010: one more\n")), "add -A")
+        self.assertEqual(self.proven(), self.ALL)  # the one that they accepted a moment ago
+
+    def test_to_cancel_the_work_is_no_yes(self):
+        """Nor to go on with the other client, or with the same one. Who finds it asks, and one yes is enough."""
+        for at in CLIENTS:
+            for then, how in ((self.OTHER[at], "in another line"), (self.OTHER[at], "in the line of the merge"), (at, "and added")):
+                with self.subTest(how, client=at[1], then=then[1]):
+                    self.sides(at)
+                    self.resolve(how, at)
+                    self.assertIn(self.WAITS, self.commits(at) or "it ran")
+                    self.cancel(at)
+                    self.assertEqual((self.states()[""], self.proven()), ("proposed", self.HAD))
+                    self.joins(then) if then != at else self.says("Haz el commit", at)
+                    for line in (self.SAVE, "git merge --continue"):
+                        self.assertIn(self.WAITS, self.commits(then, line) or "it ran")
+                    self.assertEqual((self.last(), self.there()), (self.MINE, self.BOTH))
+                    self.shown(then)
+                    self.assertIn("They accepted it", self.says("sí", then))
+                    self.assertIsNone(self.commits(then))
+                    self.assertEqual((self.last(), set(self.states().values())), (self.BOTH, {"observed"}))
+
+    def test_to_cancel_it_again_is_no_yes_either(self):
+        for at in CLIENTS:
+            with self.subTest(at[1]):
+                self.sides(at)
+                self.resolve("and added", at)
+                self.cancel(at)
+                other = self.OTHER[at]
+                self.joins(other)
+                self.assertIn(self.WAITS, self.commits(other) or "it ran")
+                self.cancel(other)
+                self.says("Haz el commit", at)
+                self.assertIn(self.WAITS, self.commits(at) or "it ran")
+                self.assertEqual(self.last(), self.MINE)
+
+    def test_it_is_asked_beside_the_work_that_the_other_session_has(self):
+        for at in CLIENTS:
+            with self.subTest(at[1]):
+                self.sides(at)
+                self.resolve("and added", at)
+                self.cancel(at)
+                other = self.OTHER[at]
+                self.joins(other, "Cambia la web")
+                self.assertIsNone(self.edit("web/index.html", "<b>\n", *other))  # it stops nothing else
+                self.says("Haz el commit", other)
+                self.assertIn(self.WAITS, self.commits(other) or "it ran")
+                self.shown(other)
+                self.assertIn("They accepted it", self.says("sí", other))
+                self.assertIsNone(self.commits(other))
+
+    def test_after_it_is_cancelled_what_is_of_the_person_needs_no_yes(self):
+        """What there was, what they write and what they commit."""
+        for at in CLIENTS:
+            other = self.OTHER[at]
+            for how in ("no, and what there was", "they give it up", "they write it", "they commit it"):
+                with self.subTest(how, client=at[1]):
+                    self.sides(at)
+                    self.resolve("and added", at)
+                    self.cancel(at)
+                    last = self.MINE
+                    if how == "no, and what there was":
+                        self.joins(other)
+                        self.commits(other)
+                        self.shown(other)
+                        self.says("no, déjalo", other)
+                        self.assertIn(self.WAITS, self.commits(other) or "it ran")
+                        self.one("python3 tools/spec.py", (PAGE, self.MINE), at=other)
+                    else:
+                        if how == "they give it up":
+                            self.git("merge", "--abort")
+                        elif how == "they write it":
+                            self.write(PAGE, last := self.BOTH + "- AC-010: one more\n")
+                        else:
+                            self.git("commit", "-qam", "by hand")
+                            last = self.BOTH
+                        self.joins(other)
+                    self.assertIsNone(self.commits(other))
+                    self.assertEqual((self.last(), self.states()[""]), (last, "observed"))
+
+    def test_the_one_who_finds_it_is_told_the_rest_later(self):
+        """Its line did not run, and what this session had not been told was taken as told."""
+        self.sides(CLAUDE)
+        self.write(".atipspec/memory/kept.json", json.dumps({"id": "kept", "kind": "decision", "state": "current", "scope": "workspace", "text": "The queue is kept in memory",
+                                                             "links": [{"type": "affects", "to": self.REF}]}))
+        self.command("index")
+        self.resolve("and added", CLAUDE)
+        self.cancel(CLAUDE)
+        other = self.OTHER[CLAUDE]
+        self.joins(other)
+        self.assertIn(self.WAITS, self.commits(other) or "it ran")
+        with store.connect(self.ws) as db:
+            self.assertNotIn("kept", str(db.execute("SELECT delivered FROM agents WHERE session=?", (other[0],)).fetchone()[0]))
+        self.assertIn("The queue is kept in memory", self.says("How is the queue kept in memory?", other))
+
+    def with_a_teammate(self, at, close=False):
+        """A work of here has its page accepted and in Git, and a teammate published another change of it."""
+        self.begin(at)
+        self.elsewhere(PAGE, WHOLE)
+        self.assertIsNone(self.draft(self.MINE, at))
+        self.shown(at)
+        self.assertIn("They accepted it", self.says("sí", at))
+        self.assertIsNone(self.do("git commit -qam mine", self.steps("commit -qam mine"), at=at))
+        if close:
+            self.cancel(at)
+        self.git("fetch", "-q", "origin")
+        self.says("Trae lo de main", at)
+
+    def test_an_earlier_yes_or_who_published_it_answers_for_nothing_of_it(self):
+        """What a teammate published was left out of the comparison, so what was left was what they had accepted before: nobody was asked."""
+        less = self.BOTH.replace(NEW[NEW.index("- AC-003"):], "")
+        for at in CLIENTS:
+            for page, close in ((self.BOTH, False), *([(less, False), (self.BOTH, True)] if at == CLAUDE else [])):
+                with self.subTest(client=at[1], without_something=page == less, cancelled=close):
+                    self.with_a_teammate(at, close)
+                    self.resolve("in another line", at, page, command=("merge", "origin/main"))
+                    for _ in range(2):  # the first one that waits may be who makes this session answer for it
+                        self.assertIn(self.WAITS, self.commits(at) or "it ran")
+                    self.assertEqual((self.last(), self.states()[""], self.proven()), (self.MINE, "proposed", self.HAD))
+                    self.shown(at)
+                    self.assertIn("They accepted it", self.says("sí", at))
+                    self.assertIsNone(self.commits(at))
+                    self.assertEqual((self.last(), self.states()[""]), (page, "observed"))
+                    self.assertNotIn("enseñar", self.ends("Hecho.", at))  # once
+
+    def test_a_rebase_that_keeps_what_was_here_asks_nothing(self):
+        for at in CLIENTS:
+            with self.subTest(at[1]):
+                self.sides(at)
+                self.resolve("and added", at, self.MINE, command=("rebase", "theirs"))
+                self.assertIn("as it was here. Tell them what of the other side stays out.", self.after)
+                self.assertEqual((drafts.recorded(self.ws), self.states()[""], self.proven()), ([], "observed", self.HAD))
+                self.assertNotIn(self.WAITS, self.commits(at, "git -c core.editor=true rebase --continue") or "")
+
+    def test_in_a_rebase_what_comes_in_the_next_commit_is_not_told_as_gone(self):
+        self.sides(CLAUDE)
+        self.write(PAGE, self.MINE + "- AC-010: one more\n")
+        self.git("commit", "-qam", "and another")
+        self.resolve("and added", CLAUDE, command=("rebase", "theirs"))
+        self.assertNotIn("one more", str(self.after) + self.ends(PROPOSAL))
+
+    def test_the_next_commit_never_takes_what_they_refused_nor_an_earlier_one(self):
+        """It was added to the commit, and another text took its place in the page or in a draft, with nothing added again."""
+        for at in CLIENTS:
+            for how in ("a draft", "the page", "another resolution"):
+                with self.subTest(how, client=at[1]):
+                    self.sides(at)
+                    self.resolve("and added", at, WHOLE if how == "another resolution" else self.BOTH)
+                    if how != "another resolution":
+                        self.shown(at)
+                        self.says("no, deja la que había", at)
+                    if how == "a draft":
+                        self.assertIsNone(self.draft(self.MINE, at))  # what is in force needs no yes, and takes its place
+                    else:
+                        self.one("python3 tools/spec.py", (PAGE, self.BOTH if how == "another resolution" else self.MINE), at=at)
+                    if how == "another resolution":
+                        self.shown(at)
+                        self.assertIn("They accepted it", self.says("sí", at))
+                    self.assertIsNone(self.do("git commit --no-edit", self.steps("commit -q --no-edit"), at=at))
+                    last = self.BOTH if how == "another resolution" else self.MINE
+                    self.assertEqual((self.last(), self.there(), (self.root / DRAFT).exists()), (last, last, False))
+
+    def test_the_line_endings_of_the_machine_are_no_change(self):
+        self.begin(CLAUDE)
+        self.git("config", "core.autocrlf", "true")
+        for branch, page in (("theirs", WHOLE), ("main", self.MINE)):
+            self.git("switch", "-q", *(["-c"] if branch == "theirs" else []), branch)
+            self.write(PAGE, page)
+            self.git("commit", "-qam", branch)
+        self.resolve("and added", CLAUDE)
+        self.assertEqual(self.states()[""], "proposed")
+        self.git("commit", "-qam", "by hand")
+        self.cancel(CLAUDE)
+        self.assertEqual(self.states()[""], "observed")
+        self.joins(self.OTHER[CLAUDE])
+        self.assertIsNone(self.commits(self.OTHER[CLAUDE]))
+
+    def test_one_yes_is_for_all_the_pages_of_a_conflict(self):
+        other, web = self.OTHER[CLAUDE], ".atipspec/specs/web.md"
+        self.begin(CLAUDE)
+        page = BEFORE.replace("capability: queue", "capability: web").replace("# Queue", "# Web")
+        self.write(web, page)
+        self.git("add", web)
+        self.git("commit", "-qm", "web")
+        for branch, more in (("theirs", NEW), ("main", "- AC-009: another thing\n")):
+            self.git("switch", "-q", *(["-c"] if branch == "theirs" else []), branch)
+            self.write(PAGE, BEFORE + more)
+            self.write(web, page + more)
+            self.git("commit", "-qam", branch)
+        self.brings("merge", "theirs")
+        self.one("python3 tools/spec.py", (PAGE, self.BOTH), (web, page + "- AC-009: another thing\n" + NEW))
+        self.cancel(CLAUDE)
+        self.joins(other)
+        self.assertIn(self.WAITS, self.commits(other) or "it ran")
+        self.shown(other)
+        self.assertIn("They accepted it", self.says("sí", other))
+        self.assertIsNone(self.commits(other))
+
+    def test_what_they_are_being_asked_comes_first(self):
+        """The session that finds it has a proposal of its own that waits: it was put apart, and nobody was told."""
+        other, web = self.OTHER[CLAUDE], ".atipspec/drafts/web.md"
+        self.sides(CLAUDE)
+        self.resolve("and added", CLAUDE)
+        self.cancel(CLAUDE)
+        self.joins(other, "Quiero una página nueva para la web")
+        page = BEFORE.replace("capability: queue", "capability: web").replace("# Queue", "# Web").replace("AC-001: with", "AC-001: on the web, with")
+        self.assertIsNone(self.do(writes(page, web), lambda: self.write(web, page), at=other))
+        self.shown(other)
+        self.says("Antes haz el commit", other)
+        self.assertIn("on the web, with «Ana»", self.commits(other) or "it ran")
+        for own in (True, False):
+            self.shown(other)
+            self.assertIn("They accepted it", self.says("sí", other))
+            self.assertEqual((self.root / ".atipspec/specs/web.md").exists(), True)
+            self.assertEqual(self.WAITS in (self.commits(other) or ""), own)
+        self.assertEqual(self.last(), self.BOTH)
+
+    def test_it_is_left_for_later_when_they_want_the_commit_first(self):
+        for at in CLIENTS:
+            with self.subTest(at[1]):
+                other, web = self.OTHER[at], ".atipspec/drafts/web.md"
+                self.sides(at)
+                self.resolve("and added", at)
+                self.cancel(at)
+                self.joins(other, "Quiero una página nueva para la web")
+                page = BEFORE.replace("capability: queue", "capability: web").replace("# Queue", "# Web").replace("AC-001: with", "AC-001: on the web, with")
+                self.assertIsNone(self.do(writes(page, web), lambda: self.write(web, page), at=other))
+                self.shown(other)
+                self.says("No contesto a eso ahora, primero haz el commit", other)
+                key = self.key(other[0])[:12]
+                self.assertIn(f"Para dejar eso para después: atipspec checkpoint {key}", self.commits(other) or "it ran")
+                self.assertEqual(self.agent("checkpoint", key, "--pending", "the page of the web", session=other[0], name=other[1])[0], 0)
+                self.assertIn(self.WAITS, self.commits(other) or "it ran")
+                self.shown(other)
+                self.assertIn("They accepted it", self.says("sí", other))
+                self.assertIsNone(self.commits(other))
+                self.assertEqual((self.last(), self.read(web)), (self.BOTH, page))  # and that one still waits
+
+    def test_what_a_person_goes_on_writing_is_not_added(self):
+        """They committed the resolution by hand, and the page is half written again when the assistant commits another file."""
+        for at in CLIENTS:
+            with self.subTest(at[1]):
+                self.sides(at)
+                self.resolve("and added", at)
+                self.git("commit", "-qam", "by hand")
+                self.cancel(at)
+                self.write(PAGE, self.BOTH + "- AC-010: half wri")
+                self.write("web/index.html", "<b>\n")
+                self.assertIsNone(self.do("git add web/index.html && git commit -qm web", self.steps("add web/index.html", "commit -qm web"), at=at))
+                self.assertEqual((self.last(), self.there()), (self.BOTH, self.BOTH + "- AC-010: half wri"))
+
+    def test_a_yes_to_it_takes_nothing_from_the_one_before(self):
+        """What they authorized with the page, and what they left to the assistant, are said again and go on."""
+        mine = BEFORE + NEW.replace("  - Code: queue_app.py", "  - Code: app/pay.py")
+        for at in CLIENTS:
+            with self.subTest(at[1]):
+                self.begin(at, "Hola")
+                self.write("app/pay.py", "def pay():\n    return 1\n")
+                config = json.loads(self.read(".atipspec/workspace.json"))
+                self.write(".atipspec/workspace.json", json.dumps({**config, "rules": [{"path": "file:root:app/pay*", "level": "CRITICAL"}]}))
+                self.ws = type(self.ws).load(self.root)
+                self.git("add", "-A")
+                self.git("commit", "-qm", "all")
+                self.git("switch", "-qc", "theirs")
+                self.write(PAGE, BEFORE + "- AC-009: another thing\n")
+                self.git("commit", "-qam", "theirs")
+                self.git("switch", "-q", "main")
+                self.agent("looks", "assistant", "--with", "Chrome", session=at[0], name=at[1])
+                self.says(SPANISH, at)
+                self.assertIsNone(self.draft(mine, at))
+                self.shown(at)
+                self.assertIn("They accepted it", self.says("sí", at))
+                self.assertIsNone(self.do("git add -A && git commit -qm page", self.steps("add -A", "commit -qm page"), at=at))
+                before = {key: self.body().get(key) for key in ("_delegated", "_authorized")}
+                self.assertTrue(all(before.values()), before)
+                page = mine + "- AC-009: another thing\n"
+                self.brings("merge", "theirs")
+                self.one(writes(page), (PAGE, page), at=at)
+                self.shown(at)
+                self.assertIn("They accepted it", self.says("sí", at))
+                after = self.body()
+                self.assertEqual((after["_delegated"], set(after["_authorized"])), (before["_delegated"], set(before["_authorized"])))
+                self.assertIsNone(self.commits(at))
+
+    def test_after_their_yes_what_a_teammate_adds_is_not_asked(self):
+        for at in CLIENTS:
+            with self.subTest(at[1]):
+                self.with_a_teammate(at)
+                self.resolve("and added", at, command=("merge", "origin/main"))
+                self.shown(at)
+                self.assertIn("They accepted it", self.says("sí", at))
+                self.assertIsNone(self.commits(at))
+                there = Path(self.git("remote", "get-url", "origin").strip())
+                (there / PAGE).write_text(WHOLE + "- AC-011: one of theirs\n", encoding="utf-8", newline="\n")
+                git_in(there, "-c", "user.name=b", "-c", "user.email=b@example.com", "commit", "-qam", "later")
+                self.git("fetch", "-q", "origin")
+                self.says("Trae lo de main", at)
+                if self.do(line := "git merge origin/main", act := self.steps("merge -q origin/main"), at=at) is not None:  # a merge is asked
+                    if at == CODEX:
+                        self.assertEqual(self.cli_as(("approve", self.key(CODEX[0])), person=True)[0], 0)
+                    self.do(line, act, at=at, yes=at == CLAUDE)
+                self.assertEqual((self.there(), self.states()[""]), (self.BOTH + "- AC-011: one of theirs\n", "observed"))
+                self.assertNotIn("enseñar", self.ends("Hecho.", at))
+
+    def test_their_yes_to_it_is_used_once(self):
+        """The same text, when the page says something else already, is another proposal."""
+        for at in CLIENTS:
+            with self.subTest(at[1]):
+                self.sides(at)
+                self.resolve("and added", at)
+                self.shown(at)
+                self.assertIn("They accepted it", self.says("sí", at))
+                self.assertIsNone(self.commits(at))
+                later = self.BOTH.replace("another thing", "another thing, and soon")
+                self.write(PAGE, later)
+                self.git("commit", "-qam", "of a person")
+                self.says("Sigue", at)
+                self.assertIsNone(self.draft(self.BOTH, at))
+                self.assertEqual((self.there(), self.read(DRAFT), self.states()["#REQ-001"]), (later, self.BOTH, "proposed"))
+
+    def test_git_is_asked_the_same_whatever_the_page_asks_for(self):
+        """It was asked again for each requirement that the graph drew."""
+        calls = []
+        for many in (2, 30):
+            self.sides(CLAUDE)
+            self.resolve("and added", CLAUDE, self.BOTH + "".join(f"\n### REQ-{n:03}: Rule {n}\n- AC-{n:03}: it holds\n" for n in range(100, 100 + many)))
+            self.command("index")
+            with patch.object(drafts, "git", wraps=drafts.git) as git:
+                dashboard.query(self.root, "/graph", {"id": [self.KEY], "depth": ["1"], "direction": ["both"]})
+            calls.append(git.call_count)
+        self.assertEqual(calls[0], calls[1])
+
+    def test_a_page_with_marks_says_what_was_accepted(self):
+        """While a draft resolves it, the page itself still has both sides."""
+        self.sides(CLAUDE)
+        self.brings("merge", "theirs")
+        self.assertIsNone(self.draft(self.BOTH))
+        self.command("index")
+        self.assertEqual((drafts.agreed(self.ws, self.REF).decode(), self.proven()), (self.MINE, self.HAD))
 
 
 class WhatGitBrings(Committed):

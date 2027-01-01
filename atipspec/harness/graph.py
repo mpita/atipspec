@@ -409,22 +409,23 @@ def _read(root, name):
     return ""
 
 
-def _agreed(db, ws, hit):
-    """Whether what was accepted has this requirement too, word for word: the index has the draft in the place of its page."""
+def _agreed(ws, owner):
+    """The requirements of what was accepted, word for word: the index has what waits in the place of its page."""
     from ..delivery import parse_spec
 
-    if "#" not in hit["id"] or not (said := accepted(ws, hit["owner"])):
-        return False
-    body = db.execute("SELECT body FROM nodes WHERE id=?", (hit["id"],)).fetchone()[0].strip()
-    return any((one.id, one.title, "\n".join(one.body).strip()) == (hit["id"].partition("#")[2], hit["title"], body) for one in parse_spec(said).requirements)
+    return {(one.id, one.title, "\n".join(one.body).strip()) for one in parse_spec(accepted(ws, owner) or "").requirements}
 
 
 def mark_drafts(db, ws, nodes):
     """Apply proposal labels to the view only. Keep the index usable for work in progress."""
-    drafted = waiting(ws)
+    drafted, known = waiting(ws), {}
     for node in nodes:
-        if node.get("owner") in drafted and not _agreed(db, ws, node):
-            node["state"] = "proposed"
+        if (owner := node.get("owner")) in drafted:
+            if owner not in known:
+                known[owner] = _agreed(ws, owner)
+            body = db.execute("SELECT body FROM nodes WHERE id=?", (node["id"],)).fetchone()[0].strip() if "#" in node["id"] else ""
+            if (node["id"].partition("#")[2], node["title"], body) not in known[owner]:
+                node["state"] = "proposed"
 
 
 def find(db, ws, query, *, limit=15, history=False):

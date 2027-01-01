@@ -107,11 +107,12 @@ def naming_file(db, ws, file):
     accepted, which are in force until it is, and apart those that the draft has in another way or has alone."""
     found, drafted, named = [], waiting(ws), _naming(db, [file])
 
-    def criteria(ref, name):
-        """Those of one file. Which is the draft of which is known already: to ask again for each page goes through all of them."""
+    def criteria(ref, name=None):
+        """Those of one file, or the ones in force. Which is the draft of which is known already: to ask again for each page goes through all of them."""
         try:
-            path = local(ws.repository(ref.split(":")[1]), name)
-            return living(read_regular(path).decode("utf-8", "replace"), ref.split(":", 2)[2]).get("criteria", {}) if path.is_file() else {}
+            path = name and local(ws.repository(ref.split(":")[1]), name)
+            said = drafts.agreed(ws, ref) if not name else read_regular(path) if path.is_file() else None
+            return {} if said is None else living(said.decode("utf-8", "replace"), ref.split(":", 2)[2]).get("criteria", {})
         except (OSError, ValueError, KeyError, AtipSpecError):
             return {}
 
@@ -120,7 +121,7 @@ def naming_file(db, ws, file):
 
     for ref in sorted({*named, *drafted}):
         page = ref.split(":", 2)[2]
-        was = criteria(ref, page)
+        was = criteria(ref)
         says = criteria(ref, drafted[ref]) if ref in drafted else was
         accepted = naming(ref, was)
         only = [ac for ac in naming(ref, says) if ac not in accepted or _said(was[ac]) != _said(says[ac])]
@@ -254,7 +255,7 @@ def settled(db, ws, ref, now, tasks, start=None):
 
 
 def _under(ws, ref):
-    """What is accepted of a specification while a draft of it waits, or None when there is no draft."""
+    """What is accepted of a specification while something else of it waits, or None when nothing does."""
     return next(iter(_replaced(ws, ref)), None)
 
 
@@ -263,6 +264,13 @@ def _wants(place, now):
     if place and place.get("capability") and now and not now["retired"] and now["capability"] != place["capability"]:
         return f"{_mark(now)}:{now['capability'] or ''}"
     return _mark(now)
+
+
+def unaccepted(ws, task, ref):
+    """Whether what waits of a specification says something that nobody accepted in this work: as it is, whole. Who published each part of it,
+    or an earlier yes to another text, answers for nothing of it."""
+    place, now = _under(ws, ref), shape(ws, ref)
+    return bool(place is not None and _own(task)[1].get(ref) != _wants(place, now) and _silent(place, now))
 
 
 def _wrong(spec):
@@ -290,8 +298,11 @@ def half(db, ws, task, refs, start=None):
         _, repo, name = ref.split(":", 2)
         now = shape(ws, ref)
         note, old, new = settled(db, ws, ref, now, tasks, start)
-        if not _open(old, new, mine.get(ref)):
-            place = _under(ws, ref)
+        place, whole = _under(ws, ref), ref in mine and (task.get("_saved") or {}).get(ref) == _mark(now)  # their yes saved it as it is
+        if place is not None and drafts.halfway(ws, ref) and _silent(place, now):
+            # Git is between two sides: they see what is of each one, beside all that this work asks for, as with any other draft.
+            old, new = old if _mark(old) != _mark(now) else place, now
+        elif not _open(old, new, None if whole else mine.get(ref)):
             if mine.get(ref) == _wants(place, now) or not _silent(place, now):
                 continue
             old, new = place, now
@@ -302,7 +313,7 @@ def half(db, ws, task, refs, start=None):
 
         if _under(ws, ref) is not None or not delivered(ws.repository(repo), name):  # what was delivered is not the draft
             said = [(other.get("specified") or {}).get(ref) for other in tasks]
-            found[ref] = {"old": old, "new": new, "mark": mark, "apart": APART + mark in said, "agreed": mark in said,
+            found[ref] = {"old": old, "new": new, "mark": mark, "apart": APART + mark in said, "agreed": whole or mark in said,
                           "task": next((other["id"] for other in tasks[1:] if other["status"] in tracking.OPEN and ref in other["files"]), None)}
     return found
 
@@ -363,9 +374,9 @@ def save(ws, task, *, ending=False, said=False):
     agreed, open_, saved = _own(task)[1], pending(task), []
     for ref in sorted(_own(task)[0]):
         now, held = shape(ws, ref), _under(ws, ref)
-        if agreed.get(ref) and ref not in open_:
-            drafts.settled(ws, ref)
-        if agreed.get(ref) and agreed[ref] == _wants(held, now) or ending and ref not in open_:
+        over = ref not in open_ and (agreed.get(ref) or drafts.resolved(ws, ref)) and not unaccepted(ws, task, ref)
+        # A draft that says again what is in force needs no yes to take the place of what resolves a conflict: they said no to that one.
+        if agreed.get(ref) and agreed[ref] == _wants(held, now) or ref not in open_ and (ending or over and drafts.resolved(ws, ref)):
             was = drafts.aside(ws, ref, "before") if ref.split(":", 2)[2] in drafts.held(ws.repository(ref.split(":")[1])) else None
             if agreed.get(ref) and now.get("problems"):
                 continue  # nobody accepts what cannot be read whole
@@ -377,6 +388,11 @@ def save(ws, task, *, ending=False, said=False):
                 # Only of a yes in the chat, whose response begins now (``said``), and of the first one: with another after it, nobody can
                 # tell which of the two they no longer want.
                 task["_was"] = {ref: [was, digest(read_regular(local(ws.repository(ref.split(":")[1]), ref.split(":", 2)[2])))]} if said and was is not None and "_was" not in task else {}
+        if over:  # with the draft in its place already, if there was one
+            drafts.settled(ws, ref)
+            if agreed.get(ref) == _wants(held, now):  # what it took the place of is no part of it any more
+                for its in ("specified", "_saved"):
+                    task[its] = {**(task.get(its) or {}), ref: _mark(now)}
     return saved
 
 
@@ -424,7 +440,7 @@ def settle(task):
 
 
 def proposes(ws, task):
-    """Whether a draft of this work waits for a person."""
+    """Whether something that this work wrote in a specification waits for a person."""
     return any(_replaced(ws, ref) for ref in pending(task))
 
 
@@ -434,11 +450,6 @@ def pending(task):
     agreed = task.get("specified") or {}
     asked = {**(task.get("specs") or {}), **{ref: mark for ref, (mark, _) in (task.get("beside") or {}).items()}}
     return [ref for ref, mark in asked.items() if agreed.get(ref) != mark]
-
-
-def agreed_as_it_is(ws, task, ref):
-    """Whether a person accepted in this work what the specification says now."""
-    return (task.get("specified") or {}).get(ref) == _mark(shape(ws, ref))
 
 
 def waits(task):
@@ -452,13 +463,11 @@ def unfinished(ws, task):
 
 
 def _replaced(ws, ref):
-    """What the specification says where its draft waits, in a list, or an empty one when it has no draft."""
-    _, repo, name = ref.split(":", 2)
-    root = ws.repository(repo)
-    if name not in drafts.held(root):
+    """What is in force of a specification where something else waits, in a list, or an empty one when nothing does."""
+    if not drafts.waits(ws, ref):
         return []
-    path = local(root, name)
-    return [living(read_regular(path).decode("utf-8", "replace"), name) if path.is_file() else {}]
+    said = drafts.agreed(ws, ref)
+    return [{} if said is None else living(said.decode("utf-8", "replace"), ref.split(":", 2)[2])]
 
 
 def _lost(old, new):
@@ -699,7 +708,7 @@ def follow(db, ws, task, start, current):
     if "specs" in start and (new := _own(task)[0] - (task.get("_specs") or {}).keys()):
         take(db, ws, task, start, current, new)
     for ref, mark in (task.get("_saved") or {}).items():  # a draft that says it again, when it is not there any more, is another proposal
-        if (task.get("specified") or {}).get(ref) == mark == _mark(shape(ws, ref)) and _silent(_under(ws, ref), shape(ws, ref)):
+        if ref in (task.get("specified") or {}) and mark == _mark(shape(ws, ref)) and _silent(_under(ws, ref), shape(ws, ref)):
             task["specified"].pop(ref)
             (task.get("_agreed") or {}).pop(ref, None)
             task.pop("_proposed", None)  # nor were they shown it
@@ -711,6 +720,9 @@ def follow(db, ws, task, start, current):
         task["_before"] = {ref: was for ref, was in (task.get("_before") or {}).items() if ref not in back}
         start["before"] = started(ws, task, db)["before"]
     task["specs"] = {ref: _wants(_under(ws, ref), new) for ref, (_, new) in found.items()}
+    for ref in found.keys() & _own(task)[1].keys():  # what their yes saved is accepted as it is, whatever part of it others publish later
+        if (task.get("_saved") or {}).get(ref) == _mark(shape(ws, ref)):
+            task["specified"][ref] = task["specs"][ref]
     task["_adds"] = next((name for _, (old, new) in sorted(found.items()) if new and old for name in [_added(old, new)] if name), None)
     # The page that this task writes says what the work is better than the first line of the request.
     task["_heading"] = next((name for ref, (old, new) in sorted(found.items()) if new and not old and (

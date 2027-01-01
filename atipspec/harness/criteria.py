@@ -30,7 +30,7 @@ from ..errors import AtipSpecError
 from ..gitrepo import git
 from ..junit import bare, covers, declared, own, read_report, report_time
 from ..trust import digest, read_regular
-from . import specs
+from . import drafts, specs
 from .quality import PROGRAM, TEST_PATH, listed
 from .store import clean_text, unread
 from .workspace import local
@@ -299,15 +299,15 @@ def _criterion(files, repo, key, its, reports):
 
 
 def evaluate(db, ws, given=()):
-    """What the reports ``given`` prove of the specifications in this checkout, or None when there are none. A draft says nothing
-    here: it is on this machine only, and nobody accepted what it adds or takes out."""
+    """What the reports ``given`` prove of the specifications in this checkout, or None when there are none. What waits for a
+    person says nothing here: it is on this machine only, and nobody accepted what it adds or takes out."""
     refs, accepted = [], {}
     for row in db.execute("SELECT id,repo,path,sha FROM files WHERE path GLOB '.atipspec/specs/*.md' ORDER BY repo,path"):
         ref, repo, path, sha = row
-        if (its := specs._under(ws, ref)) is not None:  # the index has its draft in its place
-            if not (held := local(ws.repository(repo), path)).is_file():
+        if (its := specs._under(ws, ref)) is not None:  # the index has what waits in its place
+            if (said := drafts.agreed(ws, ref)) is None:
                 continue
-            accepted[ref], sha = its, digest(read_regular(held))
+            accepted[ref], sha = its, digest(said)
         refs.append((ref, repo, path, sha))
     if not refs:
         return None

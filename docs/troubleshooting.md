@@ -152,7 +152,7 @@ After a merge that nobody resolved, or with the same requirement written twice, 
   ! file:root:.atipspec/specs/notes.md: REQ-001 is written twice
 ```
 
-Resolve it by hand, or ask the assistant: it can edit that file. When that changes what you had accepted, it shows it to you and commits it after your yes; in a rebase that keeps the other side, it only tells you what stays out. The rest of the project goes on. Until then that specification cannot be agreed nor checked, and while Git has the merge half way no task finishes: once corrected, `git add` it. Marks inside a fenced block that were already committed are taken for an example. If both sides added a requirement, keep both with different IDs.
+Resolve it by hand, or ask the assistant: it can edit that file. When that changes what you had accepted, it shows it to you and commits it after your yes. Until then what you had accepted is in force, and what it wrote is a proposal, also if you cancel that task or go on with the other client. In a rebase that keeps the other side, it only tells you what stays out. The rest of the project goes on. Until then that specification cannot be agreed nor checked, and while Git has the merge half way no task finishes: once corrected, `git add` it. Marks inside a fenced block that were already committed are taken for an example. If both sides added a requirement, keep both with different IDs.
 
 ## The rules or the configuration cannot be read { #rules }
 

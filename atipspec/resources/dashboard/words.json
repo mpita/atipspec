@@ -316,6 +316,7 @@
 "In this project some files are authorized before they are changed, and this command does not say which ones it writes. Write them with your editor.": {"es": "AtipSpec: aquí algunos archivos se autorizan antes de cambiarlos, y esta orden no dice cuáles escribe. Escríbelos con el editor.", "pt": "AtipSpec: aqui alguns arquivos são autorizados antes de mudar, e este comando não diz quais escreve. Escreva-os com o editor."},
 "This client does not say who wrote that yes, so nothing was approved. ": {"es": "Este cliente no dice quién escribió ese sí, así que no se aprobó nada. ", "pt": "Este cliente não diz quem escreveu esse sim, então nada foi aprovado. "},
 "No person wrote that yes, so nothing was approved. ": {"es": "Ese sí no lo escribió una persona, así que no se aprobó nada. ", "pt": "Esse sim não foi escrito por uma pessoa, então nada foi aprovado. "},
+"To leave that for later: {0}": {"es": "Para dejar eso para después: {0}", "pt": "Para deixar isso para depois: {0}"},
 "Nobody accepted the specification yet. Complete the draft, show it in the chat and end with: {0}": {"es": "La especificación aún no está aceptada. Completa el borrador, enséñalo en el chat y termina con: {0}", "pt": "A especificação ainda não foi aceita. Complete o rascunho, mostre no chat e termine com: {0}"},
 "Finished. Accepted without checking": {"es": "Terminada. Aceptada sin comprobar", "pt": "Concluída. Aceita sem verificar"},
 "Accepted without checking: {0}": {"es": "Aceptado sin comprobar: {0}", "pt": "Aceito sem verificar: {0}"},

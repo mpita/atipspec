@@ -2,7 +2,11 @@
 
 The specification in `.atipspec/specs/` is always the last one that they accepted. While there is a draft of it, this program
 works with the draft in its place: what it asks for, what is left and what was agreed are said of the same reference. When a
-person accepts it, the draft is what the specification says, and it is gone."""
+person accepts it, the draft is what the specification says, and it is gone.
+
+What the assistant writes to resolve a conflict of Git is a proposal as well, and the only one that is in the page itself, as Git needs it
+there: what is in force meanwhile is what Git has. Whoever wants to know what waits asks `waits`, and what is in force, `agreed`: where
+a text is, or the work that wrote it, say neither."""
 
 from __future__ import annotations
 
@@ -213,15 +217,55 @@ def recorded(ws):
     return [ref for ref in _resolved(ws) if resolved(ws, ref)]
 
 
+def waits(ws, ref):
+    """Whether something that nobody accepted takes the place of this specification: its draft, or what resolves a conflict in it."""
+    _, repo, name = ref.split(":", 2)
+    return name in held(ws.repository(repo)) or resolved(ws, ref)
+
+
+def agreed(ws, ref):
+    """What is in force of a specification, whatever waits for a person: its page or, when what it has there is a conflict or what the
+    assistant wrote to resolve it, what was accepted before. None when there is nothing."""
+    _, repo, name = ref.split(":", 2)
+    root = ws.repository(repo)
+    path = local(root, name)
+    return _before(root, name) if halfway(ws, ref) else read_regular(path) if path.is_file() else None
+
+
+def halfway(ws, ref):
+    """Whether the page itself has what nobody accepted: the marks of a conflict, or what the assistant wrote to resolve it."""
+    _, repo, name = ref.split(":", 2)
+    root = ws.repository(repo)
+    path = local(root, name)
+    return resolved(ws, ref) or path.is_file() and _conflict(read_regular(path)) and split(root, name)
+
+
+def _before(root, name):
+    """What was accepted here of a page when Git stopped at it: what the last commit has. In a rebase that is the other side, until a commit
+    of here that changes this page is in: before, it is what the commit that Git was bringing says."""
+    if folder := _rebase(root):
+        with suppress(OSError):  # `git am` uses that folder too, and has no other side
+            onto = (folder / "onto").read_text(encoding="utf-8").strip()
+            if _page_at(root, name, "HEAD") == _page_at(root, name, onto) and (ours := _page_at(root, name, "REBASE_HEAD")) is not None:
+                return ours
+    return _page_at(root, name, "HEAD")
+
+
 def resolved(ws, ref):
     """Whether what this specification says is what the assistant wrote to resolve a conflict that Git still has open. What a person
     writes in it after that is of the person."""
     _, repo, name = ref.split(":", 2)
-    with suppress(OSError, ValueError, KeyError, AtipSpecError):
-        root = ws.repository(repo)
-        said = read_regular(local(root, name))
-        return _resolved(ws).get(ref) == digest(said) and _page_at(root, name, "HEAD") != said
+    if mine := _resolved(ws).get(ref):
+        with suppress(OSError, ValueError, KeyError, AtipSpecError):
+            root = ws.repository(repo)
+            said = _seal(read_regular(local(root, name)))
+            return mine == said != _seal(_page_at(root, name, "HEAD"))
     return False
+
+
+def _seal(text):
+    """What a text says, with the line endings of whoever wrote it or with those that Git gives it in this machine."""
+    return None if text is None else digest(text.replace(b"\r\n", b"\n"))
 
 
 def resolving(ws):
@@ -257,13 +301,32 @@ def marked(ws):
 def settled(ws, ref):
     """They accepted what resolves it: from now on a change of it is a draft."""
     if ref in (left := _resolved(ws)):
+        restage(ws, ref)
         atomic(local(ws.root, RESOLVED), json.dumps({other: said for other, said in left.items() if other != ref}).encode())
 
 
-def rebasing(ws, ref):
-    """Whether Git is in the middle of a rebase there: then what is `here` for it is the other side."""
-    root = ws.repository(ref.split(":")[1])
-    return any((root / name).exists() for name in git(root, "rev-parse", "--git-path", "rebase-merge", "--git-path", "rebase-apply").stdout.decode("utf-8", "replace").splitlines())
+def restage(ws, ref=None):
+    """The next commit takes what the page says, and not what the assistant wrote to resolve it before, if that was added: they said no
+    to it, or another text took its place. Once a commit has it, what is written in the page after that is of whoever writes it."""
+    for other, mine in _resolved(ws).items():
+        _, repo, name = other.split(":", 2)
+        with suppress(OSError, ValueError, KeyError, AtipSpecError):
+            root = ws.repository(repo)
+            if ref in (None, other) and _seal(read_regular(local(root, name))) != mine == _seal(_page_at(root, name, "")) != _seal(_page_at(root, name, "HEAD")):
+                git(root, "add", "--", name)
+
+
+def rebasing(ws, ref, asks):
+    """Whether a page that was left as one of the sides has it is as the other one: in a rebase, that is what is `here` for Git."""
+    _, repo, name = ref.split(":", 2)
+    root = ws.repository(repo)
+    return _rebase(root) is not None and not asks(ref, _page_at(root, name, "HEAD"), read_regular(local(root, name)))
+
+
+def _rebase(root):
+    """Where Git keeps the rebase that it is in the middle of, or None."""
+    return next((root / name for name in git(root, "rev-parse", "--git-path", "rebase-merge", "--git-path", "rebase-apply").stdout.decode(
+        "utf-8", "replace").splitlines() if (root / name).exists()), None)
 
 
 def _heads(root):
@@ -390,9 +453,10 @@ def set_aside(ws, asks, named=None, edited=()):
                 began = bool(before) and any(not mark.startswith(("HEAD ", "STASH ")) for mark in {*now} - {*before}) and (
                     brought is None or _conflict(brought))
                 # The same change is looked at twice: when its action ends, and before the next one.
-                if _conflict(was) or (began or mine.get(ref) in (digest(said), digest(was or b""))) and split(root, name):
-                    if asks(ref, _page_at(root, name, "HEAD"), said):  # and not what was here already
-                        mine[ref] = digest(said)
+                if _conflict(was) or (began or mine.get(ref) in (_seal(said), _seal(was or b""))) and split(root, name):
+                    restage(ws, ref)  # one that it wrote before may be added, and this one takes its place
+                    if asks(ref, _before(root, name), said):  # and not what was here already
+                        mine[ref] = _seal(said)
                         atomic(local(ws.root, RESOLVED), json.dumps(mine).encode())
                     continue
                 kept = {other.name: read_regular(other) for other in folder.glob("*.md")}

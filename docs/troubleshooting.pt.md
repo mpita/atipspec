@@ -152,7 +152,7 @@ Depois de um merge que ninguém resolveu, ou com o mesmo requisito escrito duas 
   ! file:root:.atipspec/specs/notes.md: REQ-001 is written twice
 ```
 
-Resolva à mão ou peça ao assistente: ele pode editar esse arquivo. Se isso muda o que você tinha aceitado, ele mostra e faz o commit depois do seu sim; em um rebase que fica com a outra parte, só diz o que fica de fora. O resto do projeto continua. Até lá essa especificação não pode ser acordada nem verificada, e enquanto o Git tiver o merge pela metade nenhuma tarefa termina: depois de corrigir, faça `git add`. Marcas dentro de um bloco de código que já estejam em um commit são tomadas por um exemplo. Se cada lado adicionou um requisito, mantenha os dois com identificadores diferentes.
+Resolva à mão ou peça ao assistente: ele pode editar esse arquivo. Se isso muda o que você tinha aceitado, ele mostra e faz o commit depois do seu sim. Até lá continua valendo o que você tinha aceitado, e o que ele escreveu é uma proposta, também se você cancelar essa tarefa ou continuar com o outro cliente. Em um rebase que fica com a outra parte, só diz o que fica de fora. O resto do projeto continua. Até lá essa especificação não pode ser acordada nem verificada, e enquanto o Git tiver o merge pela metade nenhuma tarefa termina: depois de corrigir, faça `git add`. Marcas dentro de um bloco de código que já estejam em um commit são tomadas por um exemplo. Se cada lado adicionou um requisito, mantenha os dois com identificadores diferentes.
 
 ## Não é possível ler as regras ou a configuração { #rules }
 
