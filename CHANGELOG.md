@@ -22,6 +22,8 @@ What your assistant is told:
   asked before. A script that does not say what it writes is still seen only when it ends.
 - **A specification is not committed before you accept it.** When a command wrote one and committed it at once you were asked, but until you answered it counted as the accepted one, as if Git had brought it, and it stayed there if you said no. Now that
   command does not run, and your assistant is told to do it in two: what you have to accept waits as a draft. When your assistant resolves a conflict of Git in one and that changes what you had accepted, you are asked, also when it did it in the line of the merge, and it commits after your yes. Until then what you had accepted is what counts, and what it wrote is told as a proposal, in the context, the graph, the dashboard and `atipspec verify`. To cancel that task, or to go on with the other client, is no yes: whoever goes to commit it asks you. It never commits one with the marks of a conflict. And a page that Git merges well while another file has a conflict stays merged: it went to the draft, and the merge commit left out what your teammate had written.
+- **What you accept is saved also when a teammate changed the same specification.** With a work open and their change already pulled, your yes to the next draft was told as accepted, but the page stayed as it was until `atipspec finish`, and a commit before that
+  went without it. You were also told as new, or as gone, what your teammate had in force. Now you are shown what the draft changes, and your yes changes the page.
 - **Whoever reviews a change knows what is decided**, and reports what goes against it even if it works.
 
 What it checks and shows:

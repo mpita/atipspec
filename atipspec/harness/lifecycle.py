@@ -2448,7 +2448,7 @@ def _half_merged(db, ws, name, session, goal, task, extra):
     def said(what, ref, *more):
         return words.say(what, get(db, SPEAKS, "en"), ref.split(":", 2)[2], *more)
 
-    drafts.restage(ws)
+    drafts.restage(ws, here)
     if ref := next(filter(here, drafts.marked(ws)), None):
         return said(MARKED, ref)
     if not (waits := [ref for ref in drafts.recorded(ws) if here(ref)]):

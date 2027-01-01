@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import glob
+import itertools
 import json
 import os
 import re
@@ -603,10 +605,31 @@ FOLDER = r"""(?:'([^']*)'|"([^"$`]*)"|([^\s'"$`;&|()]+))"""
 ONLY_THERE = re.compile(rf"\s*cd\s+{FOLDER}(?:\s+2>\S+)?\s*(?:&&|;|\n)(?!.*\b(?:cd|pushd|popd)\b)(?!.*\s-C\b)", re.DOTALL)
 
 
+HERE = re.compile(r"\$(?:PWD\b|\{PWD\}|\(pwd\))")  # wherever the line is by then
+GOES = re.compile(rf"(?:^|&&|;|\n)\s*cd\s+{FOLDER}(?=(?:\s+2>\S+)?\s*(?:&&|;|\n|$))")
+
+
+def _walked(cwd, line):
+    """Where each commit of this line is made when it only goes from one folder to another, or None when that cannot be told for sure."""
+    # What is between quotes says nothing of it, unless it could be taken for a part of the line.
+    bare = re.sub(r"\d?>&\d", " ", re.sub(r"'[^']*'|\"[^\"]*\"", lambda text: "$" if re.search(r"[;&\n$`]|\bcd\b", text[0]) else " ", line))
+    goes = list(GOES.finditer(line))
+    if re.search(r"[(){}$`|]|(?<!&)&(?!&)|\b(?:if|for|while|until|case|pushd|popd|eval)\b", bare) or len(goes) != len(re.findall(r"\bcd\b", line)):
+        return None
+    at, found = Path(cwd), []
+    for step in sorted([*goes, *COMMITS.finditer(line)], key=lambda step: step.start()):
+        if step.re is COMMITS:
+            found.append(at.joinpath(*(os.path.expanduser(next(filter(None, name), "")) for name in re.findall(rf"-C\s+{FOLDER}", step[1]))))
+        elif not (at := at / os.path.expanduser(next(filter(None, step.groups()), ""))).is_dir():
+            return None
+    return found
+
+
 def _commits_in(cwd, line):
     """The repositories of Git in which this line may commit, or an empty set when it does not. It is the folder that it goes to before
-    anything else, or the one that each commit names. In any other case, where it runs and every folder that it names: in a doubt it waits."""
-    line = writes.DOCUMENT.sub(" ", line.replace("\\\n", " ")).strip()
+    anything else, the one that each commit names, or where the line is by then. In any other case, where it runs and every folder that it
+    names: in a doubt it waits."""
+    line = HERE.sub(".", writes.DOCUMENT.sub(" ", line.replace("\\\n", " "))).strip()
     if not (commits := list(COMMITS.finditer(line))):
         return set()
     if re.fullmatch(r"\([^()]*\)", line):
@@ -616,9 +639,15 @@ def _commits_in(cwd, line):
         folders = [next(filter(None, one.groups()), "")]
     elif all(len(names) == 1 for names in named) and not re.search(r"\b(?:cd|pushd|popd)\b", line):
         folders = [names[0] for names in named]
+    elif walked := _walked(cwd, line):
+        folders = walked
     else:
         folders = [".", *(next(filter(None, name), "") for name in re.findall(rf"(?:\bcd|\bpushd|\s-C)\s+{FOLDER}", line))]
-    there = [folder for name in folders if (folder := Path(cwd) / os.path.expanduser(name)).is_dir()] or [Path(cwd)]
+        folders += {os.path.join(*map(os.path.expanduser, pair)) for pair in itertools.permutations(dict.fromkeys(folders), 2)}  # one may be said from another
+        if re.search(r"(?:\bcd|\bpushd|\s-C)\s+[\"']?[^\s;&|]*[$`]", line):  # the shell knows which one: any repository that the line names
+            words = {word for word in re.split(r"[\s;&|(){}'\"`=,]+", line) if word and "$" not in word}
+            folders += [found for word in words for found in glob.glob(os.path.join(cwd, os.path.expanduser(word))) if os.path.exists(os.path.join(found, ".git"))]
+    there = {folder.resolve() for name in folders if (folder := Path(cwd) / os.path.expanduser(name)).is_dir()} or {Path(cwd)}
     return {git(folder, "rev-parse", "--show-toplevel").stdout for folder in there}
 
 

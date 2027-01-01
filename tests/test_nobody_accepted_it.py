@@ -10,7 +10,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from atipspec.harness import criteria, dashboard, drafts, store
+from atipspec.harness import criteria, dashboard, drafts, hooks, specs, store, tracking
+from atipspec.harness.records import started
 from tests.test_chat_decisions import DRAFT, PROPOSAL, SPANISH, Chat
 from tests.test_daily_flow import git_in
 from tests.test_first_real_run import CLAUDE, CODEX
@@ -826,6 +827,199 @@ class WhatWaitsInThePage(Conflict):
         self.assertIsNone(self.draft(self.BOTH))
         self.command("index")
         self.assertEqual((drafts.agreed(self.ws, self.REF).decode(), self.proven()), (self.MINE, self.HAD))
+
+
+class ADraftBesideATeammate(Conflict):
+    """A work has its page accepted, a teammate changes the same page and Git puts both together. What they accepted of the next draft was kept
+    without what is of the teammate, and compared with all of it: they read that it was accepted, and the page stayed as it was."""
+
+    MORE = "- AC-010: one more\n"
+
+    def pulled(self, at, theirs, draft=None):
+        """The page with what the teammate published in it. ``draft``: what was written before it came."""
+        self.begin(at)
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        there = Path(folder.name).resolve() / "there"
+        subprocess.run(["git", "clone", "-q", str(self.root), str(there)], check=True, capture_output=True)
+        (there / PAGE).write_text(theirs, encoding="utf-8", newline="\n")
+        git_in(there, "-c", "user.name=b", "-c", "user.email=b@example.com", "commit", "-qam", "theirs")
+        self.git("remote", "add", "origin", str(there))
+        self.agent("looks", "assistant", "--with", "Chrome", session=at[0], name=at[1])
+        self.says(SPANISH, at)
+        self.assertIsNone(self.draft(self.MINE, at))
+        self.shows(at)
+        self.assertIn("They accepted it", self.says("sí", at))
+        self.assertIsNone(self.do("git commit -qam mine", self.steps("commit -qam mine"), at=at))
+        if draft:
+            self.assertIsNone(self.draft(draft, at))
+        self.git("fetch", "-q", "origin")
+        self.says("Trae lo de main", at)
+        line, act = "git merge origin/main", self.steps("merge -q --no-edit origin/main")
+        if self.do(line, act, at=at) is not None:  # a merge is asked: in Codex, they answer in their terminal
+            if at == CODEX:
+                self.assertEqual(self.cli_as(("approve", self.key(CODEX[0])), person=True)[0], 0)
+            self.do(line, act, at=at, yes=at == CLAUDE)
+        self.says("Añade otra cosa", at)
+        return self.there()
+
+    def shows(self, at):
+        """What they have to be shown of it, which they are then."""
+        said = [line for line in self.ends(PROPOSAL, at).splitlines() if line.startswith("- ")]
+        self.assertEqual(self.ends("\n".join([*said, PROPOSAL]), at) if said else "", "")
+        return said
+
+    def test_their_yes_changes_the_page(self):
+        """And they are shown what changes, and nothing of what the teammate has in force already: neither as new nor as gone."""
+        changed = BEFORE.replace("with «Ana» and «Luis» waiting", "with «Ana» and «Luis» waiting there")
+        added = BEFORE.replace("### REQ-001", NEW.strip() + "\n\n### REQ-001")
+        for at in CLIENTS:
+            for theirs in (changed, added):
+                with self.subTest(client=at[1], adds=theirs == added):
+                    page = self.pulled(at, theirs)
+                    self.assertNotIn(page, (self.MINE, theirs))
+                    self.assertIsNone(self.draft(page + self.MORE, at))
+                    self.assertNotIn("leaves out", str(self.after))
+                    self.assertEqual(self.shows(at), ["- one more"])
+                    self.assertEqual(self.there(), page)
+                    self.assertIn("The specification is saved: .atipspec/specs/queue.md.", self.says("sí", at))
+                    self.assertEqual((self.there(), (self.root / DRAFT).exists()), (page + self.MORE, False))
+                    self.assertIsNone(self.commits(at))
+                    self.assertEqual(self.last(), page + self.MORE)
+                    self.assertNotIn("enseñar", self.ends("Hecho.", at))  # once
+                    self.assertFalse(self.body().get("_delegated"))  # what no test proves is of the teammate's work, and not of this one
+
+    def test_what_it_takes_from_the_teammate_is_shown(self):
+        """A draft that was there before what they published came, or that leaves it out: to accept it takes that out."""
+        changed = BEFORE.replace("with «Ana» and «Luis» waiting", "with «Ana» and «Luis» waiting there")
+        for at in CLIENTS:
+            for before in (True, False):
+                with self.subTest(client=at[1], before=before):
+                    draft = self.MINE + self.MORE
+                    page = self.pulled(at, changed, draft if before else None)
+                    if not before:
+                        self.assertIsNone(self.draft(draft, at))
+                    self.assertEqual(self.there(), page)
+                    self.assertEqual(self.shows(at), ["- one more", "- with «Ana» and «Luis» waiting, serving calls «Ana»"])
+                    self.assertIn("They accepted it", self.says("sí", at))
+                    self.assertEqual(self.there(), draft)
+
+    def test_the_next_draft_shows_only_what_it_changes(self):
+        """With a long line, and lines that are there twice: the page seemed to have another order, so all of it was shown or, as it was too
+        long for that, nobody could accept it."""
+        rule = "\n### REQ-{0:03}: Rule {0}\nPriority: high\n- AC-{0:03}: it holds for {0}\n"
+        page = BEFORE + "".join(map(rule.format, range(100, 110))) + "\n### REQ-200: How it is served\n" + "The turn is said aloud and on the screen. " * 15 + "\n- AC-200: it is said\n"
+        for at in CLIENTS:
+            with self.subTest(at[1]):
+                self.begin(at)
+                self.write(PAGE, page)
+                self.git("commit", "-qam", "page of a person")
+                self.command("index")
+                for more in (self.MORE, self.MORE + "- AC-011: and another\n"):
+                    self.assertIsNone(self.draft(page + more, at))
+                    self.assertEqual(self.shows(at), ["- " + more.splitlines()[-1].partition(": ")[2]])
+                    with store.connect(self.ws) as db:  # as their terminal and the window of the client say it
+                        task = tracking.session_task(db, at[1], at[0])
+                        rows = specs.question(db, self.ws, task, specs.follow(db, self.ws, task, started(self.ws, task, db), tracking.footprint(db)))["specification"]
+                    self.assertEqual([row[:10] for row in rows if row[:3] in ("  +", "  ~", "  -", "  |")], ["  + " + more.splitlines()[-1][2:8]])
+                    self.assertIn("The specification is saved", self.says("sí", at))
+                    self.assertEqual(self.there(), page + more)
+                self.assertIsNone(self.draft((page + more).replace("- AC-103: it holds for 103\n", ""), at))
+                self.assertEqual(self.shows(at), ["- Deja de pedirse: it holds for 103"])  # and what goes is still told
+
+    def test_what_changes_after_they_read_it_is_not_accepted(self):
+        """Also when it is only what is of the teammate in it: their yes is to the text that they were shown."""
+        changed = BEFORE.replace("with «Ana» and «Luis» waiting", "with «Ana» and «Luis» waiting there")
+        for at in CLIENTS:
+            with self.subTest(at[1]):
+                page = self.pulled(at, changed)
+                self.assertIsNone(self.draft(page + self.MORE, at))
+                self.assertEqual(self.shows(at), ["- one more"])
+                self.write(DRAFT, self.MINE + self.MORE)
+                self.assertNotIn("They accepted it", self.says("sí", at))
+                self.assertEqual(self.there(), page)
+
+
+class ACommitInAnotherRepository(Conflict):
+    """What was left added of an earlier resolution is put right before a commit, and that was done in every repository of the workspace."""
+
+    def both(self, at):
+        """The page of each repository has a conflict, what the assistant wrote to resolve it was added, and a person goes on writing in it."""
+        self.begin(at)
+        api = self.root / "api"
+        (api / PAGE).parent.mkdir(parents=True)
+        git_in(api, "init", "-qb", "main")
+        self.ws = self.ws.register("api", "api", [], [], False, False)
+        for path in (self.root, api):
+            (path / PAGE).write_text(BEFORE, encoding="utf-8", newline="\n")
+            git_in(path, "add", PAGE)
+            git_in(path, "-c", "user.name=a", "-c", "user.email=a@example.com", "commit", "-q", "--allow-empty", "-m", "page")
+            for branch, page in (("theirs", WHOLE), ("main", self.MINE)):
+                git_in(path, "switch", "-q", *(["-c"] if branch == "theirs" else []), branch)
+                (path / PAGE).write_text(page, encoding="utf-8", newline="\n")
+                git_in(path, "-c", "user.name=a", "-c", "user.email=a@example.com", "commit", "-qam", branch)
+        self.command("index")
+        for path in (self.root, api):
+            done = subprocess.run(["git", "-c", "user.name=a", "-c", "user.email=a@example.com", "merge", "theirs"], cwd=path, capture_output=True)
+            self.assertEqual(done.returncode, 1, done.stderr)
+
+        def act():
+            for path in (self.root, api):
+                (path / PAGE).write_text(self.BOTH, encoding="utf-8", newline="\n")
+                git_in(path, "add", PAGE)
+        self.assertIsNone(self.do("python3 tools/spec.py", act, at=at))
+        self.assertEqual(sorted(drafts.recorded(self.ws)), [f"file:api:{PAGE}", f"file:root:{PAGE}"])
+        return api
+
+    def added(self, path):
+        return subprocess.run(["git", "show", f":{PAGE}"], cwd=path, check=True, capture_output=True).stdout.decode()
+
+    def test_it_changes_nothing_of_what_is_added_in_the_others(self):
+        half = self.BOTH + "- AC-010: half wri"
+        for at in CLIENTS:
+            for line in ("git -C api commit -qm x", "git commit -qm x", *(['cd "$PWD/api" && git commit -qm x && cd .. && git status'] if at == CLAUDE else [])):
+                with self.subTest(line, client=at[1]):
+                    api = self.both(at)
+                    here, other = (api, self.root) if "api" in line else (self.root, api)
+                    for path in (here, other):
+                        (path / PAGE).write_text(half, encoding="utf-8", newline="\n")  # in their editor, and with nothing added
+                    self.hook("PreToolUse", *at, tool_name="Bash", tool_input={"command": line}, tool_use_id=self.call_id())
+                    self.assertEqual((self.added(other), (other / PAGE).read_text(encoding="utf-8")), (self.BOTH, half))
+                    self.assertEqual(self.added(here), half)  # there, as before: what nobody accepted is not committed
+
+    def test_where_a_line_commits(self):
+        """As the shell would do it when it only goes from one folder to another. In a doubt, each repository that it may be."""
+        for name in ("api", "web", "my dir"):
+            (self.root / name).mkdir(exist_ok=True)
+            git_in(self.root / name, "init", "-q")
+        (self.root / "empty").mkdir()
+        for line, where in (
+                ("git commit -qm x", "."), ("cd api && git commit -qm x", "api"), ("git -C api commit -qm x", "api"), ("cd api && git commit -qm x 2>&1 && cd .. && git status", "api"),
+                ("cd api && git commit -qm x && cd ../web && git commit -qm y", "api web"), ("cd api; git commit -qm x; cd ..; git commit -qm y", ". api"), ("cd empty && git -C ../api commit -qm x && cd ..", "api"),
+                ('git -C "$PWD/api" commit -qm x', "api"), ("cd ${PWD}/api && git commit -qm x", "api"), ("git -C $(pwd)/api commit -qm x", "api"), ('cd web && git -C "$PWD" commit -qm x', "web"),
+                ("cd empty 2>/dev/null; git -C ../web commit -qm 'cd api'", ". api web"), ("cd api && git status && cd .. && git commit -qm x", "."),
+                ("cd api && git status", ""), ("for d in api web; do (cd $d && git commit -qm x); done", ". api web"), ("for d in */; do git -C $d commit -qm x; done", ". api web my_dir"),
+                ("cd api || cd web; git commit -qm x", ". api web"), ("pushd api && git commit -qm x && popd", ". api"), ("git commit -qm 'a; cd api; b' && cd web && git status", ". api web")):
+            with self.subTest(line):
+                found = {Path(top.decode().strip()).relative_to(self.root).as_posix().replace(" ", "_") for top in hooks._commits_in(self.root, line)}
+                self.assertEqual(found, {*where.split()})
+
+    def test_what_they_refused_is_not_committed_wherever_the_line_goes(self):
+        for at in CLIENTS:
+            with self.subTest(at[1]):
+                api = self.both(at)
+                (api / PAGE).write_text(self.MINE, encoding="utf-8", newline="\n")  # in their editor, with what the assistant wrote still added
+                self.hook("PreToolUse", *at, tool_name="Bash", tool_input={"command": 'for d in api; do git -C "$d" commit -qm x; done'}, tool_use_id=self.call_id())
+                self.assertEqual(self.added(api), self.MINE)
+
+    def test_what_waits_in_one_stops_no_commit_in_the_other(self):
+        for at in CLIENTS:
+            with self.subTest(at[1]):
+                api = self.both(at)
+                (api / PAGE).write_text(self.MINE, encoding="utf-8", newline="\n")  # they want what there was
+                self.assertNotIn(self.WAITS, self.do("git -C api commit -qm x", at=at) or "")
+                self.assertEqual((self.added(self.root), self.added(api)), (self.BOTH, self.MINE))
+                self.assertIn(self.WAITS, self.do("git commit -qm x", at=at) or "it ran")
 
 
 class WhatGitBrings(Committed):

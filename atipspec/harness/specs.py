@@ -284,6 +284,29 @@ def _silent(place, now):
     return place is not None and (_mark(place) != _mark(now) or _wants(place, now) != _mark(now) or _wrong(now) - _wrong(place))
 
 
+def _differ(one, other):
+    """The things that two pages do not say alike."""
+    its, has = _things(one or {}), _things(other or {})
+    return {key for key in {*its, *has} if _said(its.get(key)) != _said(has.get(key))}
+
+
+def _put(spec, things, now):
+    """A page with these things said in another way, None for one that goes, and all else as it was: also the order of its lines, and those that
+    are there twice. A line that comes is where the page has it ``now``."""
+    if not spec or not things:
+        return spec
+    its, lines = {k: c for k, c in spec.get("criteria", {}).items() if k not in things}, [line for line in spec.get("rest", []) if line not in things]
+    come, at = {k for k, thing in things.items() if thing == {}}, 0
+    for line in now.get("rest", []):
+        if line in come:
+            lines.insert(at, line)
+            at += 1
+        elif line in lines[at:]:
+            at = lines.index(line, at) + 1
+    lines += sorted(come - {*now.get("rest", [])})
+    return {**spec, "criteria": {**its, **{k: thing for k, thing in things.items() if thing}}, "rest": lines}
+
+
 def _open(old, new, agreed):
     """Whether a specification asks for something that is not finished, or no longer for what a person ``agreed``. A draft
     that nobody agreed asks for nothing once it is deleted or retired."""
@@ -299,16 +322,21 @@ def half(db, ws, task, refs, start=None):
         now = shape(ws, ref)
         note, old, new = settled(db, ws, ref, now, tasks, start)
         place, whole = _under(ws, ref), ref in mine and (task.get("_saved") or {}).get(ref) == _mark(now)  # their yes saved it as it is
-        if place is not None and drafts.halfway(ws, ref) and _silent(place, now):
-            # Git is between two sides: they see what is of each one, beside all that this work asks for, as with any other draft.
-            old, new = old if _mark(old) != _mark(now) else place, now
-        elif not _open(old, new, None if whole else mine.get(ref)):
-            if mine.get(ref) == _wants(place, now) or not _silent(place, now):
-                continue
-            old, new = place, now
-        mark = _mark(new)  # it was seen half done: a commit does not change that
+        alone, still = [old, new] == [note["spec"], now], not _open(old, new, None if whole else mine.get(ref))
+        asks = place is not None and _silent(place, now)
+        if still and (not asks or mine.get(ref) == _wants(place, now)):
+            continue
+        mark = _mark(now if still else new)  # it was seen half done: a commit does not change that
+        if asks:
+            # They accept a text whole, and not the part of it that is of this work: what others published and is in force is nothing new, and
+            # what of it goes, or is not in force yet, is.
+            if not still:
+                was, has, base = _things(old), _things(now), note["spec"] or old
+                old = _put(base, {**{key: was.get(key) for key in _differ(base, old)},
+                                  **{key: has.get(key) for key in _differ(new, now) - _differ(place, now)}}, now)
+            old, new = place if still or _mark(old) == _mark(now) else old, now
         task["_left"] = {**(task.get("_left") or {}), ref: {**note, "half": sorted({*note.get("half", ()), _mark(now)}), "known": [
-            tracking.commit_of(tracking.revisions(db), repo), mark] if [old, new] == [note["spec"], now] else None}}
+            tracking.commit_of(tracking.revisions(db), repo), mark] if alone else None}}
         from ..merge import delivered
 
         if _under(ws, ref) is not None or not delivered(ws.repository(repo), name):  # what was delivered is not the draft
@@ -1203,9 +1231,14 @@ def question(db, ws, task, found, files=()):
                 f"Go on there: atipspec resume {its['task'][:12]}" if its["task"] else f"Edit {names[ref]} and go on here")
                 for ref, its in left.items())]}
     asked = {ref: found[ref] for ref in pending(task) if ref in found}
+    agreed = {ref: (task.get("_agreed") or {}).get(ref) for ref in asked}
+    for ref, (old, new) in asked.items():
+        for place in _replaced(ws, ref) if agreed[ref] else ():  # the page that they accepted, but for what others published since then
+            its, changed = _things(agreed[ref]), _differ(place, new) | _differ(old, new)
+            agreed[ref] = _put(place, {key: its.get(key) for key in _differ(place, agreed[ref]) & changed}, new) or agreed[ref]
     lines, missing = [], []
     for ref, (old, new) in asked.items():
-        name, seen = _named(ws, ref), (task.get("_agreed") or {}).get(ref)
+        name, seen = _named(ws, ref), agreed[ref]
         lacks = [label for key, label in PAGE.items() if not new.get("page", {}).get(key)]
         lacks = [] if old or not new or new["retired"] else lacks + ([] if new["criteria"] else ["criteria (`- AC-001: ...`)"])
         if not old and new.get("capability"):
@@ -1239,12 +1272,12 @@ def question(db, ws, task, found, files=()):
     by_hand = {ref: its for ref, (old, new) in asked.items() if (its := {
         ac: digest(canonical(said)) for ac, said in _terms(new).items() if new["criteria"][ac]["method"] == "manual" and _terms(old).get(ac) != said})}
     # What is new for them, and what takes the place of the specification as it is there now, whoever changed it meanwhile.
-    pages = [(ref, was, new) for ref, (old, new) in asked.items() for was in [(task.get("_agreed") or {}).get(ref) or old, *_replaced(ws, ref)]]
+    pages = [(ref, was, new) for ref, (old, new) in asked.items() for was in [agreed[ref] or old, *_replaced(ws, ref)]]
     looks, must = proposed(db) if by_hand else None, list(dict.fromkeys(
         text for ref, was, new in pages for text in _must(_named(ws, ref), was, new, task.get("chat"))))
     # The draft against the specification that it takes the place of or, where there is no draft, against what there was.
     kept = {ref: [_named(ws, ref), its] for ref, (old, new) in asked.items()
-            if (its := _left_out((_replaced(ws, ref) or [(task.get("_agreed") or {}).get(ref) or old])[0], new))}
+            if (its := _left_out((_replaced(ws, ref) or [agreed[ref] or old])[0], new))}
     from .policy import guarded, left
 
     # What a rule wants authorized before it is written is said here, where a person decides by writing: it is one answer, and two decisions.

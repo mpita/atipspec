@@ -301,18 +301,19 @@ def marked(ws):
 def settled(ws, ref):
     """They accepted what resolves it: from now on a change of it is a draft."""
     if ref in (left := _resolved(ws)):
-        restage(ws, ref)
+        restage(ws, ref.__eq__)
         atomic(local(ws.root, RESOLVED), json.dumps({other: said for other, said in left.items() if other != ref}).encode())
 
 
-def restage(ws, ref=None):
+def restage(ws, which):
     """The next commit takes what the page says, and not what the assistant wrote to resolve it before, if that was added: they said no
-    to it, or another text took its place. Once a commit has it, what is written in the page after that is of whoever writes it."""
+    to it, or another text took its place. Once a commit has it, what is written in the page after that is of whoever writes it. ``which``:
+    whether it is for this page. A commit in a repository is no reason to touch what is added in another one."""
     for other, mine in _resolved(ws).items():
         _, repo, name = other.split(":", 2)
         with suppress(OSError, ValueError, KeyError, AtipSpecError):
             root = ws.repository(repo)
-            if ref in (None, other) and _seal(read_regular(local(root, name))) != mine == _seal(_page_at(root, name, "")) != _seal(_page_at(root, name, "HEAD")):
+            if which(other) and _seal(read_regular(local(root, name))) != mine == _seal(_page_at(root, name, "")) != _seal(_page_at(root, name, "HEAD")):
                 git(root, "add", "--", name)
 
 
@@ -454,7 +455,7 @@ def set_aside(ws, asks, named=None, edited=()):
                     brought is None or _conflict(brought))
                 # The same change is looked at twice: when its action ends, and before the next one.
                 if _conflict(was) or (began or mine.get(ref) in (_seal(said), _seal(was or b""))) and split(root, name):
-                    restage(ws, ref)  # one that it wrote before may be added, and this one takes its place
+                    restage(ws, ref.__eq__)  # one that it wrote before may be added, and this one takes its place
                     if asks(ref, _before(root, name), said):  # and not what was here already
                         mine[ref] = _seal(said)
                         atomic(local(ws.root, RESOLVED), json.dumps(mine).encode())
