@@ -20,6 +20,7 @@ from . import access, openapi, reading
 from .extract import EXTRACTORS, knowledge
 from .graph import Graph
 from .memory import contract_issues, signatures
+from .modules import CONFIG, Modules
 from .store import UNKNOWN, Busy, Told, clean_text, emit, get, put, transaction, unread
 from .drafts import held as drafts_of
 from .workspace import LANGUAGES, SKIP, TECH, Workspace, decode, local, relative, require
@@ -310,6 +311,16 @@ def _nested(ws):
     return roots, children
 
 
+def _modules(found):
+    """Of each repository, which of these files an import names. ``found``: (file, absolute path, lstat)."""
+    files = {}
+    for owner, source, stat in found:
+        if S_ISREG(stat.st_mode):
+            _, repo, name = owner.split(":", 2)
+            files.setdefault(repo, {})[name] = source
+    return {repo: Modules(names) for repo, names in files.items()}
+
+
 def complete(db):
     """Whether this version already read the project: what follows a change reads only what changed."""
     return get(db, "format") == reads() and bool(get(db, "snapshot"))
@@ -323,7 +334,8 @@ def _forget(db):
             raise Busy("Another installation of AtipSpec is reading this project, try again.")  # each would undo what the other reads
     if get(db, "fts"):
         db.execute("DELETE FROM search")
-    for table in ("nodes", "edges", "files", "cache"):
+    db.execute("CREATE TABLE IF NOT EXISTS imports(owner TEXT, spec TEXT, target TEXT, PRIMARY KEY(owner,spec)) WITHOUT ROWID")
+    for table in ("nodes", "edges", "files", "cache", "imports"):
         db.execute(f"DELETE FROM {table}")
     put(db, "format", reads())
     put(db, "snapshot", None)
@@ -342,6 +354,7 @@ def catch_up(db, ws, seconds=None):
              if checked and S_ISREG(checked[1].st_mode) and not name.startswith(".atipspec/")]
     if len(found) <= AT_ONCE:
         return {}, 0
+    modules = _modules(found)
     found = list({owner: (owner, *rest) for owner, *rest in reversed(found)}.values())
     while found:
         with transaction(db, write=True):
@@ -350,6 +363,7 @@ def catch_up(db, ws, seconds=None):
             elif get(db, "snapshot"):
                 return done, 0  # another session finished it
             graph, turn = Graph(db), time.monotonic() + TURN
+            graph.modules = modules
             known = dict(tuple(row) for row in db.execute("SELECT id,stamp FROM files"))
             found = [item for item in found if known.get(item[0]) != file_stamp(item[2])]
             while found:
@@ -562,6 +576,7 @@ def _refresh(db, ws, rebuild, asked, done):
 
     if not graph.fts:
         limits.append("FTS5 unavailable. Using literal substring search.")
+    listed = {}
     for repo, root in roots.items():
         spec = ws.repos[repo]
         info = coverage[repo] = {
@@ -576,9 +591,13 @@ def _refresh(db, ws, rebuild, asked, done):
             info["status"] = "absent"
             info["dependencies"] = spec.get("depends") or None
             continue
+        listed[repo] = list(_scan(root, children[root], info))
+    graph.modules = _modules((f"file:{repo}:{name}", *checked) for repo in listed for name, checked in listed[repo] if checked)
+    for repo, listing in listed.items():
+        root, info = roots[repo], coverage[repo]
         technologies = set()
         last_folder = None
-        for name, checked in _scan(root, children[root], info):
+        for name, checked in listing:
             owner = f"file:{repo}:{name}"
             if owner in seen:
                 continue
@@ -660,6 +679,16 @@ def _refresh(db, ws, rebuild, asked, done):
         former_dependents.update(dependents(owner))
         graph.remove(owner)
         db.execute("DELETE FROM files WHERE id=?", (owner,))
+    if added or removed or any(CONFIG.search(owner) for owner in changed):
+        # What another file says can mean now another one: only those are read again.
+        again = {row[0] for row in db.execute("SELECT * FROM imports") if graph.meant(row[0], row[1]) != row[2]}
+        for owner in again - added.keys() - set(changed):
+            source = Path(graph.modules[owner.split(":", 2)[1]].files[owner.split(":", 2)[2]])
+            sha, raw, closed, _ = _content(source, os.lstat(source))
+            touch(owner)
+            _enter(graph, ws, owner, sha, raw, closed)
+            touch(owner)
+            former_dependents.add(owner)
     gone = any(":.atipspec/memory/" in owner for owner in removed)  # it may be the same one, with another name
     for owner, issue in unread(db).items() if gone else ():  # or as a copy that was made of it before
         if owner.startswith(f"file:{ws.config['knowledge']}:.atipspec/memory/") and UNKNOWN not in issue and not db.execute(

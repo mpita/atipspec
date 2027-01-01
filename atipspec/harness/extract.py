@@ -3,17 +3,17 @@
 from __future__ import annotations
 
 import ast
-import posixpath
 import re
 from bisect import bisect_left, insort
 from collections import ChainMap, Counter, defaultdict
+from functools import partial
 from pathlib import Path
 
 from .. import frontmatter
 from ..delivery import parse_spec
 from ..trust import digest
 from . import openapi
-from .graph import Graph
+from .graph import OUTSIDE, Graph
 from .memory import validate
 from .workspace import Workspace, decode, require
 
@@ -21,26 +21,21 @@ from .workspace import Workspace, decode, require
 DEFINITIONS = (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
 
 
-def _bound(prefix, path, node):
+def _bound(meant, node):
     """(name, node ID it stands for) for each name an import statement binds."""
     for alias in node.names:
-        parts, symbol = alias.name.split("."), ""
-        if isinstance(node, ast.ImportFrom):
-            base = list(path.parent.parts) if node.level else []
-            if node.level > 1:
-                base = base[: 1 - node.level]
-            parts = base + (node.module or alias.name).split(".")
-            symbol = "#" + alias.name if node.module else ""
-        yield alias.asname or alias.name, f"file:{prefix}:" + "/".join(parts) + ".py" + symbol
+        written = isinstance(node, ast.ImportFrom) and "." * node.level + (node.module or "") + "#"
+        yield alias.asname or alias.name, meant(f"{written or ''}{alias.name}")
 
 
-def _own(prefix, path, scope):
+def _own(meant, scope):
     """The names a scope imports for itself, not those of the functions and classes inside it. A name it also binds
     some other way, or imports from two places, is None: nothing sure. A module's own definitions stay sure."""
     names, bound, pending = {}, set(), list(ast.iter_child_nodes(scope))
     for node in pending:
         if isinstance(node, (ast.Import, ast.ImportFrom)):
-            for name, target in _bound(prefix, path, node):
+            for name, target in _bound(meant, node):
+                target = None if target.startswith(OUTSIDE) else target
                 names[name] = target if names.get(name, target) == target else None
         elif isinstance(node, DEFINITIONS):
             bound.add(node.name)
@@ -59,14 +54,18 @@ def python(graph: Graph, owner: str, path: Path, text: str, revision: str):
     tree = ast.parse(text, filename=str(path))
     prefix = owner.split(":", 2)[1]
     declared = {n.name for n in tree.body if isinstance(n, DEFINITIONS)}
-    imports = _own(prefix, path, tree)
+
+    def meant(spec):
+        return graph.meant(owner, spec)
+
+    imports = _own(meant, tree)
     found, shared = {}, set()
     # An import anywhere uses a file.
     for node in ast.walk(tree):
         if isinstance(node, (ast.Global, ast.Nonlocal)):
             shared.update(node.names)  # rebound from another scope
         if isinstance(node, (ast.Import, ast.ImportFrom)):
-            for _, target in _bound(prefix, path, node):
+            for _, target in _bound(partial(graph.meant, owner, kept=True), node):
                 graph.edge(owner, owner, target.partition("#")[0], "imports", f"ast:{node.lineno}", revision, 0.8)
 
     imports.update(dict.fromkeys(shared))
@@ -86,7 +85,7 @@ def python(graph: Graph, owner: str, path: Path, text: str, revision: str):
             found.setdefault(key, (".".join(self.names), []))[1].append(node)
             graph.edge(owner, parent, key, "defines", f"ast:{node.lineno}", revision)
             # What a function binds holds only there; a class body is left in doubt.
-            own, klass = _own(prefix, path, node), isinstance(node, ast.ClassDef)
+            own, klass = _own(meant, node), isinstance(node, ast.ClassDef)
             body = free.new_child(dict.fromkeys(own) if klass else own)
             self.free = free if klass else body
             for child in ast.iter_child_nodes(node):  # decorators and defaults are read outside the body
@@ -100,7 +99,7 @@ def python(graph: Graph, owner: str, path: Path, text: str, revision: str):
         def visit_Lambda(self, node):
             """Its parameters, or the loop variables of a comprehension, hold only inside it."""
             here, parts = self.local, getattr(node, "generators", None) or [node]
-            self.local = here.new_child({name: None for part in parts for name in _own(prefix, path, part)})
+            self.local = here.new_child({name: None for part in parts for name in _own(meant, part)})
             self.generic_visit(node)
             self.local = here
 
@@ -172,19 +171,16 @@ def javascript(graph: Graph, owner: str, path: Path, text: str, revision: str):
         graph.edge(owner, owner, owner + "#" + name, "defines", "js-pattern", revision, 0.65)
 
     def module(spec):
-        target = posixpath.normpath(posixpath.join(path.parent.as_posix(), spec))
-        if target.startswith(".."):
-            return None
-        if not Path(target).suffix:
-            target += path.suffix
-        return owner.rsplit(":", 1)[0] + ":" + target
+        target = graph.meant(owner, spec)
+        return None if target.startswith(OUTSIDE) else target
 
-    for found in re.finditer(r"""(?:from\s+|require\(\s*|import\s*)['"](\.[^'"]+)['"]""", text):
-        if target := module(found.group(1)):
-            graph.edge(owner, owner, target, "imports", f"js-pattern:{line_of(found.start())}", revision, 0.65)
+    for found in re.finditer(r"""\b(?:from|require\(|import(?:\s*+\()?)\s*+(['"])([^'"\s]+)\1""", text):
+        line = line_of(found.start())
+        if not lines[line - 1].lstrip().startswith(("//", "*", "/*")):
+            graph.edge(owner, owner, graph.meant(owner, found[2], kept=True), "imports", f"js-pattern:{line}", revision, 0.65)
     named, namespaces = {}, {}
     for clause, spec in re.findall(
-        r"""import\s((?:[^;'"\s]++|\s++(?!from\b\s*+['"]))*+)(?:\s++from\s++['"](\.[^'"]+)['"])?+""", text):
+        r"""import\s((?:[^;'"\s]++|\s++(?!from\b\s*+['"]))*+)(?:\s++from\s++['"]([^'"\s]+)['"])?+""", text):
         target = spec and module(spec)
         if not target:
             continue
@@ -199,7 +195,7 @@ def javascript(graph: Graph, owner: str, path: Path, text: str, revision: str):
             original, _, alias = item.strip().partition(" as ")
             if original.strip():
                 named[(alias or original).strip()] = target + "#" + original.strip()
-    for name, spec in re.findall(r"""(?:const|let|var)\s+([\w$]+)\s*=\s*require\(\s*['"](\.[^'"]+)['"]""", text):
+    for name, spec in re.findall(r"""(?:const|let|var)\s+([\w$]+)\s*=\s*require\(\s*['"]([^'"\s]+)['"]""", text):
         if target := module(spec):
             namespaces[name] = target
     # A name that is imported, from anywhere, is not the file's own: a local of that name is another thing.

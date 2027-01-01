@@ -16,6 +16,7 @@ from pathlib import Path, PurePosixPath
 from ..errors import AtipSpecError
 from ..trust import read_regular
 from .given import accepted, telling, waiting
+from .modules import Modules
 from .store import clean_text, get
 from .workspace import local, require
 
@@ -40,6 +41,7 @@ STRUCTURAL = {"contains", "defines"}
 # resolved static import (confidence 0.8 or more); inferred when it comes from a pattern or a call
 # resolved by name; unknown when one end does not exist in the index.
 CONFIRMED_AT = 0.8
+OUTSIDE = "external:"  # a module that is not of the project, and no file of it either
 # What is read from the file system and from code, by the thousand: the first that is left out of a drawing.
 CODE_KINDS = {"file", "test-file", "directory", "contract-document", "function", "class", "test", "const", "interface", "operation"}
 LINKS = 50_000  # links that are read for a drawing, at most: with more, it says that there can be others
@@ -69,12 +71,28 @@ class Graph:
         self.db = db
         self.fts = get(db, "fts")
         self.repeated = []  # what a file defines more than once: the first one stays
+        self.modules = {}  # of each repository: which file an import names
 
     def remove(self, owner):
         if self.fts:
             self.db.execute("DELETE FROM search WHERE rowid IN (SELECT rowid FROM nodes WHERE owner=?)", (owner,))
         self.db.execute("DELETE FROM nodes WHERE owner=?", (owner,))
         self.db.execute("DELETE FROM edges WHERE owner=?", (owner,))
+        self.db.execute("DELETE FROM imports WHERE owner=?", (owner,))
+
+    def meant(self, owner, spec, kept=False):
+        """The node that an import written in a file names. ``kept``: noted, as another file can change what it means."""
+        _, repo, path = owner.split(":", 2)
+        own = self.modules.get(repo) or Modules()
+        file, name = own.file_of(path, spec)
+        if file and not (file.startswith(OUTSIDE) and any(file in other.offers for other in self.modules.values() if other is not own)):
+            target = file if file.startswith(OUTSIDE) else f"file:{repo}:{file}" + ("#" + name if name else "")
+        else:  # nothing sure: as it is written, that is no file
+            target = own.written(path, spec)
+            target = ("unresolved:" if target.partition("#")[0] in own.files else "file:") + f"{repo}:{target}"
+        if kept:
+            self.db.execute("INSERT OR REPLACE INTO imports VALUES(?,?,?)", (owner, spec, target))
+        return target
 
     def node(self, owner, key, kind, title, *, body="", state="observed", scope="", payload=None):
         cursor = self.db.execute(
@@ -621,7 +639,8 @@ def _told(edge, missing):
     edge["verified"] = bool(edge["verified"] and not broken)
     edge["relation"], edge["inverse"] = vocabulary(edge["type"])
     edge["evidence"] = (
-        "unknown" if broken
+        "external" if edge["target"].startswith(OUTSIDE)
+        else "unknown" if broken
         else "confirmed" if (edge["confidence"] or 0) >= CONFIRMED_AT
         else "inferred"
     )
@@ -661,7 +680,8 @@ def walk(db, start: str, *, direction="out", depth=1, limit=80, relation=None, h
                 neighbor = row["target" if column == "source" else "source"]
                 if neighbor not in seen:
                     seen.add(neighbor)
-                    pending.append((neighbor, distance + 1))
+                    if not neighbor.startswith(OUTSIDE):  # to use the same library ties no two files
+                        pending.append((neighbor, distance + 1))
             if truncated:
                 break
     marks = ",".join("?" for _ in seen)
@@ -676,7 +696,7 @@ def walk(db, start: str, *, direction="out", depth=1, limit=80, relation=None, h
     return {
         "nodes": [n for n in nodes if history or n["state"] in ("current", "observed")],  # only the start can be another
         "edges": [_told(edge, missing) for edge in edges.values()],
-        "unresolved": sorted(missing),
+        "unresolved": sorted(ref for ref in missing if not ref.startswith(OUTSIDE)),
         "cycles": cycles(edges.values()),
         "truncated": truncated,
         "depth": depth,
@@ -733,8 +753,8 @@ def around(db, start: str, *, direction="both", depth=1, room=40):
         "nodes": [known.get(key) or {"id": key, "kind": "missing", "title": key, "state": "missing"} for key in drawn],
         "edges": edges,
         "total": len(through),
-        "unresolved": missing[:room],
-        "unresolved_total": len(missing),
+        "unresolved": (lost := [key for key in missing if not key.startswith(OUTSIDE)])[:room],
+        "unresolved_total": len(lost),
         "cycles": circles[:3],
         "cycles_total": len(circles),
         "truncated": more,  # there can be more than those
