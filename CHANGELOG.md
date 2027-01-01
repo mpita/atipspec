@@ -24,6 +24,8 @@ What your assistant is told:
   command does not run, and your assistant is told to do it in two: what you have to accept waits as a draft. When your assistant resolves a conflict of Git in one and that changes what you had accepted, you are asked, also when it did it in the line of the merge, and it commits after your yes. Until then what you had accepted is what counts, and what it wrote is told as a proposal, in the context, the graph, the dashboard and `atipspec verify`. To cancel that task, or to go on with the other client, is no yes: whoever goes to commit it asks you. It never commits one with the marks of a conflict. And a page that Git merges well while another file has a conflict stays merged: it went to the draft, and the merge commit left out what your teammate had written.
 - **What you accept is saved also when a teammate changed the same specification.** With a work open and their change already pulled, your yes to the next draft was told as accepted, but the page stayed as it was until `atipspec finish`, and a commit before that
   went without it. You were also told as new, or as gone, what your teammate had in force. Now you are shown what the draft changes, and your yes changes the page.
+- **What a rule forbids, no program does with a yes.** With a rule that forbids a change, a program that does not say what it writes was asked about, and a yes let it write there too. Now it does not run. And new code about who gets in, in a file that said
+  nothing of it, goes through the editor of the assistant, as it did where there was some already: a command does not show it before. In tests, builds and servers with a usual name nothing changes.
 - **Whoever reviews a change knows what is decided**, and reports what goes against it even if it works.
 
 What it checks and shows:
@@ -40,6 +42,7 @@ What it checks and shows:
 - **The Knowledge explorer no longer leaves out what was agreed.** It drew the first 40 things by their ID, so requirements, decisions and even the entity that you had chosen went. Now files and symbols are left out before knowledge, and it says how many of how many it draws.
 - **A link that somebody declared is drawn as confirmed.** What a specification or a decision declares about code, tests and other pages was dashed, as if it had been guessed. Solid is confirmed, dashed is inferred and dotted is unknown.
 - **`atipspec graph ID --relation implements` finds the code that a specification names**, and an entity that is only proposed is no longer called an unresolved reference.
+- **`atipspec status --json` counts what was asked**: under `usage.context`, the decisions that were requested, resolved and denied, how long AtipSpec took to ask, and the input tokens with and without cache when the client says them.
 - **Two dashboards can be open at once in the same browser.** Opening the second one closed the first.
 - **The source package no longer has the tests.** It is the code that `pip` and `uv` install, and nothing changes for who installs it. Among the examples of the tests there are lines that download code and run it, which AtipSpec has to recognise
   before they run, and a scanner can take them for real. They are in the repository, where those examples are no longer written as they are run: `c·url`.

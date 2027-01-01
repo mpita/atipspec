@@ -853,12 +853,13 @@ def _before(db, ws, task, files, factors, extra):
         future = extra["future"]() if callable(extra.get("future")) else {}
     elif callable(extra.get("says")):
         names, code, program, named = extra["says"]()
-        if named and not program:
-            program = named  # a familiar task name does not constrain the program it runs
+        if named and not program and any(writes.DEFINES.search(ref) for ref in [*names, *((task or {}).get("changed") or ())]):
+            program = named  # this work changed what that name runs
     unread = policy.unread_access(db, ws, [f for f in names if f not in (future or {})])
     # What is there already and nobody authorized is asked now, before anything else is written.
     guard = policy.guarded(db, ws, names, start, future)
-    if any("forbidden" in why for why in guard.values()) or (program and any(rule["level"] == "FORBIDDEN" for rule in rules)):
+    # What a rule forbids nobody can allow, so nobody is asked about a program that does not say what it writes.
+    if any("forbidden" in why for why in guard.values()) or program and any(rule["level"] == "FORBIDDEN" for rule in rules):
         return "forbidden", {}, factors
     waits = {**policy.left(task, policy.guarded(db, ws, set((task or {}).get("changed") or ()) - set(names), start), written=True), **policy.left(task, guard)}
     # A new access check can be introduced even in a file with no previous access profile.

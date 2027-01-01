@@ -33,14 +33,14 @@ Una [regla que pregunta antes](decide/approve.md#before) se basa en lo que cada 
 | Una orden que nombra sus archivos | Igual | Igual |
 | Código en la línea que no los dice | No se ejecuta. El asistente usa su editor | Igual |
 | Un programa que los decide: un generador, un formateador, `./script` | Pide permiso, para esa orden exacta, y otra vez si cambia un programa o una configuración que pueda ejecutar. Un sí le deja escribir en cualquier archivo | Igual, en su pregunta o en tu terminal |
-| Pruebas, compilaciones y servidores con su nombre habitual (`npm test`, `pytest`, `npm run build`, `make test`) | Si ejecutan código del proyecto que puede elegir qué archivos escribir, se pide permiso para la orden antes de ejecutarla. Esto incluye las precargas reconocidas de Node y Ruby. | Igual |
+| Pruebas, compilaciones y servidores con su nombre habitual (`npm test`, `pytest`, `npm run build`, `make test`) | Se ejecutan. Si alguno escribe un archivo sensible se ve al terminar, y no se escribe nada más hasta que decidas | Igual |
 | Una herramienta que no llega a los hooks, un programa que ya estaba en marcha, o tú | Se ve después, o al final | Igual |
 
-Si una regla prohíbe escribir y el programa elige sus propios destinos, se bloquea esa operación. Si la regla depende del contenido y la orden no muestra el código nuevo, usa el editor. Si ya autorizaste todos los archivos sensibles nombrados individualmente, una prueba que pueda escribirlos no requiere otro permiso por esos archivos.
+Si una regla prohíbe un cambio, un programa que no dice lo que escribe no se ejecuta: nadie podría permitirlo. El código nuevo sobre quién entra se escribe con el editor, también en un archivo que no decía nada de eso: una orden no lo enseña antes.
 
 En `usage.context`, `decisions` cuenta solicitudes, resoluciones y denegaciones registradas. Varias decisiones pueden compartir una respuesta. `mean_ms` mide desde la entrada al hook hasta la solicitud o denegación. `measured.cache_reports` cuenta los informes que desglosan la entrada con y sin caché. Los tokens de caché ya forman parte de la entrada.
 
-Restaurar un archivo no es haber preguntado antes, y por eso AtipSpec no lo presenta así. Los hooks solo pueden detener las llamadas que reciben y reconocen. Un proceso externo o una herramienta que oculte su comportamiento puede escribir fuera de ese control. Si necesitas impedir también esas escrituras, restringe los permisos del proceso en el sistema operativo.
+Restaurar un archivo no es haber preguntado antes, y por eso AtipSpec no lo presenta así. Los hooks solo pueden detener las llamadas que reciben y reconocen. Un proceso externo o una herramienta que oculte su comportamiento puede escribir fuera de ese control. Si necesitas impedir también esas escrituras, restringe los permisos del proceso en el sistema operativo. Por un programa arrancado con `node -r` o `ruby -r` no se pregunta: lo que escribe se ve al terminar.
 
 Cuando ya autorizaste ese código y el trabajo está comprobado, no se te pide aceptarlo al final: las pruebas, y las revisiones de su código y de su seguridad que hacen otros agentes, ocupan el lugar de tu mirada. AtipSpec sabe sobre qué contenido fue cada revisión, y no lo bien que se leyó. Si quieres ver tú cada cambio así antes de que termine, pon la regla con el nivel `HIGH`: entonces se acepta al final.
 

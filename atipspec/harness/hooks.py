@@ -606,22 +606,35 @@ ONLY_THERE = re.compile(rf"\s*cd\s+{FOLDER}(?:\s+2>\S+)?\s*(?:&&|;|\n)(?!.*\b(?:
 
 
 HERE = re.compile(r"\$(?:PWD\b|\{PWD\}|\(pwd\))")  # wherever the line is by then
-GOES = re.compile(rf"(?:^|&&|;|\n)\s*cd\s+{FOLDER}(?=(?:\s+2>\S+)?\s*(?:&&|;|\n|$))")
+GOES = re.compile(rf"\s*cd\s+{FOLDER}(?:\s+2>\S+)?\s*")
 
 
 def _walked(cwd, line):
-    """Where each commit of this line is made when it only goes from one folder to another, or None when that cannot be told for sure."""
-    # What is between quotes says nothing of it, unless it could be taken for a part of the line.
-    bare = re.sub(r"\d?>&\d", " ", re.sub(r"'[^']*'|\"[^\"]*\"", lambda text: "$" if re.search(r"[;&\n$`]|\bcd\b", text[0]) else " ", line))
-    goes = list(GOES.finditer(line))
-    if re.search(r"[(){}$`|]|(?<!&)&(?!&)|\b(?:if|for|while|until|case|pushd|popd|eval)\b", bare) or len(goes) != len(re.findall(r"\bcd\b", line)):
+    """Where each commit of this line may be made when it only goes from one folder to another, or None when that cannot be told for
+    sure. What follows `&&` runs only if what goes before it ends well, and nobody knows that yet: from then on it may be in either."""
+    def blank(text):  # of the same length. What is between quotes or in a comment says nothing, unless it could be taken for a part of the line
+        return ("$" if text[0][0] in "'\"#" and re.search(r"[;&\n$`]|\bcd\b", text[0]) else " ").ljust(len(text[0]))
+
+    bare = re.sub(r"'[^']*'|\"[^\"]*\"|(?<!\S)#[^\n]*|\d?>&\d", blank, line)
+    joints = [("", 0, 0), *((joint[0].strip(), *joint.span()) for joint in re.finditer(r"&&\s*|;|\n", bare)), ("", len(line), len(line))]
+    parts = [(joint, line[start:end]) for (joint, _, start), (_, end, _) in itertools.pairwise(joints)]
+    if (re.search(r"[(){}$`|]|(?<!&)&(?!&)|\b(?:if|for|while|until|case|pushd|popd|eval)\b", bare)
+            or sum(bool(GOES.fullmatch(part)) for _, part in parts) != len(re.findall(r"\bcd\b", line))):
         return None
-    at, found = Path(cwd), []
-    for step in sorted([*goes, *COMMITS.finditer(line)], key=lambda step: step.start()):
-        if step.re is COMMITS:
-            found.append(at.joinpath(*(os.path.expanduser(next(filter(None, name), "")) for name in re.findall(rf"-C\s+{FOLDER}", step[1]))))
-        elif not (at := at / os.path.expanduser(next(filter(None, step.groups()), ""))).is_dir():
-            return None
+    at, found = {(Path(cwd), True)}, []  # each folder where it may be, and whether what it did last ended well
+    for joint, part in parts[:1 + max((n for n, (_, part) in enumerate(parts) if COMMITS.search(part)), default=-1)]:
+        runs = {place for place, well in at if well or joint != "&&"}
+        at = {(place, well) for place, well in at if joint == "&&" and not well}
+        if go := GOES.fullmatch(part):
+            runs = {Path(os.path.normpath(place / os.path.expanduser(next(filter(None, go.groups()), "")))) for place in runs}
+            if not all(place.is_dir() for place in runs):
+                return None
+            at |= {(place, True) for place in runs}
+            continue
+        for commit in COMMITS.finditer(part):
+            names = [os.path.expanduser(next(filter(None, name), "")) for name in re.findall(rf"-C\s+{FOLDER}", commit[1])]
+            found += [place.joinpath(*names) for place in runs]
+        at |= {(place, well) for place in runs for well in (True, False)}
     return found
 
 

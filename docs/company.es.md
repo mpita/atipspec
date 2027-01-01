@@ -53,7 +53,7 @@ Los pasos para GitHub Actions; en cualquier otro pipeline, las mismas dos órden
 
 ```yaml
 - run: python -m pytest --junitxml .atipspec/tmp/junit.xml
-- run: pipx run atipspec==1.0.0 verify --report .atipspec/tmp/junit.xml
+- run: pipx run atipspec==1.0.1 verify --report .atipspec/tmp/junit.xml
   if: always()
 ```
 

@@ -585,17 +585,8 @@ class WhatWasWrittenForWhatTheyDoNotWant(Tenth):
 
 class AQuestionThatWaits(Tenth):
     SHOWN = f"Hace falta tu permiso.\n\n- Cambia código sensible: {SENSITIVE} (una regla de este proyecto: {SENSITIVE})\n\n{chat.asks('risk', 'es')}"
-    TEST_COMMAND = ("node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=.atipspec/tmp/junit.xml tests/cola.test.mjs "
-                 "| grep -E '^(✔|✖|ℹ (pass|fail))'; git diff --stat; ls .atipspec/drafts")
-    MEANWHILE = ("mkdir -p reports; node --check tests/cola.test.mjs; git diff --stat; ls .atipspec/drafts", "mkdir -p notes")
-
-    def test_running_tests_requires_its_own_decision(self):
-        for at in CLIENTS:
-            with self.subTest(at=at):
-                self.setUp()
-                self.stopped(at)
-                self.assertIsNotNone(self.do(self.TEST_COMMAND, lambda: self.fail("tests ran"), at=at))
-                self.assertEqual(self.authorized(), [])
+    MEANWHILE = ("node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=.atipspec/tmp/junit.xml tests/cola.test.mjs "
+                 "| grep -E '^(✔|✖|ℹ (pass|fail))'; git diff --stat; ls .atipspec/drafts", "mkdir -p notes")
 
     def stopped(self, at):
         self.begun(at, rules=[RULE], name="Cambia el saludo de la cola")

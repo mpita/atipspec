@@ -18,7 +18,7 @@ The index, the internal files under `.atipspec/state/` and `.atipspec/tmp/`, the
 A project works with several 1.x versions at once. What a later one wrote is never taken back by an earlier one. If a file uses something that your version does not know, AtipSpec stops and says so, because going on could mean going on without a rule:
 
 ```text
-AtipSpec: error: .atipspec/workspace.json: The setting future is not known here: it may be of a later AtipSpec than this one (1.0.0). If a teammate uses it, update yours: uv tool install --upgrade atipspec. If not, correct it. Nothing runs until then
+AtipSpec: error: .atipspec/workspace.json: The setting future is not known here: it may be of a later AtipSpec than this one (1.0.1). If a teammate uses it, update yours: uv tool install --upgrade atipspec. If not, correct it. Nothing runs until then
 ```
 
 On one machine, use one version: two that read files in different ways read the whole project again each time the other works.

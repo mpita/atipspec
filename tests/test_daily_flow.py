@@ -154,16 +154,12 @@ class Daily(Clients):
             self.hook("PostToolUse", session, name, **call)
         return decision.get("permissionDecisionReason") if asked else None
 
-    def run_tests(self, session="claude-1", name="claude", folder="tests", report=REPORT, *, authorize=False):
+    def run_tests(self, session="claude-1", name="claude", folder="tests", report=REPORT):
         """The agent runs the tests of the project, for real, with a JUnit report."""
         call = {"tool_name": "Bash", "tool_input": {"command": f"python3 -m pytest {folder} --junitxml {report}"},
                 "tool_use_id": self.call_id()}
         reply = self.hook("PreToolUse", session, name, **call)
-        if authorize:
-            self.assertEqual(reply["hookSpecificOutput"]["permissionDecision"], "ask")
-            self.assertIn("pytest", reply["hookSpecificOutput"]["permissionDecisionReason"])
-        else:
-            self.assertNotIn("permissionDecision", str(reply))
+        self.assertNotIn("permissionDecision", str(reply))
         done = subprocess.run([sys.executable, "-B", "-P", "-m", "tests.junit_runner", str(self.root / folder), str(self.root / report)],
                               cwd=self.root, env={**os.environ, "PYTHONPATH": str(ROOT)}, capture_output=True, text=True)
         self.assertTrue((self.root / report).is_file(), done.stderr)
