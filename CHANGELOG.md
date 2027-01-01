@@ -21,7 +21,7 @@ What your assistant is told:
 - **`atipspec workspace remember` no longer changes a rule in force without asking you.** Run by the assistant, it rewrote, retired or replaced a constraint, and you were asked only when it was already changed. Now it is told to use its editor, and you are
   asked before. A script that does not say what it writes is still seen only when it ends.
 - **A specification is not committed before you accept it.** When a command wrote one and committed it at once you were asked, but until you answered it counted as the accepted one, as if Git had brought it, and it stayed there if you said no. Now that
-  command does not run, and your assistant is told to do it in two: what you have to accept waits as a draft. And a page that Git merges well while another file has a conflict stays merged: it went to the draft, and the merge commit left out what your teammate had written.
+  command does not run, and your assistant is told to do it in two: what you have to accept waits as a draft. When your assistant resolves a conflict of Git in one and that changes what you had accepted, you are asked, also when it did it in the line of the merge, and it commits after your yes. It never commits one with the marks of a conflict. And a page that Git merges well while another file has a conflict stays merged: it went to the draft, and the merge commit left out what your teammate had written.
 - **Whoever reviews a change knows what is decided**, and reports what goes against it even if it works.
 
 What it checks and shows:

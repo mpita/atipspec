@@ -108,21 +108,6 @@ class APageThatACommandCommits(Committed):
             with self.subTest(line):
                 self.assertNotIn(NOT_YET, str(self.hook("PreToolUse", *CLAUDE, tool_name="Bash", tool_input={"command": line}, tool_use_id=self.call_id())))
 
-    def test_one_that_resolves_a_conflict_of_the_page_runs(self):
-        """What it writes is of both sides, and its commit ends the merge."""
-        for at in CLIENTS:
-            with self.subTest(at[1]):
-                self.begin(at)
-                for branch, page in (("theirs", WHOLE), ("main", BEFORE + "- AC-009: another thing\n")):
-                    self.git("switch", "-q", *(["-c"] if branch == "theirs" else []), branch)
-                    self.write(PAGE, page)
-                    self.git("commit", "-qam", branch)
-                subprocess.run(["git", "-c", "user.name=a", "-c", "user.email=a@example.com", "merge", "theirs"], cwd=self.root, capture_output=True)
-                self.assertIn("<<<<<<<", self.there())
-                both = WHOLE + "- AC-009: another thing\n"
-                self.one(writes(both) + "git add -A && git commit -qm merge", (PAGE, both), "add -A", "commit -qm merge")
-                self.assertEqual((self.there(), self.last(), (self.root / DRAFT).exists()), (both, both, False))
-
     def test_in_two_lines_what_they_accepted_is_what_is_committed(self):
         for at in CLIENTS:
             with self.subTest(at[1]):
@@ -143,6 +128,277 @@ class APageThatACommandCommits(Committed):
         for line in (writes(path=f"api/{PAGE}") + f"cd api && {SAVE}", f"cd api && {writes()}{SAVE}"):
             with self.subTest(line):
                 self.assertIn("espera en api/.atipspec/drafts/queue.md", str(self.hook("PreToolUse", *CLAUDE, tool_name="Bash", tool_input={"command": line}, tool_use_id=self.call_id())))
+
+
+class AConflictInThePage(Committed):
+    """What resolves it is of both sides and of who writes it. It stays in the page, as Git needs one without marks, and the assistant
+    commits it after their yes, in whatever line it was written."""
+
+    MINE = BEFORE + "- AC-009: another thing\n"
+    BOTH = MINE + NEW
+    WAITS = "resuelve un conflicto de Git y nadie lo ha aceptado todavía"
+    SAVE = "git add -A && git commit -qm merge"
+
+    def sides(self, at):
+        self.begin(at)
+        for branch, page in (("theirs", WHOLE), ("main", self.MINE)):
+            self.git("switch", "-q", *(["-c"] if branch == "theirs" else []), branch)
+            self.write(PAGE, page)
+            self.git("commit", "-qam", branch)
+
+    def brings(self, *command):
+        done = subprocess.run(["git", "-c", "user.name=a", "-c", "user.email=a@example.com", *command], cwd=self.root, capture_output=True)
+        self.assertEqual(done.returncode, 1, done.stderr)
+        self.assertIn("<<<<<<<", self.there())
+
+    def resolve(self, how, at, page=None, command=("merge", "theirs")):
+        page = page or self.BOTH
+        if how == "in the line of the merge":
+            def act():
+                self.brings(*command)
+                self.write(PAGE, page)
+            line = f"git {' '.join(command)}; python3 tools/spec.py"
+            if self.do(line, act, at=at) is not None:  # a merge is asked: in Codex, they answer in their terminal
+                if at == CODEX:
+                    self.assertEqual(self.cli_as(("approve", self.key(CODEX[0])), person=True)[0], 0)
+                self.do(line, act, at=at, yes=at == CLAUDE)
+            return
+        self.brings(*command)
+        if how == "with the editor":
+            self.do(f"cat {PAGE}", at=at)
+            self.assertIsNone(self.edit(PAGE, page, *at))
+        elif how == "and added":
+            self.one("python3 tools/spec.py && git add -A", (PAGE, page), "add -A", at=at)
+        else:
+            self.one("python3 tools/spec.py", (PAGE, page), at=at)
+
+    def commits(self, at, line=SAVE):
+        """Whether the line runs, and what stops it."""
+        return self.do(line, self.steps("add -A", "commit -q --allow-empty -m merge"), at=at)
+
+    def test_it_waits_and_their_yes_ends_it(self):
+        for at in CLIENTS:
+            for how in ("in another line", "and added", "in the line of the merge", "with the editor"):
+                with self.subTest(how, client=at[1]):
+                    self.sides(at)
+                    self.resolve(how, at)
+                    self.assertEqual((self.there(), self.last(), (self.root / DRAFT).exists()), (self.BOTH, self.MINE, False))
+                    for line in (self.SAVE, "git commit --no-edit", "git merge --continue", f"git add {PAGE}; git -c core.editor=true commit -am all", "git add -A && git \\\n commit -m x",
+                                 'git add -A && git -C "$(pwd)" commit -qm x', 'git add -A && git -c user.name="$(whoami)" commit -qm x'):
+                        self.assertIn(self.WAITS, self.commits(at, line) or "it ran")
+                    self.assertEqual(self.ends(PROPOSAL, at), "")
+                    self.assertIn("They accepted it", self.says("sí", at))
+                    self.assertIsNone(self.commits(at))
+                    self.assertEqual((self.last(), self.git("status", "--porcelain", "--", PAGE)), (self.BOTH, ""))
+
+    def test_the_assistant_is_told_and_does_not_end_without_asking(self):
+        for how in ("in another line", "in the line of the merge"):
+            with self.subTest(how):
+                self.sides(CLAUDE)
+                self.resolve(how, CLAUDE)
+                self.assertIn("What resolves the conflict of Git in .atipspec/specs/queue.md waits for their yes too. Tell them what it leaves out of either side", self.after)
+                self.assertIn("falta enseñar algo", str(self.stop("He juntado las dos partes.", CLAUDE)))
+
+    def test_a_no_commits_nothing(self):
+        for at in CLIENTS:
+            with self.subTest(at[1]):
+                self.sides(at)
+                self.resolve("in another line", at)
+                self.assertEqual(self.ends(PROPOSAL, at), "")
+                self.says("no, déjalo", at)
+                self.assertIn(self.WAITS, self.commits(at) or "it ran")
+                self.one("python3 tools/spec.py", (PAGE, self.MINE), at=at)  # and what they had here needs no yes
+                self.assertIsNone(self.commits(at))
+                self.assertEqual(self.last(), self.MINE)
+
+    def test_to_take_the_other_side_leaves_out_what_was_accepted_here(self):
+        for at in CLIENTS:
+            for how in ("in another line", "and added"):
+                with self.subTest(how, client=at[1]):
+                    self.sides(at)
+                    self.resolve(how, at, WHOLE)
+                    self.assertIn(self.WAITS, self.commits(at) or "it ran")
+        self.sides(CLAUDE)
+        self.brings("merge", "theirs")
+        line = f"git checkout --theirs {PAGE}"  # it is asked, as it cannot be undone, and that says nothing of what the page asks for
+        self.assertIn("imposible de deshacer", self.do(line, self.steps(line.removeprefix("git ")), yes=True))
+        self.assertIsNotNone(self.commits(CLAUDE))
+
+    def test_a_line_that_ended_badly_wrote_it_all_the_same(self):
+        """Claude Code does not say that it ended: what the next one finds is of that one."""
+        self.sides(CLAUDE)
+        self.brings("merge", "theirs")
+        self.hook("PreToolUse", *CLAUDE, tool_name="Bash", tool_input={"command": f"{writes(self.BOTH)}grep -n '<<<' {PAGE}"}, tool_use_id=self.call_id())
+        self.write(PAGE, self.BOTH)
+        self.assertIn(self.WAITS, self.commits(CLAUDE) or "it ran")
+
+    def test_what_hides_the_commit_never_takes_the_marks(self):
+        """An alias or a script says nothing of what it does. What they accept is asked all the same, and nobody finds marks in Git."""
+        for at in CLIENTS:
+            with self.subTest(at[1]):
+                self.sides(at)
+                self.resolve("in the line of the merge", at)
+                self.commits(at, "make save")
+                self.assertEqual(self.last(), self.BOTH)
+                self.assertIn("falta enseñar algo", str(self.stop("He juntado las dos partes.", at)))
+
+    def test_to_give_it_up_leaves_nothing_waiting(self):
+        self.sides(CLAUDE)
+        self.resolve("in another line", CLAUDE)
+        line = "git merge --abort"
+        if self.do(line, self.steps("merge --abort")) is not None:
+            self.do(line, self.steps("merge --abort"), yes=True)
+        self.assertEqual((self.there(), (self.root / DRAFT).exists()), (self.MINE, False))
+        self.assertIsNone(self.commits(CLAUDE))
+
+    def test_what_a_person_resolves_is_theirs(self):
+        for at in CLIENTS:
+            with self.subTest(at[1]):
+                self.sides(at)
+                self.do("git status", at=at)
+                self.brings("merge", "theirs")
+                self.write(PAGE, self.BOTH)  # in their editor, and no action of the assistant was running
+                self.assertIsNone(self.commits(at))
+                self.assertEqual(self.last(), self.BOTH)
+
+    def test_what_was_resolved_already_is_a_page_as_any_other(self):
+        """By a person, or with their yes: what the assistant writes in it after that is a draft, and takes the place of nothing."""
+        for at in CLIENTS:
+            for who in ("a person", "their yes"):
+                with self.subTest(who, client=at[1]):
+                    self.sides(at)
+                    if who == "a person":
+                        self.do("git status", at=at)
+                        self.brings("merge", "theirs")
+                        self.write(PAGE, self.BOTH)
+                    else:
+                        self.resolve("and added", at)
+                        self.assertEqual(self.ends(PROPOSAL, at), "")
+                        self.says("sí", at)
+                    self.one("python3 tools/spec.py && git add -A", (PAGE, self.BOTH + "- AC-010: one more\n"), "add -A", at=at)
+                    self.assertEqual((self.there(), self.read(DRAFT)), (self.BOTH, self.BOTH + "- AC-010: one more\n"))
+                    self.assertIsNone(self.commits(at))
+                    self.assertEqual(self.last(), self.BOTH)
+
+    def test_another_resolution_before_their_yes_is_the_one_that_waits(self):
+        self.sides(CLAUDE)
+        self.resolve("and added", CLAUDE, WHOLE)
+        self.one("python3 tools/spec.py", (PAGE, self.BOTH))
+        self.assertEqual((self.there(), (self.root / DRAFT).exists()), (self.BOTH, False))
+        self.assertIn(self.WAITS, self.commits(CLAUDE) or "it ran")
+        self.assertEqual(self.ends(PROPOSAL), "")
+        self.says("sí")
+        self.assertIsNone(self.commits(CLAUDE))
+        self.assertEqual(self.last(), self.BOTH)
+
+    def test_it_is_not_written_and_committed_in_one_line(self):
+        for at in CLIENTS:
+            for ends in (self.SAVE, "git add -A && GIT_EDITOR=true git merge --continue", "git add -A; git -c user.name='Ana Ruiz' commit -qm x"):
+                with self.subTest(ends, client=at[1]):
+                    self.sides(at)
+                    self.brings("merge", "theirs")
+                    self.assertIn("no se escribe y se confirma en Git en la misma orden. Escríbelo, enséñalo", self.do(writes(self.BOTH) + ends, at=at) or "it ran")
+
+    def test_to_write_it_twice_changes_nothing(self):
+        """The same change is looked at when its action ends and before the next one: it went back to the first version, and nobody was asked."""
+        for at in CLIENTS:
+            for how in ("the editor", "two lines that name it"):
+                with self.subTest(how, client=at[1]):
+                    self.sides(at)
+                    self.brings("merge", "theirs")
+                    for page in (WHOLE, self.BOTH):
+                        if how == "the editor":
+                            self.do(f"cat {PAGE}", at=at)
+                            self.assertIsNone(self.edit(PAGE, page, *at))
+                        else:
+                            self.one(writes(page), (PAGE, page), at=at)
+                    self.assertIn(self.WAITS, self.commits(at) or "it ran")
+                    self.assertEqual((self.there(), (self.root / DRAFT).exists()), (self.BOTH, False))
+                    self.assertEqual(self.ends(PROPOSAL, at), "")
+                    self.says("sí", at)
+                    self.assertIsNone(self.commits(at))
+                    self.assertEqual(self.last(), self.BOTH)
+
+    def test_one_that_is_resolved_in_its_draft_is_not_committed_with_the_marks(self):
+        for at in CLIENTS:
+            for added in (False, True):
+                with self.subTest(at[1], added=added):
+                    self.sides(at)
+                    self.brings("merge", "theirs")
+                    self.assertIsNone(self.draft(self.BOTH, at))
+                    self.assertIn("no se hace el commit con sus marcas", self.commits(at) or "it ran")
+                    if added:
+                        self.assertIsNone(self.do("git add -A", self.steps("add -A"), at=at))
+                    said = [line for line in self.ends(PROPOSAL, at).splitlines() if line.startswith("- ")]
+                    self.assertEqual(self.ends("\n".join([*said, PROPOSAL]), at) if said else "", "")
+                    self.assertIn("They accepted it", self.says("sí", at))
+                    self.assertEqual(self.there(), self.BOTH)
+                    self.assertIsNone(self.do("git commit --no-edit", self.steps(*([] if added else ["add -A"]), "commit -qm merge"), at=at))
+                    self.assertEqual(self.last(), self.BOTH)
+
+    def test_marks_inside_a_block_of_code_are_marks_if_git_says_it(self):
+        self.sides(CLAUDE)
+        for branch, said in (("theirs", "2"), ("main", "3")):
+            self.git("switch", "-q", branch)
+            self.write(PAGE, BEFORE + f"\n```\nx = {said}\n```\n")
+            self.git("commit", "-qam", "code")
+        self.brings("merge", "theirs")
+        self.assertIn("no se hace el commit con sus marcas", self.commits(CLAUDE) or "it ran")
+
+    def test_in_a_rebase_what_was_here_is_of_the_other_side(self):
+        self.sides(CLAUDE)
+        self.resolve("and added", CLAUDE, WHOLE, command=("rebase", "theirs"))
+        self.assertIn("as the other side has it. Tell them what they had accepted here and stays out.", self.after)
+
+    def test_it_waits_also_when_git_forgot_the_conflict(self):
+        self.sides(CLAUDE)
+        self.resolve("and added", CLAUDE)
+        self.one("git reset -q", "reset -q")
+        self.assertIn(self.WAITS, self.commits(CLAUDE) or "it ran")
+
+    def test_another_session_is_told_where_it_is_asked(self):
+        self.sides(CLAUDE)
+        self.resolve("in another line", CLAUDE)
+        other = ("claude-2", "claude")
+        self.hook("SessionStart", *other, source="startup")
+        self.says("Haz el commit", other)
+        said = self.commits(other) or "it ran"
+        self.assertIn("Síguelo para preguntarlo: atipspec resume", said)
+        self.assertIn(said.split("atipspec resume ")[1][:12], self.key(CLAUDE[0]))
+
+    def test_what_stays_as_it_was_here_says_that_the_other_side_is_out(self):
+        self.sides(CLAUDE)
+        self.resolve("and added", CLAUDE, self.MINE)
+        self.assertIn("You left .atipspec/specs/queue.md as it was here. Tell them what of the other side stays out.", self.after)
+        self.assertIsNone(self.do("git commit -qm merge", self.steps("commit -q --allow-empty -m merge")))
+
+    def test_it_stops_nothing_else(self):
+        """To read, to add, to talk of a commit, and to commit in another repository."""
+        self.sides(CLAUDE)
+        (self.root / "api").mkdir()
+        git_in(self.root / "api", "init", "-qb", "main")
+        self.ws = self.ws.register("api", "api", [], [], False, False)
+        self.command("index")
+        self.resolve("in another line", CLAUDE)
+        for line in ("git log --grep=commit -3", "git log --abbrev-commit -5", "grep -rn 'commit' docs", f"git add {PAGE}", "git show HEAD:docs/commit.md", "cd api && git add -A && git commit -qm api",
+                     "git -C api commit -qam api", "(cd api; git commit -qam api)",
+                     "cd api 2>/dev/null; git add -A; git commit -qm a"):
+            with self.subTest(line):
+                self.assertNotIn(self.WAITS, self.do(line) or "")
+        for line in (f"cd {self.root} && git commit -qam all", "(cd api && ls) && git commit -qam all", "cd api && ls && cd .. && git commit -qam all", "git -C api status && git commit -qam 'cd api works'",
+                     f"(cd api && git commit -qm a)\n(cd {self.root} && git commit -qm b)", f"cd {self.root} 2>/dev/null; git commit -qm b", f"{{ cd {self.root} && git commit -qm b; }}",
+                     f"if cd {self.root}; then git commit -qm b; fi"):
+            with self.subTest(line):
+                self.assertIn(self.WAITS, self.do(line) or "it ran")
+
+    def test_after_the_merge_a_change_is_a_draft_again(self):
+        self.sides(CLAUDE)
+        self.resolve("and added", CLAUDE)
+        self.assertEqual(self.ends(PROPOSAL), "")
+        self.says("sí")
+        self.assertIsNone(self.commits(CLAUDE))
+        self.one("python3 tools/spec.py", (PAGE, self.BOTH + "- AC-010: one more\n"))
+        self.assertEqual((self.there(), self.read(DRAFT)), (self.BOTH, self.BOTH + "- AC-010: one more\n"))
 
 
 class WhatGitBrings(Committed):
@@ -354,17 +610,6 @@ class WhatGitBrings(Committed):
                     self.assertEqual((self.there(), self.read(DRAFT)), (there, there + more))
                     self.steps(("queue.py", "TURN = 3\n"), "add -A", "commit -q --no-edit")()
                     self.assertEqual(self.last(), there)
-
-    def test_a_resolution_written_in_the_merge_command_keeps_both_sides_pending(self):
-        self.both()
-        self.steps("switch -q theirs", (PAGE, WHOLE.replace("in order.", "their order.")),
-                   "commit -qam conflict", "switch -q main")()
-        self.halts("merge", "theirs", then=((PAGE, self.BOTH), "add -A"))
-        self.assertEqual(self.read(DRAFT), self.BOTH)
-        self.assertIn("<<<<<<<", self.there())
-        self.assertIn("their order.", self.there())
-        self.assertIn("in order of arrival.", self.there())
-        self.assertTrue(self.git("ls-files", "-u", "--", PAGE).strip())
 
     def test_an_accepted_new_page_survives_an_unrelated_merge(self):
         self.begin()

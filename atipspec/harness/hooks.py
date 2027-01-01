@@ -597,17 +597,41 @@ OWN = "written here:"
 SCRIPT = re.compile(r"\s*(?:(?:(?:ba|da|z)?sh|python3?|node|ruby|perl) +|(?=\S*/))([\w./~][\w./~-]*)(?: +[\w./=:,@%+-]+)*\s*")
 
 
+# A line that commits, or that ends what Git left half way.
+COMMITS = re.compile(r"""\bgit((?:\s+(?:-[cC]\s+(?:'[^']*'|"[^"]*"|[^\s'"])+|--?[a-z][\w-]*(?:=\S+)?))*)\s+(?:commit(?![-\w])|(?:merge|rebase|cherry-pick|revert|am)\s[^\n;&|]*--(?:cont\w*|resolved)\b)""")
+FOLDER = r"""(?:'([^']*)'|"([^"$`]*)"|([^\s'"$`;&|()]+))"""
+ONLY_THERE = re.compile(rf"\s*cd\s+{FOLDER}(?:\s+2>\S+)?\s*(?:&&|;|\n)(?!.*\b(?:cd|pushd|popd)\b)(?!.*\s-C\b)", re.DOTALL)
+
+
+def _commits_in(cwd, line):
+    """The repositories of Git in which this line may commit, or an empty set when it does not. It is the folder that it goes to before
+    anything else, or the one that each commit names. In any other case, where it runs and every folder that it names: in a doubt it waits."""
+    line = writes.DOCUMENT.sub(" ", line.replace("\\\n", " ")).strip()
+    if not (commits := list(COMMITS.finditer(line))):
+        return set()
+    if re.fullmatch(r"\([^()]*\)", line):
+        line = line[1:-1]
+    named = [[next(filter(None, name), "") for name in re.findall(rf"-C\s+{FOLDER}", told[1])] for told in commits]
+    if one := ONLY_THERE.match(line):
+        folders = [next(filter(None, one.groups()), "")]
+    elif all(len(names) == 1 for names in named) and not re.search(r"\b(?:cd|pushd|popd)\b", line):
+        folders = [names[0] for names in named]
+    else:
+        folders = [".", *(next(filter(None, name), "") for name in re.findall(rf"(?:\bcd|\bpushd|\s-C)\s+{FOLDER}", line))]
+    there = [folder for name in folders if (folder := Path(cwd) / os.path.expanduser(name)).is_dir()] or [Path(cwd)]
+    return {git(folder, "rev-parse", "--show-toplevel").stdout for folder in there}
+
+
 def _commits_page(ws, cwd, line):
     """The specification that this line writes and commits at once, or None. Git would have it before a person accepts it, and from
     then on nothing could tell it from what somebody brought: a branch, a merge, a teammate. In two lines, what they had accepted is
-    back in its place when it is committed. One with a conflict of Git is of both sides, and that commit ends the merge."""
-    if "commit" not in line or "specs" not in line or not any(
-            (told := re.search(r"\bgit\b", command)) and re.search(r"\bcommit\b", command[told.end():]) for command in re.split(r"[\n;&|]+", writes.DOCUMENT.sub(" ", line))):
+    back in its place when it is committed. What resolves a conflict of Git in it is no different."""
+    if "specs" not in line or not COMMITS.search(writes.DOCUMENT.sub(" ", line.replace("\\\n", " "))):
         return None
     said = writes.said(line)  # where a `cd` leaves it in doubt between two folders, both are there: it is the deepest one
     if re.search(r"(?<!git )\bmv\b", line) and any("specs/" not in name for name in said.trees):  # the draft, or a file of its own, that takes the place of the page
         said.trees.clear()
-    return max((ref for ref in _places(ws, cwd, sorted(said.files - said.trees))[0] if SPEC.fullmatch(ref) and not clashes(ws, ref)),
+    return max((ref for ref in _places(ws, cwd, sorted(said.files - said.trees))[0] if SPEC.fullmatch(ref)),
                key=lambda ref: len(ws.repos[ref.split(":")[1]]["path"]), default=None)
 
 
@@ -690,6 +714,8 @@ def _action(ws, name, tool, args, cwd, session, ended=False, alone=lambda: False
     if tool in SHELLS and not ended and (spec := _commits_page(ws, cwd, str(command_of(args)))):
         folder = ws.repos[spec.split(":")[1]]["path"]
         draft = f"{folder}/" * (folder != ".") + f".atipspec/drafts/{spec.rpartition('/')[2]}"
+        if clashes(ws, spec):
+            raise Refused("What resolves a conflict of Git in a specification is not written and committed in one line. Write it, show it, and commit in another one after their yes.")
         raise Refused(f"A specification is not written and committed in one line. Write it in one and commit in the next: what nobody has to accept stays, and the "
                       f"rest waits in {draft} for their yes.")
     known = ()
@@ -884,6 +910,7 @@ def _forward(ws, name, event, payload):
             options["says"] = lambda: _says(ws, cwd, line)
             options.setdefault("command", bounded_command(line, LONGEST_COMMAND))
         if line and asked is None and effect.writes:
+            options["commits"] = _commits_in(cwd / str(args.get("workdir") or ""), line)
             options.update(mentions=_mentioned(ws, cwd, line), rewrites=bool(WRITING.search(line)),
                            aside=_aside(ws.root, command_of(_said_scratch(args, _own_scratch(ws, payload), payload.get("scratchpad_dir"), ws.root))))
     elif event == "PostModelRequest":

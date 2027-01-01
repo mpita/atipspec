@@ -41,6 +41,18 @@ LINES = [(re.compile(pattern), its) for pattern, its in (
         "pt": r"\1 é de outra tarefa sem terminar (\3). Continue com ela: atipspec resume \2. Ou peça que a pausem ou cancelem."}),
     (r"Covers: this exact command only; it does not declare the files it writes \(files already in the task: (.+)\)", {
         "es": r"Abarca: solo esta orden exacta; no dice qué archivos escribe (ya son de la tarea: \1)", "pt": r"Abrange: só esta ordem exata; não diz quais arquivos escreve (já são da tarefa: \1)"}),
+    (r"(.+?) resolves a conflict of Git and nobody accepted it yet\. Show it, with what it leaves out of either side, and commit after their yes\.", {
+        "es": r"\1 resuelve un conflicto de Git y nadie lo ha aceptado todavía. Enséñalo, con lo que deja fuera de cada parte, y haz el commit después de su sí.",
+        "pt": r"\1 resolve um conflito do Git e ninguém o aceitou ainda. Mostre-o, com o que deixa de fora de cada parte, e faça o commit depois do sim."}),
+    (r"(.+?) resolves a conflict of Git, nobody accepted it yet, and the work it is of is (\w+)\. Go on in it to ask: atipspec resume \w+\. Commit after their yes\.", {
+        "es": r"\1 resuelve un conflicto de Git, nadie lo ha aceptado todavía y es del trabajo \2. Síguelo para preguntarlo: atipspec resume \2. Haz el commit después de su sí.",
+        "pt": r"\1 resolve um conflito do Git, ninguém o aceitou ainda e é do trabalho \2. Continue nele para perguntar: atipspec resume \2. Faça o commit depois do sim."}),
+    (r"(.+?) has a conflict of Git, and it is not committed with its marks\. Resolve it, show it, and commit after their yes\.", {
+        "es": r"\1 tiene un conflicto de Git y no se hace el commit con sus marcas. Resuélvelo, enséñalo y haz el commit después de su sí.",
+        "pt": r"\1 tem um conflito do Git e não se faz o commit com as suas marcas. Resolva-o, mostre-o e faça o commit depois do sim."}),
+    (r"What resolves a conflict of Git in a specification is not written and committed in one line\. Write it, show it, and commit in another one after their yes\.", {
+        "es": "Lo que resuelve un conflicto de Git en una especificación no se escribe y se confirma en Git en la misma orden. Escríbelo, enséñalo y haz el commit en otra después de su sí.",
+        "pt": "O que resolve um conflito do Git em uma especificação não é escrito e salvo no Git na mesma linha. Escreva-o, mostre-o e faça o commit em outra depois do sim."}),
     (r"A specification is not written and committed in one line\. Write it in one and commit in the next: what nobody has to accept stays, and the rest waits in (\S+) for their yes\.", {
         "es": r"Una especificación no se escribe y se confirma en Git en la misma orden. Escríbela en una y haz el commit en la siguiente: lo que nadie tiene que aceptar se queda, y lo demás espera en \1 a que digan que sí.",
         "pt": r"Uma especificação não é escrita e salva no Git na mesma linha. Escreva-a em uma e faça o commit na seguinte: o que ninguém precisa aceitar fica, e o resto espera em \1 até dizerem que sim."}),

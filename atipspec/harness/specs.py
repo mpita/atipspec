@@ -363,6 +363,8 @@ def save(ws, task, *, ending=False, said=False):
     agreed, open_, saved = _own(task)[1], pending(task), []
     for ref in sorted(_own(task)[0]):
         now, held = shape(ws, ref), _under(ws, ref)
+        if agreed.get(ref) and ref not in open_:
+            drafts.settled(ws, ref)
         if agreed.get(ref) and agreed[ref] == _wants(held, now) or ending and ref not in open_:
             was = drafts.aside(ws, ref, "before") if ref.split(":", 2)[2] in drafts.held(ws.repository(ref.split(":")[1])) else None
             if agreed.get(ref) and now.get("problems"):
@@ -432,6 +434,11 @@ def pending(task):
     agreed = task.get("specified") or {}
     asked = {**(task.get("specs") or {}), **{ref: mark for ref, (mark, _) in (task.get("beside") or {}).items()}}
     return [ref for ref, mark in asked.items() if agreed.get(ref) != mark]
+
+
+def agreed_as_it_is(ws, task, ref):
+    """Whether a person accepted in this work what the specification says now."""
+    return (task.get("specified") or {}).get(ref) == _mark(shape(ws, ref))
 
 
 def waits(task):

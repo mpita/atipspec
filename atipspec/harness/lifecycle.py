@@ -19,6 +19,7 @@ from uuid import uuid4
 
 from .. import __version__
 from ..errors import AtipSpecError
+from ..gitrepo import git
 from ..legacy import LegacyConfigUnreadable, LegacyTrustRequired
 from ..trust import canonical, date_time, digest, read_regular, timestamp
 from . import access, approvals, chat, drafts, given, naming, policy, specs, tracking, words, writes
@@ -2428,6 +2429,44 @@ def _rule_asks(db, provider, session, extra, key, short):
 RESPONSE = ("pre_action", "post_action", "turn.completed", "turn.interrupted")
 
 
+HALF_MERGED = "{0} resolves a conflict of Git and nobody accepted it yet. Show it, with what it leaves out of either side, and commit after their yes."
+OF_OTHERS = "{0} resolves a conflict of Git, nobody accepted it yet, and the work it is of is {1}. Go on in it to ask: atipspec resume {1}. Commit after their yes."
+MARKED = "{0} has a conflict of Git, and it is not committed with its marks. Resolve it, show it, and commit after their yes."
+
+
+def _half_merged(db, ws, task, where):
+    """Why a commit in one of these repositories waits: a specification has the marks of a conflict, or what the assistant wrote to resolve
+    it and nobody accepted. ``task``: that of this session, that may have written it in a line whose end nobody told. Or None."""
+    def here(ref):
+        return git(ws.repository(ref.split(":")[1]), "rev-parse", "--show-toplevel").stdout in where
+
+    lang = get(db, SPEAKS, "en")
+    if ref := next(filter(here, drafts.marked(ws)), None):
+        return words.say(MARKED, lang, ref.split(":", 2)[2])
+    if not (waits := [ref for ref in drafts.recorded(ws) if here(ref)]):
+        return None
+    if task and task.get("execution"):
+        specs.follow(db, ws, task, started(ws, task, db), tracking.footprint(db))
+    for work in [*([task] if task else []), *(other for other in tracking.open_tasks(db, limit=50) if not task or other["id"] != task["id"])]:
+        its = task is not None and work["id"] == task["id"]
+        for ref in waits:
+            if ref in specs.pending(work) or not its and ref in work["files"] and not specs.agreed_as_it_is(ws, work, ref):
+                return words.say(HALF_MERGED, lang, ref.split(":", 2)[2]) if its else words.say(OF_OTHERS, lang, ref.split(":", 2)[2], work["id"][:12])
+    return None
+
+
+def _wrote(db, ws, name, session, goal, pages, extra):
+    """A line made Git stop and resolved it in these pages, so its work waits for that and answers for no file. What it wrote has to
+    be accepted all the same: it is followed and asked as if it had been written alone. Returns what is told of it."""
+    how = {**{key: its for key, its in extra.items() if key in ("turn", "author", "said_in", "client_turn")}, "tool": "Write", "matches": True,
+           "request": f"{extra.get('request')}:pages"}
+    for stage in ("pre_action", "post_action"):
+        result = _dispatch(db, ws, name, session, stage, goal, sorted(pages), "edit", [], how)
+        if result["blocked"]:
+            return ""
+    return result.get("text") or ""
+
+
 def _dispatch(db, ws, provider, session, stage, goal, files, action, factors, extra):
     # A read before the end of a command says nothing of it. Its end, any change and the end of the response do.
     left_running = (db, ws, provider, session, extra.get("request"), action != "inspect", factors, True)
@@ -2489,6 +2528,8 @@ def _dispatch(db, ws, provider, session, stage, goal, files, action, factors, ex
         task = task or taken
         if stage == "post_action" and extra.get("request"):
             _answered_as_it_ended(db, provider, session, extra)
+        if stage == "pre_action" and extra.get("commits") and (why := _half_merged(db, ws, task, extra["commits"])):
+            return _response(task, reason=why)
         result = _act(db, ws, provider, session, task, stage, files, action, factors, extra)
         if confirmed and not result["blocked"]:
             result["text"] = confirmed + "\n" + result["text"]
@@ -2670,6 +2711,18 @@ def _handle(db, ws, name, session, stage, goal, files, action, factors, key, rea
                 return previous
         with tracking.scope(current) if current and stage != "turn.started" else event_scope():
             result = _dispatch(db, ws, name, session, stage, goal, files, action, factors, extra)
+        if stage == "post_action" and told and (action != "inspect" or extra.get("writes")) and any(found := drafts.resolving(ws)):
+            solved, ours = found
+            its = tracking.session_task(db, name, session) or {}
+            if solved and (its.get("status") != "in_progress" or not {*solved} <= {*(its.get("changed") or ())}):
+                result["text"] = (result.get("text") or "") + _wrote(db, ws, name, session, goal, solved, extra)
+            if solved:
+                result["text"] = (result.get("text") or "") + (
+                    f"\nWhat resolves the conflict of Git in {', '.join(ref.split(':', 2)[2] for ref in solved)} waits for their yes too. Tell them what it leaves out of "
+                    "either side, if anything. After their yes, and not before: git add it, and in another line commit or go on with what Git left half way.")
+            for ref in ours:
+                result["text"] = (result.get("text") or "") + f"\nYou left {ref.split(':', 2)[2]} as " + (
+                    "the other side has it. Tell them what they had accepted here and stays out." if drafts.rebasing(ws, ref) else "it was here. Tell them what of the other side stays out.")
         if aside and stage not in ("pre_action", "post_action"):
             put(db, MOVED, [*get(db, MOVED, []), *aside])  # it is told with the next thing that happens
         elif stage in ("pre_action", "post_action", "turn.started") and (before := get(db, MOVED, [])) and told:

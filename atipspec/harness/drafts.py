@@ -22,6 +22,7 @@ DRAFT = re.compile(rf"{re.escape(FOLDER)}/([^/]+\.md)")
 KEPT = ".atipspec/state/pages"  # what each specification said before the action that runs
 RUNNING = f"{KEPT}/running.json"  # the ones that were named by the actions of a response that is not over
 HEADS = f"{KEPT}/heads.json"  # what Git was bringing in each repository before the action that runs
+RESOLVED = f"{KEPT}/resolved.json"  # the ones with a conflict of Git that the assistant resolved, as it left each one
 
 
 def page(name, root=None):
@@ -110,6 +111,8 @@ def accept(ws, ref):
     if (copy := local(ws.root, f"{KEPT}/{repo}/{name.rpartition('/')[2]}")).parent.is_dir():
         atomic(copy, said)  # an action of another session may be running: what they accepted meanwhile is no change of it
     source.unlink()
+    if _conflict(git(root, "show", f":./{name}").stdout) and not _conflict(_page_at(root, name, "HEAD")):  # it was added with the marks while it waited
+        git(root, "add", "--", name)
     for other in _all_of(root, name):  # an earlier idea with other capitals: nobody was shown it
         _aside(ws, Path(other.name).stem, "earlier-draft", read_regular(Path(other.path)))
         Path(other.path).unlink()
@@ -183,6 +186,84 @@ def clashes(ws, ref):
     with suppress(OSError, ValueError, AtipSpecError):
         return bool(conflict(read_regular(local(ws.repository(repo), name)).decode("utf-8", "replace")))
     return False
+
+
+def _conflict(text):
+    return bool(conflict((text or b"").decode("utf-8", "replace")))
+
+
+def split(root, name):
+    """Whether Git has a conflict open in this page. Until the commit it remembers the sides, also once what resolves it was added."""
+    if git(root, "ls-files", "-u", "--", name).stdout:
+        return True
+    if not git(root, "ls-files", "--resolve-undo", "--", name).stdout:
+        return False
+    return any(head.startswith(("MERGE_HEAD ", "CHERRY_PICK_HEAD ", "REVERT_HEAD ")) for head in _heads(root)) or bool(
+        _conflict(_page_at(root, name, "AUTO_MERGE")))
+
+
+def _resolved(ws):
+    with suppress(OSError, ValueError, AtipSpecError):
+        return json.loads(read_regular(local(ws.root, RESOLVED)))
+    return {}
+
+
+def recorded(ws):
+    """The specifications that say what the assistant wrote to resolve a conflict, and nobody accepted nor committed."""
+    return [ref for ref in _resolved(ws) if resolved(ws, ref)]
+
+
+def resolved(ws, ref):
+    """Whether what this specification says is what the assistant wrote to resolve a conflict that Git still has open. What a person
+    writes in it after that is of the person."""
+    _, repo, name = ref.split(":", 2)
+    with suppress(OSError, ValueError, KeyError, AtipSpecError):
+        root = ws.repository(repo)
+        said = read_regular(local(root, name))
+        return _resolved(ws).get(ref) == digest(said) and _page_at(root, name, "HEAD") != said
+    return False
+
+
+def resolving(ws):
+    """Those with a conflict that the action that has just ended resolved: the ones that wait for a yes, and the ones that it left as
+    they were here, without what the other side had."""
+    waits, ours = [], []
+    for repo, root in _pages(ws):
+        for path in sorted((root / SPECS).glob("*.md")):
+            with suppress(OSError, ValueError, AtipSpecError):
+                copy, ref = local(ws.root, f"{KEPT}/{repo}/{path.name}"), f"file:{repo}:{SPECS}/{path.name}"
+                said, was = read_regular(path), read_regular(copy) if copy.is_file() else b""
+                if said != was and resolved(ws, ref):
+                    waits.append(ref)
+                elif _conflict(was) and not _conflict(said) and split(root, f"{SPECS}/{path.name}"):
+                    ours.append(ref)
+    return waits, ours
+
+
+def marked(ws):
+    """Those that have the marks of a conflict that the last commit does not have: nobody resolved it, or what resolves it is a draft. In
+    a block of code they are an example, unless Git has that page as a conflict."""
+    found = []
+    for repo, root in _pages(ws):
+        open_ = {line.split("\t")[1] for line in git(root, "-c", "core.quotePath=false", "ls-files", "-u", "--", SPECS).stdout.decode("utf-8", "replace").splitlines()}
+        for path in sorted((root / SPECS).glob("*.md")):
+            name, ref = f"{SPECS}/{path.name}", f"file:{repo}:{SPECS}/{path.name}"
+            with suppress(OSError, ValueError, AtipSpecError):
+                if name in open_ and re.search(rb"(?m)^(?:<{7}|>{7})(?: |\r?$)", read_regular(local(root, name))) or clashes(ws, ref) and not _conflict(_page_at(root, name, "HEAD")):
+                    found.append(ref)
+    return found
+
+
+def settled(ws, ref):
+    """They accepted what resolves it: from now on a change of it is a draft."""
+    if ref in (left := _resolved(ws)):
+        atomic(local(ws.root, RESOLVED), json.dumps({other: said for other, said in left.items() if other != ref}).encode())
+
+
+def rebasing(ws, ref):
+    """Whether Git is in the middle of a rebase there: then what is `here` for it is the other side."""
+    root = ws.repository(ref.split(":")[1])
+    return any((root / name).exists() for name in git(root, "rev-parse", "--git-path", "rebase-merge", "--git-path", "rebase-apply").stdout.decode("utf-8", "replace").splitlines())
 
 
 def _heads(root):
@@ -284,11 +365,11 @@ def _unstage(root, name, said, was):
 def set_aside(ws, asks, named=None, edited=()):
     """What an action wrote in a specification is a draft until a person accepts it: it goes to its draft, and the specification
     says what it said. ``named``: only these, when others may be of the person. What Git brought stays, and so do a conflict that
-    is being resolved and one with another name. ``asks`` says whether two contents ask for something
+    is being resolved, that no commit of the assistant takes until they accept it, and one with another name. ``asks`` says whether two contents ask for something
     else that nobody accepted: a link that changed is no matter for them. ``edited``: these were written with an
     editor, and nothing of them comes from Git, whatever it has. What was in the draft, and a copy of what moves, are
     kept in the folder of temporary files. Returns the references."""
-    found, heads = [], {}
+    found, heads, mine = [], {}, _resolved(ws)
     with suppress(OSError, ValueError, AtipSpecError):
         heads = json.loads(read_regular(local(ws.root, HEADS)))
     for repo, root in _pages(ws):
@@ -301,40 +382,35 @@ def set_aside(ws, asks, named=None, edited=()):
             with suppress(OSError, ValueError, AtipSpecError):
                 said, copy = read_regular(path), folder / path.name
                 was = read_regular(copy) if copy.is_file() else None
-                if said == was or any(conflict((text or b"").decode("utf-8", "replace")) for text in (was, said)) or not asks(ref, was, said):
+                if said == was or _conflict(said) or not asks(ref, was, said):
+                    continue
+                # It is of both sides, and Git needs it there without marks. One that a person resolved, or accepted, is a page as any other.
+                before, now = heads.get(repo, ()), now or _heads(root)
+                brought = None if ref in edited else _brought(root, name, before, now)
+                began = bool(before) and any(not mark.startswith(("HEAD ", "STASH ")) for mark in {*now} - {*before}) and (
+                    brought is None or _conflict(brought))
+                # The same change is looked at twice: when its action ends, and before the next one.
+                if _conflict(was) or (began or mine.get(ref) in (digest(said), digest(was or b""))) and split(root, name):
+                    if asks(ref, _page_at(root, name, "HEAD"), said):  # and not what was here already
+                        mine[ref] = digest(said)
+                        atomic(local(ws.root, RESOLVED), json.dumps(mine).encode())
                     continue
                 kept = {other.name: read_regular(other) for other in folder.glob("*.md")}
                 if said in kept.values() or was is None and any(not (there / other).exists() for other in kept):
                     continue
-                unresolved = None
                 if ref not in edited:
-                    before = heads.get(repo, ())
-                    if now is None:
-                        now = _heads(root)
-                    brought = _brought(root, name, before, now)
                     if _of_git(root, name, said, brought=brought):
                         continue
                     # Never replace an accepted but uncommitted page with the older text in HEAD.
                     previous = next((item[5:] for item in before if item.startswith("HEAD ")), None)
-                    if previous and brought is not None and _page_at(root, name, previous) == was:
-                        if conflict(brought.decode("utf-8", "replace")):
-                            unresolved = brought
-                        else:
-                            was = brought
+                    if previous and brought is not None and _page_at(root, name, previous) == was and not _conflict(brought):
+                        was = brought
                 draft = held(root).get(name, f"{FOLDER}/{path.name}")
                 if name in held(root) and (earlier := read_regular(local(root, draft))) != said:
                     _aside(ws, path.stem, "earlier-draft", earlier)
                 ready(root)
                 _aside(ws, path.stem, "written", said)
                 atomic(local(root, draft), said)
-                # If the page itself conflicted, keep both sides for resolution. Never stage
-                # conflict markers or silently pick our side in place of a proposed resolution.
-                if unresolved is not None and (git(root, "ls-files", "-u", "--", name).stdout or (
-                        git(root, "ls-files", "--resolve-undo", "--", name).stdout and
-                        not git(root, "update-index", "--unresolve", name).returncode)):
-                    atomic(path, unresolved)
-                    found.append(ref)
-                    continue
                 if was is None:
                     path.unlink()
                 else:

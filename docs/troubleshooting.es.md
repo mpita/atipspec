@@ -152,7 +152,7 @@ Tras una fusión que nadie resolvió, o con el mismo requisito escrito dos veces
   ! file:root:.atipspec/specs/notes.md: REQ-001 is written twice
 ```
 
-Resuélvelo a mano o pídeselo al asistente: puede editar ese archivo, y el resto del proyecto sigue. Hasta entonces esa especificación no se puede acordar ni comprobar, y mientras Git tenga la fusión a medias no termina ninguna tarea: una vez corregido, haz `git add`. Las marcas dentro de un bloque de código que ya estén en un commit se toman por un ejemplo. Si cada lado añadió un requisito, deja los dos con identificadores distintos.
+Resuélvelo a mano o pídeselo al asistente: puede editar ese archivo. Si eso cambia lo que tenías aceptado, te lo enseña y hace el commit después de tu sí; en un rebase que se queda con la otra parte, solo te dice qué queda fuera. El resto del proyecto sigue. Hasta entonces esa especificación no se puede acordar ni comprobar, y mientras Git tenga la fusión a medias no termina ninguna tarea: una vez corregido, haz `git add`. Las marcas dentro de un bloque de código que ya estén en un commit se toman por un ejemplo. Si cada lado añadió un requisito, deja los dos con identificadores distintos.
 
 ## No se pueden leer las reglas o la configuración { #rules }
 
