@@ -61,6 +61,14 @@ class Told(Counted):
         remember(self.ws, {"id": key, "kind": kind, "state": "current", "scope": "workspace", "text": text, "links": [], **more})
         self.command("index")
 
+    def settings(self, tokens, asks=0):
+        """The workspace asks something of the changes of so many folders, and has this limit."""
+        path = self.root / ".atipspec/workspace.json"
+        config = json.loads(path.read_text(encoding="utf-8"))
+        path.write_text(json.dumps({**config, "tokens": tokens, "rules": [{"path": f"file:root:a-folder-{n}/*", "level": "MODERATE"} for n in range(asks)]}), encoding="utf-8")
+        self.ws = Workspace.load(self.root)
+        self.command("index")
+
     def start(self, at=CLAUDE, source="startup"):
         return told(self.hook("SessionStart", *at, source=source))
 
@@ -284,8 +292,14 @@ class GuidedDecisions(ProjectCase):
         code, out, err = self.accept_contract()
         self.assertEqual(code, 0, out + err)
         self.assertTrue(given.decided(ws, key, "observed"))
+        with (self.root / ".atipspec/contract.md").open("a", encoding="utf-8") as contract:
+            contract.write("\nAn unrelated clarification.\n")
+        self.assertTrue(given.decided(ws, key, "observed"))
         self.assertFalse(given.decided(ws, "legacy:root:decisions:DEC-002-other", "observed"))
-        path.write_text(path.read_text(encoding="utf-8").replace("lives in Redis", "lives in Kafka"), encoding="utf-8", newline="\n")
+        original = path.read_text(encoding="utf-8")
+        path.write_text(original.replace("status: accepted", "status: superseded"), encoding="utf-8", newline="\n")
+        self.assertFalse(given.decided(ws, key, "observed"))
+        path.write_text(original.replace("lives in Redis", "lives in Kafka"), encoding="utf-8", newline="\n")
         self.assertFalse(given.decided(ws, key, "observed"))
 
 
@@ -313,6 +327,57 @@ class ADraftIsAProposal(Told):
         self.assertIn("an empty text returns nothing", accepted)
         self.assertNotIn("returns every note", accepted)
         self.assertTrue(proposed)
+
+    def test_graph_impact_and_dashboard_identify_a_draft(self):
+        from atipspec.harness.dashboard import query
+
+        self.draft(NOTES)
+        key = "legacy:root:specs:notes"
+        code, result = self.cli_as(("graph", key), person=True)
+        self.assertEqual(code, 0, result)
+        self.assertIn("proposed", result)
+        self.assertIn("draft", self.cli_as(("impact", key), person=True)[1])
+        graph = query(self.root, "/graph", {"id": [key]})
+        self.assertEqual(graph["focus"]["state"], "proposed")
+        for nodes in (graph["nodes"], query(self.root, "/search", {})):
+            self.assertEqual(next(n["state"] for n in nodes if n["id"] == key), "proposed")
+
+    def test_impact_tells_what_was_accepted_from_what_is_only_in_the_draft(self):
+        """With a draft of the page, the criteria that nobody changed are as accepted as before."""
+        accepted = SPEC_WITH.format("The pharmacist collects it", "- AC-001: it is signed\n  - code: `notes.py`\n- AC-002: a receipt is given\n  - code: `notes.py`")
+        self.committed(".atipspec/specs/orders.md", accepted)
+        page = ".atipspec/specs/orders.md"
+        more = "\n### REQ-002: The courier collects it\n\n- AC-003: they show a card\n  - code: `notes.py`\n"
+        kept = ["AC-001", "AC-002"]  # they are in force until somebody accepts the draft, whatever it says
+        for name, draft, only in (("one more", accepted + more, ["AC-003"]), ("another goal", accepted.replace("gets it", "gets it soon"), []),
+                                  ("one changed", accepted.replace("a receipt is given", "a receipt is sent"), ["AC-002"]),
+                                  ("one less", accepted.replace("\n- AC-002: a receipt is given\n  - code: `notes.py`", ""), []),
+                                  ("none of this file", accepted.replace("notes.py", "other.py"), [])):
+            with self.subTest(name):
+                self.write(".atipspec/drafts/orders.md", draft)
+                self.command("index")
+                self.assertEqual(self.command("graph", start="file:root:notes.py", direction="in")["criteria"],
+                                 [{"path": page, "criteria": kept}, *([{"path": page, "criteria": only, "state": "proposed"}] if only else [])])
+                lines = self.cli_as(("impact", "notes.py"), person=True)[1].splitlines()
+                self.assertIn(f"Criteria in {page}: {', '.join(kept)}", lines)
+                self.assertEqual([line for line in lines if line.startswith("Draft criteria")], [f"Draft criteria in {page}: {', '.join(only)}"] if only else [])
+        self.write(".atipspec/drafts/orders.md", accepted + more)
+        self.command("index")
+        for key, draft in (("REQ-001", False), ("REQ-002", True)):
+            self.assertEqual("Includes draft content" in self.cli_as(("impact", f"legacy:root:specs:orders#{key}"), person=True)[1], draft)
+
+    def test_impact_goes_through_the_drafts_once(self):
+        """It went through all of them again for each one: with sixty it took a minute."""
+        from atipspec.harness import drafts, specs
+
+        for n in range(8):
+            page = SPEC_WITH.format("It is so", f"- AC-001: it is signed\n  - code: `{'notes' if n % 2 else 'other'}.py`").replace("orders", f"page-{n}")
+            self.write(f".atipspec/specs/page-{n}.md", page)
+            self.write(f".atipspec/drafts/page-{n}.md", page + "\nMore.\n")
+        self.command("index")
+        with connect(self.ws) as db, patch.object(drafts, "held", wraps=drafts.held) as held:
+            found = specs.naming_file(db, self.ws, "file:root:notes.py")
+        self.assertEqual(([one["path"][-4:] for one in found], held.call_count), (["1.md", "3.md", "5.md", "7.md"], 1))
 
     def test_a_search_says_it_too(self):
         self.draft(NOTES)
@@ -376,6 +441,84 @@ class ManyRules(Told):
             remember(self.ws, {"id": f"r{n:02}", "kind": "constraint", "state": "current", "scope": "workspace", "text": self.LONG.format(n), "links": []})
         self.command("index")
 
+    def test_shortened_rules_come_back_whole_when_the_edit_has_room(self):
+        self.rule("end", "The queue is local. " * 200 + "Except on Fridays.")
+        for at in (CLAUDE, CODEX):
+            with patch.object(given, "ROOM", 3000):
+                start = self.start(at)
+            self.assertIn("Too many rules", start)
+            self.assertNotIn("Except on Fridays.", start)
+            self.ask("Change the queue", at)
+            self.assertIn("Except on Fridays.", self.writes(f"queue_{at[1]}.py", "x = 1\n", at))
+
+    def edits(self, at, *paths):
+        return [self.writes(path, f"x = {n}\n", at) for n, path in enumerate(paths)]
+
+    def test_what_no_edit_takes_whole_is_told_once(self):
+        """It was again, cut in the same place, with each new file."""
+        self.settings(10000)
+        lines = "\n".join(f"- AC-{n:03} [manual]: the loan number {n} of a reader ends when they take it back to the desk, and it is told by mail" for n in range(1, 101))
+        self.committed(".atipspec/specs/loans.md", SPEC_WITH.format("Readers take books home", lines))
+        for at in (CLAUDE, CODEX):
+            with self.subTest(at[1]):
+                self.start(at)
+                self.ask("Change how long the loans of books last", at)
+                told = [given.size(text) for text in self.edits(at, *(f"loans_{at[1]}_{n}.py" for n in range(4)))]
+                self.assertGreater(told[0], 7000)
+                self.assertLess(max(told[1:]), 1000, told)
+
+    def test_what_was_cut_for_what_went_before_it_is_told_again(self):
+        """It is told with all the room of an edit before it counts as told."""
+        self.settings(10000)
+        lines = "\n".join(f"- AC-{n:03} [manual]: the loan number {n} of a reader ends when they take it back to the desk, and it is told by mail" for n in range(1, 101))
+        self.committed(".atipspec/specs/loans.md", SPEC_WITH.format("Readers take books home", lines))
+        for n in range(3):
+            self.rule(f"loans-{n}", f"Loans rule {n}. " + "The loan of a book ends. " * 65, "decision")
+        for at in (CLAUDE, CODEX):
+            with self.subTest(at[1]):
+                self.start(at)
+                self.ask("Change how long the loans of books last", at)
+                told = [text.count("[manual]") for text in self.edits(at, *(f"again_{at[1]}_{n}.py" for n in range(5)))]
+                first = next(n for n, count in enumerate(told) if count)
+                self.assertGreater(max(told), 50)
+                self.assertEqual(told[first + 2:], [0] * len(told[first + 2:]), told)
+
+    def test_a_rule_that_comes_back_whole_takes_the_place_of_nothing(self):
+        """What is about the file that changes arrives with its first edit, and the rules with that one and the next ones."""
+        for at in (CLAUDE, CODEX):
+            with self.subTest(at[1]):
+                self.setUp()
+                self.settings(10000)
+                for n in range(60):
+                    remember(self.ws, {"id": f"r{n:02}", "kind": "constraint", "state": "current", "scope": "workspace", "text": f"Rule {n}: " + "it holds for every table. " * 9 + f"END{n}.", "links": []})
+                self.write("marks.py", "x = 9\n")
+                self.rule("marks", "Marks have three colours and no more.", "decision", links=[{"type": "affects", "to": "file:root:marks.py"}])
+                self.assertNotIn("END", self.start(at))
+                self.ask("Correct the typing mistake of line four", at)
+                told = self.edits(at, "marks.py", *(f"{n}.py" for n in range(4)))
+                self.assertIn("three colours", told[0])
+                self.assertNotIn("omitted", told[0])
+                self.assertNotIn("more are not said here", "".join(told))  # each one was told by how it begins
+                self.assertEqual([sum(f"END{n}." in text for text in told) for n in range(60)], [1] * 60)
+                self.assertLessEqual(max(map(given.size, told)), given.TAKEN)
+
+    def test_after_a_compaction_the_rules_leave_room_for_what_was_decided(self):
+        """A rule told by how it begins was not taken as told there, and took the room of the decisions about the open work."""
+        self.settings(3000, asks=100)
+        for n in range(60):
+            remember(self.ws, {"id": f"r{n:02}", "kind": "constraint", "state": "current", "scope": "workspace", "text": f"Rule {n}: " + "it holds for every table. " * 10, "links": []})
+        for n in range(6):
+            remember(self.ws, {"id": f"d{n}", "kind": "decision", "state": "current", "scope": "workspace", "text": f"DEC{n}: the reminders number {n} go through a queue in MongoDB. " + "Redis was one more thing to run. " * 8, "links": []})
+        self.command("index")
+        for at in (CLAUDE, CODEX):
+            with self.subTest(at[1]):
+                self.start(at)
+                self.ask("Send the reminders through a Redis queue", at)
+                self.edits(at, f"a_{at[1]}.py")
+                text = self.start(at, "compact")
+                self.assertEqual([n for n in range(6) if f"DEC{n}:" not in text], [])
+                self.assertEqual((text.count("Too many rules"), text.count("more are not said here")), (1, 1))
+
     def test_the_work_goes_on_and_each_rule_is_said_by_how_it_begins(self):
         self.many(60)
         for at in (("m-1", "claude"), ("m-2", "codex")):
@@ -397,6 +540,17 @@ class ManyRules(Told):
         with connect(self.ws) as db:
             kept = json.loads(db.execute("SELECT delivered FROM agents WHERE session='m-3'").fetchone()[0])
         self.assertEqual(len(kept), said)
+
+    def test_decisions_that_do_not_fit_are_counted(self):
+        for n in range(5):
+            self.rule(f"loans-{n}", f"Loans rule {n}. " + "For three weeks. " * 20, "decision")
+        with connect(self.ws) as db, transaction(db, write=True):
+            packet = context(db, self.ws, "Loans")
+            count = sum(s["kind"] == "decision" for s in packet["sources"])
+            keys, text = lifecycle._fresh(db, "claude", "m-7", packet, kinds=("decision",), room=1100)
+        self.assertTrue(0 < len(keys) < count)
+        self.assertIn(f"{count - len(keys)} decisions omitted", text)
+        self.assertLessEqual(given.size(text), 1100)
 
     def test_a_rule_left_out_for_want_of_room_is_counted_too(self):
         self.many(6)
@@ -467,14 +621,6 @@ class WhenTheRulesAreNotHere(Told):
         self.git("checkout", "--", self.HIDDEN)
         self.command("index")
 
-    def settings(self, asks, tokens):
-        """The workspace asks something of the changes of so many folders, and has this limit."""
-        path = self.root / ".atipspec/workspace.json"
-        config = json.loads(path.read_text(encoding="utf-8"))
-        path.write_text(json.dumps({**config, "tokens": tokens, "rules": [{"path": f"file:root:a-folder-{n}/*", "level": "MODERATE"} for n in range(asks)]}), encoding="utf-8")
-        self.ws = Workspace.load(self.root)
-        self.command("index")
-
     def packet(self, **how):
         with connect(self.ws) as db, transaction(db, write=True):
             return context(db, self.ws, "Correct the title", **how)
@@ -491,6 +637,52 @@ class WhenTheRulesAreNotHere(Told):
             self.assertIn(why, said or "it was let through")
         self.assertEqual((self.root / "README.md").read_text(encoding="utf-8"), before)
 
+    def test_policy_settings_do_not_displace_decisions_from_the_prompt(self):
+        self.settings(8000, 100)
+        self.rule("loans", "Loans are for three weeks.", "decision")
+        self.start(CLAUDE)
+        self.assertIn("Loans are for three weeks.", self.ask("Change the loans", CLAUDE))
+
+    def test_nor_a_yes_to_a_file_that_a_person_guards(self):
+        """It was asked before looking at whether the rules are here, and in Claude Code the yes let the change run."""
+        for at in self.BOTH:
+            for here in (True, False):
+                with self.subTest(at[1], here=here):
+                    self.setUp()
+                    self.write("infra.tf", "a = 1\n")
+                    self.rules(self.FEW)
+                    path = self.root / ".atipspec/workspace.json"
+                    path.write_text(json.dumps({**json.loads(path.read_text(encoding="utf-8")), "rules": [{"path": "file:root:infra.tf", "level": "CRITICAL"}]}), encoding="utf-8")
+                    self.ws = Workspace.load(self.root)
+                    self.git("add", "-A")
+                    self.git("commit", "-qm", "rules")
+                    self.command("index")
+                    self.start(at)
+                    self.ask("Correct the title", at)
+                    self.assertIsNone(self.edit("README.md", "# Open work\n", *at))
+                    if not here:
+                        self.hide()
+                    for said in (self.edit("infra.tf", "a = 2\n", *at), self.do("echo 'a = 2' > infra.tf", lambda: self.write("infra.tf", "a = 2\n"), at=at)):
+                        self.assertIn("CRITICAL" if here else "missing-knowledge", said or "it was let through")
+                        if here:
+                            break  # one question is enough
+                    self.assertEqual((self.root / "infra.tf").read_text(encoding="utf-8"), "a = 1\n")
+                    if not here:
+                        self.assertEqual(self.command("approvals"), [])  # nobody is asked what a yes cannot give
+                        self.bring_back()
+                        self.assertIn("CRITICAL", self.edit("infra.tf", "a = 2\n", *at) or "it was let through")
+
+    def test_a_permission_prompt_cannot_override_missing_knowledge(self):
+        self.project(self.FEW)
+        self.start(CLAUDE)
+        self.ask("Correct the title", CLAUDE)
+        self.assertIsNone(self.edit("README.md", "# Open work\n", *CLAUDE))
+        self.hide()
+        reply = self.hook("PreToolUse", *CLAUDE, tool_name="Bash", tool_input={"command": "rm README.md"},
+                          tool_use_id=self.call_id())["hookSpecificOutput"]
+        self.assertEqual(reply["permissionDecision"], "deny", reply)
+        self.assertIn("missing-knowledge", reply["permissionDecisionReason"])
+
     def test_nobody_edits_and_the_session_is_told_it(self):
         for at in self.BOTH:
             for rules in (self.FEW, self.MANY):
@@ -500,7 +692,7 @@ class WhenTheRulesAreNotHere(Told):
                     for how in ({}, {"brief": True, "budget": 1500}, {"minimal": True}):
                         self.nothing_was_given(self.packet(**how))
                     text = self.start(at)
-                    self.assertIn("Mandatory context incomplete. Check status before edits.", text)
+                    self.assertIn("Mandatory context incomplete. Ask the person to run atipspec doctor in their terminal before edits.", text)
                     self.assertNotIn("Too many rules to say each one whole", text)
                     self.ask("Correct the title", at)
                     self.nobody_edits(at, "missing-knowledge")
@@ -530,7 +722,7 @@ class WhenTheRulesAreNotHere(Told):
             for asks, tokens in ((400, 3000), (0, 80)):
                 with self.subTest(at[1], asks=asks, tokens=tokens):
                     self.project(self.MANY)
-                    self.settings(asks, tokens)
+                    self.settings(tokens, asks)
                     self.nothing_was_given(self.packet())
                     self.assertIn("Mandatory context incomplete", self.start(at))
                     self.ask("Correct the title", at)
@@ -543,7 +735,7 @@ class WhenTheRulesAreNotHere(Told):
             remember(self.ws, {"id": f"d{n:02}", "kind": "decision", "state": "current", "scope": "workspace", "text": f"The title says what the shop is, part {n}.", "links": []})
         for tokens, given_any in ((80, False), (3000, True)):
             with self.subTest(tokens=tokens), patch("atipspec.harness.given.rules", wraps=given.rules) as rules:
-                self.settings(0, tokens)
+                self.settings(tokens, 0)
                 packet = self.packet()
                 self.assertEqual((rules.call_count, bool(packet["shortened"])), (1, given_any))
                 self.assertGreater(len(packet["omitted"] if not given_any else packet["sources"]), 60)  # the decisions came after them
@@ -554,7 +746,7 @@ class WhenTheRulesAreNotHere(Told):
             for asks, tokens, rules in ((80, 3000, self.FEW), (115, 3000, self.MANY), (200, 10000, self.FEW), (200, 10000, self.MANY)):
                 with self.subTest(at[1], asks=asks, tokens=tokens, rules=rules[0]):
                     self.project(rules)
-                    self.settings(asks, tokens)
+                    self.settings(tokens, asks)
                     for source in ("startup", "compact"):
                         text = self.start(at, source)
                         self.assertNotIn("Mandatory context incomplete", text)

@@ -146,7 +146,9 @@ class WhatAskedForNothing(Second):
 
     @unittest.skipIf(os.name == "nt", "it needs links")
     def test_a_temporary_path_that_leads_into_the_project_is_judged_by_where_it_leads(self):
-        folder = tempfile.TemporaryDirectory(dir="/var/tmp")  # a project in `/tmp` is left out of this, and there is where Linux makes those of the tests
+        # The project must be outside /tmp. Prefer the system's writable temporary directory when it already is.
+        base = Path(tempfile.gettempdir()).resolve()
+        folder = tempfile.TemporaryDirectory(dir="/var/tmp" if base.is_relative_to("/tmp") else base)
         self.addCleanup(folder.cleanup)
         root = Path(folder.name).resolve()
         os.symlink(root, self.scratch / "l")

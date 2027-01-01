@@ -536,6 +536,8 @@ Limites conhecidos desses usos:
 
 ### `atipspec graph`
 
+O grafo, o relatório de impacto e o painel indicam com `proposed` as especificações em rascunho e os requisitos alterados. Um vínculo reflete o que a página declara. A aprovação é verificada separadamente. `impact` nomeia à parte os critérios que só o rascunho tem ou muda. `verify` avalia a versão aceita.
+
 ```text
 atipspec graph ID [--root DIR] [--depth D] [--direction in|out|both] [--limit N] [--relation TYPE] [--history]
 ```
@@ -550,7 +552,7 @@ ou um tipo guardado. Os repositórios são `owned_by` das equipes que o manifest
 chamadas JS/TS só são registradas através de imports relativos ou declarações do mesmo arquivo.
 Verifique a confiança e a cobertura antes de confiar numa chamada inferida. O que uma especificação nomeia como `Code:` é guardado
 como `implemented-by`, do requisito ao código, e é `implements` lido ao contrário. `unresolved` lista o que o índice não tem; uma
-entidade proposta, inferida ou aposentada não está ali, e as suas ligações só são seguidas com `--history`.
+entidade que a memória ou uma decisão tem como proposta, inferida ou aposentada não está ali, e as suas ligações só são seguidas com `--history`. As de uma especificação em rascunho são seguidas.
 
 ### `atipspec impact`
 

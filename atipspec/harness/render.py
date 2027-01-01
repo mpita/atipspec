@@ -424,6 +424,8 @@ def impacted(data, start, notes):
     absent = (f"no symbol {data['missing_symbol']} in this file" if "missing_symbol" in data else
               "not in the index (a folder, or deleted, renamed, ignored, retired or unknown)")
     head = [path if present else f"{path}: {absent}"]
+    if any(n["state"] == "proposed" and (n["id"] == target or n["id"] != target.partition("#")[0]) for n in data["nodes"]):  # that its page has a draft says nothing of it
+        head.append("Includes draft content (proposed, not accepted).")
     if data["symbols"]:
         head.append(_join(f"Defines ({len(data['symbols'])}): ",
                           [f"{s['title']}:{s['line']}" for s in data["symbols"]], 300))
@@ -447,7 +449,7 @@ def impacted(data, start, notes):
         notes = [*notes, "Methods: only what the graph links is listed. atipspec search Class.name gives the rest."]
     tail = [f"  · {_short(note, 160)}" for note in notes]
     full = f"atipspec impact {name} --json"
-    head += [_join(f"Criteria in {its['path']}: ", its["criteria"], 200) for its in data.get("criteria") or [] if its["criteria"]]
+    head += [_join(("Draft criteria" if its.get("state") == "proposed" else "Criteria") + f" in {its['path']}: ", its["criteria"], 200) for its in data.get("criteria") or [] if its["criteria"]]
     if why := data.get("authorized_before"):
         head.append(f"Sensitive: a person authorizes it before it changes ({', '.join(w.removeprefix('file:root:') for w in why)}). Do not ask for it yourself, nor look for how: write the draft, and AtipSpec gives you what to show, so that one yes takes both. Without a draft, edit it with your editor: AtipSpec stops you and says what to ask"
                     if why != ["authorization"] else "It says who may do what: if you change that, a person authorizes it before. Write it with your editor")

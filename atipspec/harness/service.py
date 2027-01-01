@@ -15,7 +15,7 @@ from . import approvals, looked, policy, specs, tracking
 from .clients import describe
 from .context import Budget, context
 from .coordinator import begin, coordinate, finish
-from .graph import find, impact, resolve, walk
+from .graph import find, impact, mark_drafts, resolve, walk
 from .index import complete, refresh
 from .lifecycle import cancel, checkpoint, entitle, external_changes, restore, take_back
 from .records import check_evidence, handoff, locate, project_evidence, resume, verify
@@ -235,6 +235,7 @@ def _operation(db, ws, command, args):
     if command == "graph":
         start = resolve(db, ws, args.pop("start"), args.pop("cwd", None))
         found = walk(db, start, **args)
+        mark_drafts(db, ws, found["nodes"])
         if args.get("direction", "out") != "out":
             found.update(impact(db, ws, start, **{k: args[k] for k in ("depth", "relation", "history") if k in args}))
             if start.startswith("file:"):

@@ -419,6 +419,14 @@ def _agreed(db, ws, hit):
     return any((one.id, one.title, "\n".join(one.body).strip()) == (hit["id"].partition("#")[2], hit["title"], body) for one in parse_spec(said).requirements)
 
 
+def mark_drafts(db, ws, nodes):
+    """Apply proposal labels to the view only. Keep the index usable for work in progress."""
+    drafted = waiting(ws)
+    for node in nodes:
+        if node.get("owner") in drafted and not _agreed(db, ws, node):
+            node["state"] = "proposed"
+
+
 def find(db, ws, query, *, limit=15, history=False):
     """search(), with the definitions of exactly that name first, each with who uses it, and every hit with its place."""
     others = search(db, query, limit=limit, history=history)
@@ -427,11 +435,9 @@ def find(db, ws, query, *, limit=15, history=False):
     named = {hit["id"] for hit in exact}
     hits = [*exact, *(hit for hit in others if hit["id"] not in named)][:limit]
     m = _Map(db, ws, history) if exact else None
-    drafted = waiting(ws) if any(hit["id"].startswith("legacy:") for hit in hits) else {}
+    mark_drafts(db, ws, hits)
     for hit in hits:
         hit.update(_place(db, ws, hit["id"]))
-        if hit["owner"] in drafted and not _agreed(db, ws, hit):
-            hit["state"] = "proposed"
         if hit["id"] in named:
             hit["used_by"] = _uses(m, hit["id"])
     if m:

@@ -890,6 +890,12 @@ def _keep_it(db, provider, session, goes):
                      get(db, SPEAKS, "en"), ", ".join(ref.split(":", 2)[2] for ref in needed))
 
 
+def _has_the_rules(db, ws, task, files):
+    """Whether the rules in force are here. Without them nobody is asked: a yes in the window of a client would let the change run."""
+    packet = context(db, ws, task["goal"], refs=sorted(files)[:DECLARED], minimal=True)
+    return packet["mandatory_complete"] or bool(packet["shortened"])
+
+
 def _act(db, ws, provider, session, task, stage, files, action, factors, extra):
     mutation = action != "inspect"
     waits = {}
@@ -1054,7 +1060,7 @@ def _act(db, ws, provider, session, task, stage, files, action, factors, extra):
             return _response(task, reason=agreement["missing"])
         if agreement:
             agreement["consumers"] = specs.consumers(db, ws, task["files"], found)
-        elif waits:
+        elif waits and _has_the_rules(db, ws, task, files or waits):
             _ask(db, task, {"action": "edit", "level": "CRITICAL", "factors": sorted({w for why in waits.values() for w in why if w.isidentifier()})}, files or list(waits),
                  "authorization-required", stage, extra, waits=waits)
             task["risk"] = "CRITICAL"
@@ -1299,11 +1305,13 @@ def _fresh(db, provider, session, packet, *, sections=None, kinds=KNOWLEDGE, tas
     if not session:
         return [], packet.get("text", "")
     delivered = _delivered(db, provider, session)
+    short = packet.get("shortened")
+    mandatory = {s["id"] for s in packet["sources"] if s["section"] == "mandatory"}
     written = {f for t in tracking.stored(db, "provider=? AND session=?", provider, session) for f in (*t["files"], *(t.get("written") or ()))}
     keys = [
         s["id"]
         for s in packet["sources"]
-        if s["id"] not in delivered and not (width and s["id"] + CUT in delivered)
+        if s["id"] not in delivered and not ((width or short and s["id"] in mandatory) and s["id"] + CUT in delivered)
         and (sections is None or s["section"] in sections)
         and (kinds is None or s["kind"] in kinds)
         and s["id"] in packet.get("entries", {})
@@ -1311,11 +1319,15 @@ def _fresh(db, provider, session, packet, *, sections=None, kinds=KNOWLEDGE, tas
     ]
     keys = [k for k in keys if "#" not in k or not PAGE.match(packet["entries"][k])
             or k.partition("#")[0] not in {*keys, *delivered}]
-    short, said, cut = packet.get("shortened"), {}, set()
+    # A rule told by how it begins comes whole after what was not told at all, and only if there is room: it takes the place of nothing.
+    begun = {key for key in keys if key in mandatory and key + CUT in delivered}
+    keys.sort(key=begun.__contains__)
+    said, cut, most_room = {}, set(), not width and room >= given.ROOM - 500  # as much as there ever is: that of an edit
     owners, states = ({s["id"]: s[what] for s in packet["sources"]} for what in ("owner", "state"))
-    rules = [key for key in keys if key in {s["id"] for s in packet["sources"] if s["section"] == "mandatory"}]
+    rules = [key for key in keys if key in mandatory]
+    decisions = {s["id"] for s in packet["sources"] if s["kind"] == "decision" and s["id"] in keys} if not width else set()
     before = given.NOTE * bool(short and rules)
-    room -= given.size(DATA_NOTE + before) + 100 * bool(rules)
+    room -= given.size(DATA_NOTE + before) + 100 * bool(rules) + 60 * bool(decisions)
     width = width and max(width, width * most // max(1, len(keys[:most])))
 
     def entry(key, width):
@@ -1330,13 +1342,21 @@ def _fresh(db, provider, session, packet, *, sections=None, kinds=KNOWLEDGE, tas
     for key in keys[:most]:
         text, short_of = entry(key, width)
         if given.size(text) > room > 800 and key not in rules:  # it never fits whole: what fits of it, and where it is
+            short_of = bool(said) or not most_room  # one that had all the room, and is cut all the same, is not told again
             text = entry(key, max(100, room * len(text) // given.size(text) - 200))[0]
+        if key in begun and given.size(text) > room:
+            continue
         if (room := room - given.size(text)) < 0:
             break
         said[key] = text
-        cut |= {key} if short_of else set()
+        if short_of or (short and key in rules and text.endswith("…")):
+            cut.add(key)
+        else:
+            delivered.discard(key + CUT)
     # A rule in force that is not said is counted, whatever left it out.
-    after = given.left_out([*(key for key in rules if key not in said), *(short["left_out"] if before else ())])
+    after = given.left_out([*(key for key in rules if key not in said and key not in begun), *(short["left_out"] if before else ())])
+    if missing := decisions.difference(said):
+        after += f"\n{len(missing)} decisions omitted. Use atipspec search."
     keys = list(said)
     if keys:
         tracking.known(db, provider, session, "context")
@@ -1379,7 +1399,9 @@ def _hint(db, ws, provider, session, goal, asked=None, room=given.ROOM - 500):
     asked = asked or goal
     if not given.about(asked) or not complete(db):
         return ""
-    packet = context(db, ws, goal[:400] or "Request", depth=1, budget=min(ws.config["tokens"], 1500), asked=asked, brief=True,
+    # Workspace policy consumes packet space but is not part of this hint.
+    budget = min(ws.config["tokens"], Budget.estimate(settings(ws)) + 1500)
+    packet = context(db, ws, goal[:400] or "Request", depth=1, budget=budget, asked=asked, brief=True,
                      held={key.removesuffix(CUT) for key in _delivered(db, provider, session)})
     fresh, text = _fresh(db, provider, session, packet, sections=("direct", "expandable"),
                          task={"goal": asked, "files": []}, most=HINTED, width=500, room=room)
@@ -1444,16 +1466,17 @@ def _session_started(db, ws, provider, session, task, source=None):
         named = sorted({str(rule.get("factor") or rule.get("path") or "every change").removeprefix("file:root:") for rule in rules})
         text += (f" A person authorizes some code before it changes: {', '.join(named[:8])}{' and more' * (len(named) > 8)}. Write files with your editor, "
                  "or name each one in the command. Do not ask for it in your own words: AtipSpec says when and how.")
-    if packet["mandatory_complete"] or packet["shortened"]:
+    if here := packet["mandatory_complete"] or packet["shortened"]:
         tracking.agent(db, provider, session, "session.started", task)
         _, mandatory = _fresh(db, provider, session, packet, kinds=None, room=given.TAKEN - given.size(text + goes_on))
         text += mandatory
     else:
-        text += " Mandatory context incomplete. Check status before edits."
+        text += " Mandatory context incomplete. Ask the person to run atipspec doctor in their terminal before edits."
     text += goes_on
     if works and (left := given.ROOM - given.size(text)) > 600:
-        about = context(db, ws, works["goal"], refs=works["files"][:DECLARED], depth=2, asked="\n".join(tracking.requests(db, works))[-6000:] or works["goal"], brief=True, held=_delivered(db, provider, session))
-        text += _fresh(db, provider, session, about, task=works, room=left, most=HINTED * 2, width=900)[1]
+        about = context(db, ws, works["goal"], refs=works["files"][:DECLARED], depth=2, asked="\n".join(tracking.requests(db, works))[-6000:] or works["goal"], brief=True,
+                        held={*(packet["sections"]["mandatory"] if here else ()), *(key.removesuffix(CUT) for key in _delivered(db, provider, session))})  # told or counted above
+        text += _fresh(db, provider, session, about, task=works, sections=("direct", "expandable"), room=left, most=HINTED * 2, width=900)[1]
     # After everything else, in what is left of what a client takes from a hook.
     if (left := given.ROOM - given.size(text)) > 400 and (orientation := project_map(db, ws, left)):
         text += "\n" + orientation

@@ -237,6 +237,135 @@ class WhatGitBrings(Committed):
                 self.steps(("queue.py", "TURN = 3\n"), "add -A", back)()
                 self.assertEqual((self.there(), self.last()), (self.BOTH, self.BOTH))
 
+    def test_a_conflict_elsewhere_does_not_vouch_for_a_newly_staged_page(self):
+        from atipspec.harness.drafts import _of_git
+
+        self.begin()
+        self.steps(("queue.py", "base"), "add -A", "commit -qm base", "switch -qc theirs",
+                   ("queue.py", "theirs"), "commit -qam theirs", "switch -q main",
+                   ("queue.py", "ours"), "commit -qam ours")()
+        result = subprocess.run(["git", "-c", "user.name=a", "-c", "user.email=a@example.com", "merge", "theirs"],
+                                cwd=self.root, capture_output=True)
+        self.assertEqual(result.returncode, 1)
+        self.steps((PAGE, WHOLE), f"add {PAGE}")()
+        self.assertFalse(_of_git(self.root, PAGE, (self.root / PAGE).read_bytes()))
+
+    def both(self, *settings, at=CLAUDE, mine=None):
+        """The page changed in both sides, in other places, and the code too, in the same one: Git stops only at the code."""
+        self.begin(at)
+        for setting in settings:
+            self.git("config", *setting.split())
+        for path, text in ((PAGE, BEFORE), ("queue.py", "TURN = 0\n")):
+            self.as_here(path, text)
+        self.steps("add -A", "commit -q --allow-empty -m code", "switch -qc theirs")()
+        self.as_here(PAGE, WHOLE)
+        self.steps(("queue.py", "TURN = 1\n"), "commit -qam theirs", "switch -q main")()
+        if mine:
+            self.git("mv", PAGE, mine)
+        self.as_here(mine or PAGE, self.MINE)
+        self.steps(("queue.py", "TURN = 2\n"), "add -A", "commit -qm mine")()
+
+    def as_here(self, path, text):
+        """With the ends of line that Git leaves in the files of this repository."""
+        crlf = self.git("config", "--default", "false", "core.autocrlf").strip() == "true"
+        (self.root / path).write_bytes(text.replace("\n", "\r\n" if crlf else "\n").encode("utf-8"))
+
+    def halts(self, *command, then=()):
+        """Git stops, and what the same line does after it."""
+        def act():
+            done = subprocess.run(["git", "-c", "user.name=a", "-c", "user.email=a@example.com", *command], cwd=self.root, capture_output=True)
+            self.assertEqual(done.returncode, 1, done.stderr)
+            self.steps(*then)()
+        line = f"git {' '.join(command)}; python3 tools/spec.py && git add -A"
+        if self.do(line, act, at=self.at) is not None:  # a merge is asked: in Codex, they answer in their terminal
+            if self.at == CODEX:
+                code, text = self.cli_as(("approve", self.key(CODEX[0])), person=True)
+                self.assertEqual(code, 0, text)
+            self.do(line, act, at=self.at, yes=self.at == CLAUDE)
+
+    def says_there(self, path=PAGE):
+        return (self.root / path).read_bytes().decode("utf-8").replace("\r\n", "\n")
+
+    def test_it_stays_however_git_merges_it(self):
+        """Ends of line of Windows, another name here and an option: to do the merge again by hand gave something else, the page went to
+        the draft and the commit left out what the other person had written."""
+        for at in CLIENTS:
+            for name, settings, mine, command in (
+                ("as it is", (), None, ("merge", "theirs")), ("ends of line of Windows", ("core.autocrlf true",), None, ("merge", "theirs")),
+                ("picked, with them", ("core.autocrlf true",), None, ("cherry-pick", "theirs")), ("another name here", (), ".atipspec/specs/line.md", ("merge", "theirs")),
+                ("an option", (), None, ("merge", "-X", "ignore-space-change", "theirs"))):
+                with self.subTest(name, client=at[1]):
+                    self.both(*settings, at=at, mine=mine)
+                    self.halts(*command)
+                    path = mine or PAGE
+                    self.assertNotIn("draft now", self.after)
+                    self.assertEqual((self.says_there(path), self.index(path)), (self.BOTH, self.BOTH))
+                    self.steps(("queue.py", "TURN = 3\n"), "add -A", "commit -q --no-edit")()
+                    self.assertEqual(self.last(path), self.BOTH)
+
+    def test_it_is_known_in_a_folder_of_a_bigger_repository_and_with_an_older_git(self):
+        """Git names a file from the top of the repository, and an older one does not keep what it merged."""
+        from atipspec.harness.drafts import _of_git
+
+        for folder in ("", "shop"):
+            for older in (False, True):
+                with self.subTest(folder=folder, older=older), tempfile.TemporaryDirectory() as top:
+                    root = Path(top).resolve() / folder
+                    (root / PAGE).parent.mkdir(parents=True)
+
+                    def git(*args, top=top, **how):
+                        return subprocess.run(["git", "-c", "user.name=a", "-c", "user.email=a@example.com", *args], cwd=top, capture_output=True, **how)
+
+                    def commit(page, turn, root=root, git=git):
+                        (root / PAGE).write_text(page, encoding="utf-8", newline="\n")
+                        (root / "queue.py").write_text(turn, encoding="utf-8", newline="\n")
+                        git("add", "-A", check=True)
+                        git("commit", "-qm", turn, check=True)
+
+                    git("init", "-qb", "main", check=True)
+                    git("config", "core.autocrlf", "false", check=True)
+                    commit(BEFORE, "0")
+                    git("switch", "-qc", "theirs", check=True)
+                    commit(WHOLE, "1")
+                    git("switch", "-q", "main", check=True)
+                    commit(self.MINE, "2")
+                    self.assertEqual(git("merge", "theirs").returncode, 1)
+                    if older:
+                        (Path(top) / ".git/AUTO_MERGE").unlink(missing_ok=True)
+                    self.assertTrue(_of_git(root, PAGE, (root / PAGE).read_bytes()))
+                    (root / PAGE).write_text(self.BOTH + "- AC-009: nobody accepted this\n", encoding="utf-8", newline="\n")
+                    git("add", "-A", check=True)
+                    self.assertFalse(_of_git(root, PAGE, (root / PAGE).read_bytes()))
+
+    def test_what_the_same_line_writes_after_git_stops_is_a_draft(self):
+        """Also in a page that they accepted and nobody committed: Git does not know it, and it stays as they accepted it."""
+        more = "- AC-009: a turn that nobody accepted\n"
+        for at in CLIENTS:
+            for name, accepted in (("merged", None), ("accepted, not committed", self.MINE + "- AC-008: accepted today\n")):
+                with self.subTest(name, client=at[1]):
+                    self.both(at=at)
+                    if accepted:
+                        self.git("checkout", "-q", "theirs")
+                        self.steps((PAGE, BEFORE), "commit -qam same", "switch -q main")()
+                        self.write(PAGE, accepted)
+                    there = accepted or self.BOTH
+                    self.halts("merge", "theirs", then=((PAGE, there + more),))
+                    self.assertIn(MOVED, self.after)
+                    self.assertEqual((self.there(), self.read(DRAFT)), (accepted or self.MINE, there + more))
+                    self.steps(("queue.py", "TURN = 3\n"), "add -A", "commit -q --no-edit")()
+                    self.assertNotIn("AC-009", self.last())
+
+    def test_what_was_added_before_a_revert_is_no_part_of_it(self):
+        """`revert -n` begins from what was added, so what Git keeps of it has the page that the same line wrote."""
+        for at in CLIENTS:
+            with self.subTest(at[1]):
+                self.begin(at)
+                self.steps(("queue.py", "TURN = 0\n"), "add -A", "commit -qm code", ("queue.py", "TURN = 1\n"), "commit -qam more")()
+                line, steps = "python3 tools/spec.py && git add -A && git revert -n HEAD", ((PAGE, WHOLE), "add -A", "revert -n HEAD")
+                self.one(line, *steps)
+                self.assertIn(MOVED, self.after)
+                self.assertEqual((self.there(), self.index(), self.read(DRAFT)), (BEFORE, BEFORE, WHOLE))
+
     def test_what_is_written_while_git_waits_is_no_part_of_it(self):
         """A script writes the page while a merge waits, or in a repository where a rebase that ended left its mark."""
         for name in ("merge", "rebase"):

@@ -205,7 +205,36 @@ def _of_git(root, name, said, before=()):
     added = git(root, "ls-files", "-s", "--", name).stdout.decode().split()
     if blob not in added:
         return True
-    return blob in git(root, "log", "--all", "-m", "--format=", "--raw", "--no-abbrev", "--", name).stdout.decode().split() or bool({*_heads(root)} - {*before})
+    return blob in git(root, "log", "--all", "-m", "--format=", "--raw", "--no-abbrev", "--", name).stdout.decode().split() or blob in _made(root, name, {*_heads(root)} - {*before})
+
+
+def _made(root, name, heads):
+    """What Git made of this file with what it brings, when it stopped at another one. Git keeps it (AUTO_MERGE): that is asked first, as to
+    do the merge again gives something else with a name that changed, an option or lines that end in another way. An older Git, or another
+    way to merge, keeps nothing: so it is done again too, and only a clean result of what is here, of what comes and of what both had is trusted.
+    A revert is only done again: it can begin from what was added and not committed, and then what Git keeps has that."""
+    import tempfile
+
+    if not heads:
+        return []
+    revert = any(head.startswith("REVERT_HEAD ") for head in heads)
+    found = [] if revert else git(root, "rev-parse", "-q", "--verify", f"AUTO_MERGE:./{name}").stdout.decode().split()
+    for kind, _, commit in (head.partition(" ") for head in heads):
+        both = git(root, "merge-base", "HEAD", commit).stdout.decode().strip() if kind == "MERGE_HEAD" else f"{commit}^"
+        if not both or not commit:
+            continue
+        sides = ("HEAD", commit, f"{commit}^") if kind == "REVERT_HEAD" else ("HEAD", both, commit)
+        with tempfile.TemporaryDirectory() as folder:
+            for at, side in enumerate(sides):
+                source = git(root, "show", f"{side}:./{name}")
+                if source.returncode:
+                    break
+                (Path(folder) / str(at)).write_bytes(source.stdout)
+            else:
+                merged = git(root, "merge-file", "-p", *(str(Path(folder) / str(at)) for at in range(3)))
+                if not merged.returncode:
+                    found += git(root, "hash-object", "--stdin", data=merged.stdout).stdout.decode().split()
+    return found
 
 
 def _unstage(root, name, said, was):

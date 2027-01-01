@@ -532,7 +532,7 @@ function explorer() {
     el("select", { "aria-label": "Domain", on: { change: e => { x.domain = e.target.value; runSearch(); } } },
       [{ id: "", title: "Any domain" }, ...(d.domains || [])].map(o => el("option", { value: o.id, text: o.title, selected: o.id === x.domain }))),
     el("button", { class: "primary", type: "submit", text: "Search" }));
-  const results = x.results === null ? empty("Search or pick an entity", "Results list the current and observed entities only.")
+  const results = x.results === null ? empty("Search or pick an entity", "Draft specifications are marked as proposed.")
     : table(["Entity", "Kind", "State", "Scope"], x.results.map(r => ({ key: r.id, cells: [el("span", { class: "entity-name", text: r.title || r.id, title: r.id }), badge(r.kind), badge(r.state), r.scope || "—"] })),
       { onSelect: id => focusNode(id), selected: x.focus, emptyText: "No matching entities" });
   const graph = el("div", {}, x.graph ? graphView(x.graph) : empty("Loading neighbourhood…", ""));
@@ -546,7 +546,7 @@ function explorer() {
         [["both", "Both directions"], ["in", "Impact (who depends on it)"], ["out", "Dependencies"]].map(([v, t]) => el("option", { value: v, text: t, selected: v === x.direction }))),
       el("select", { "aria-label": "Depth", on: { change: e => { x.depth = e.target.value; focusNode(x.focus, false); } } },
         ["1", "2", "3"].map(v => el("option", { value: v, text: v + (v === "1" ? " hop" : " hops"), selected: v === x.depth })))), graph, linkLegend()],
-      { hint: "Proposed, inferred and retired entities are not connected." }))];
+      { hint: "Links from draft specifications describe proposals. They do not prove acceptance." }))];
 }
 async function runSearch(initial = false) {
   const x = state.explorer;
@@ -598,7 +598,7 @@ function graphView(g) {
       }),
       nodes.map(n => svg("g", { class: `gnode ${n.kind}${n.id === focus ? " focus" : ""}`, tabindex: "0", on: { click: () => focusNode(n.id), keydown: e => { if (e.key === "Enter") focusNode(n.id); } } },
         svg("circle", { cx: pos[n.id].x, cy: pos[n.id].y, r: n.id === focus ? 12 : 8 }),
-        svg("text", { x: pos[n.id].x, y: pos[n.id].y + 24, "text-anchor": "middle", text: (n.title || n.id).slice(0, 26) }),
+        svg("text", { x: pos[n.id].x, y: pos[n.id].y + 24, "text-anchor": "middle", text: (n.state === "proposed" ? "[proposed] " : "") + (n.title || n.id).slice(0, 26) }),
         svg("title", { text: `${n.kind} · ${n.id} · ${n.state}` }))))),
     absent.length ? el("p", { class: "muted wrap", text: "Not in the index: " + absent.join(", ") + (g.unresolved_total > absent.length ? ` and ${fmt(g.unresolved_total - absent.length)} more` : "") }) : null,
   ];

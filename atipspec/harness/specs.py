@@ -28,7 +28,7 @@ from ..junit import bare, covers, read_report, report_time, unloadable
 from ..trust import canonical, date_time, digest, read_regular, timestamp
 from ..ui import visible
 from . import access, chat, drafts, naming, tracking
-from .given import decisions as binding
+from .given import decisions as binding, waiting
 from .quality import TEST_PATH
 from .records import started
 from .store import bounded, clean_text, emit, get, put, title
@@ -103,12 +103,31 @@ def named_in(db, ref):
 
 
 def naming_file(db, ws, file):
-    """The specifications that name a file as a test or as code of a criterion, and which criteria do."""
-    path, found = file.split(":", 2)[2], []
-    for ref in sorted(_naming(db, [file])):
-        which = [ac for ac, its in shape(ws, ref).get("criteria", {}).items() if any(
-            re.split(r"::|#", OTHER.sub("", name, count=1))[0] == path for name in [*its["tests"], *its["code"]])]
-        found.append({"path": ref.split(":", 2)[2], "criteria": which})
+    """The specifications that name a file as a test or as code of a criterion, and which criteria do. While a draft waits, those that are
+    accepted, which are in force until it is, and apart those that the draft has in another way or has alone."""
+    found, drafted, named = [], waiting(ws), _naming(db, [file])
+
+    def criteria(ref, name):
+        """Those of one file. Which is the draft of which is known already: to ask again for each page goes through all of them."""
+        try:
+            path = local(ws.repository(ref.split(":")[1]), name)
+            return living(read_regular(path).decode("utf-8", "replace"), ref.split(":", 2)[2]).get("criteria", {}) if path.is_file() else {}
+        except (OSError, ValueError, KeyError, AtipSpecError):
+            return {}
+
+    def naming(ref, its):
+        return [ac for ac, one in its.items() if any(linked(ref.split(":")[1], name).partition("#")[0] == file for name in [*one["tests"], *one["code"]])]
+
+    for ref in sorted({*named, *drafted}):
+        page = ref.split(":", 2)[2]
+        was = criteria(ref, page)
+        says = criteria(ref, drafted[ref]) if ref in drafted else was
+        accepted = naming(ref, was)
+        only = [ac for ac in naming(ref, says) if ac not in accepted or _said(was[ac]) != _said(says[ac])]
+        if accepted or ref in named and not only:
+            found.append({"path": page, "criteria": accepted})
+        if only:
+            found.append({"path": page, "criteria": only, "state": "proposed"})
     return found
 
 

@@ -23,7 +23,7 @@ from ..errors import AtipSpecError
 from ..legacy import CONFIG
 from ..project import resource_root
 from . import approvals, looked, naming, specs, tracking, words
-from .graph import around, search, within
+from .graph import around, mark_drafts, search, within
 from .monitor import read_view
 from .records import unseal
 from .store import UNREADABLE, CorruptIndex, CorruptState, clean_text, connect, events, get, listed, records, safe_metrics, transaction
@@ -64,14 +64,14 @@ def _search(db, params):
     elif by_domain:
         candidates = records(
             db,
-            """SELECT id,title,kind,scope,state FROM nodes WHERE id IN (SELECT value FROM json_each(?))
+            """SELECT id,title,kind,scope,state,owner FROM nodes WHERE id IN (SELECT value FROM json_each(?))
             AND state IN ('current','observed') ORDER BY kind,title""",
             json.dumps(sorted(by_domain)),
         )
     else:
         candidates = records(
             db,
-            """SELECT id,title,kind,scope,state FROM nodes WHERE (?='' OR scope=?)
+            """SELECT id,title,kind,scope,state,owner FROM nodes WHERE (?='' OR scope=?)
             AND (?='' OR kind=?) AND state IN ('current','observed') AND kind NOT IN ('directory','file')
             ORDER BY state,kind,title LIMIT 60""",
             repo, "repo:" + repo, kind, kind,
@@ -353,7 +353,9 @@ def query(root, path, params):
                     db, "SELECT id,title FROM nodes WHERE kind='domain' AND state='current' ORDER BY title LIMIT 200")
             return view
         if path == "/search":
-            return safe_metrics(_search(db, params))
+            hits = _search(db, params)
+            mark_drafts(db, ws, hits)
+            return safe_metrics(hits)
         if path == "/task":
             # Task objectives are bounded and redacted when recorded; event metrics were filtered on emit.
             return _task(db, ws, _param(params, "id"))
@@ -369,7 +371,9 @@ def query(root, path, params):
                               FROM nodes WHERE id=?""",
                 (key,),
             ).fetchone()
-            result["focus"] = safe_metrics(dict(row)) if row else None
+            focus = dict(row) if row else None
+            mark_drafts(db, ws, [*result["nodes"], *([focus] if focus else [])])
+            result["focus"] = safe_metrics(focus) if focus else None
             return result
         if path == "/evidence":
             record = unseal(ws, "evidence", _param(params, "id"))

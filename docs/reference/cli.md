@@ -514,6 +514,8 @@ Known limits of these uses:
 
 ### `atipspec graph`
 
+The graph, impact report and dashboard mark draft specifications and changed requirements as `proposed`. A link describes what the page declares. It does not establish approval. `impact` names apart the criteria that only the draft has or changes. `verify` checks the accepted version.
+
 ```text
 atipspec graph ID [--root DIR] [--depth D] [--direction in|out|both] [--limit N] [--relation TYPE] [--history]
 ```
@@ -527,7 +529,7 @@ static import), inferred (a call resolved by name, a JS/TS pattern) or unknown (
 the manifest names. JS/TS calls are recorded only through relative imports or declarations in
 the same file. Check confidence and coverage before relying on an inferred call. What a specification names as `Code:` is stored
 as `implemented-by`, from the requirement to the code, and is `implements` read the other way. `unresolved` lists what the index
-does not have; an entity that is proposed, inferred or retired is not in it, and its links are followed only with `--history`.
+does not have; an entity that the memory or a decision has as proposed, inferred or retired is not in it, and its links are followed only with `--history`. Those of a draft specification are followed.
 
 ### `atipspec impact`
 

@@ -935,7 +935,7 @@ NEXT = {
     "the change and runs this in their terminal:",
     "unindexed-scope": "the file is not in the index (ignored, too large or not text), so its change could not be "
     "verified. Ask the person.",
-    "missing-knowledge": "required workspace context is missing. Check status and run doctor.",
+    "missing-knowledge": "required workspace context is missing. Ask the person to run atipspec doctor in their terminal and restore missing rules.",
     "insufficient-budget": "the required context does not fit the token budget of the workspace.",
     "unresolved-conflicts": "the workspace records contradict each other. Check status and settle them first.",
     "budget-exceeded": "this task used up a budget of .atipspec/workspace.json. The person can raise it, or finish asks them to end over it.",

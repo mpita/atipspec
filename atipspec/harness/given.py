@@ -141,15 +141,21 @@ def decided(ws, key, state):
     of itself is no yes: whoever writes it writes that too."""
     if not key.startswith("legacy:"):
         return state == "current"
-    from ..accept import contract_acceptance
+    from ..accept import contract_subject, digest_without_status, read_contract_record
     from ..project import Project
 
     _, repo, _, name = key.split(":", 3)
     try:
         project = Project(Path(ws.repository(repo)))
-        found = contract_acceptance(project) if (project.dot / "config.yaml").is_file() else None
-        return bool(found) and found.state == "accepted" and any(
-            name == one or name.startswith(one + "-") for one in found.record.get("decisions") or [])
+        found = read_contract_record(project) if (project.dot / "config.yaml").is_file() else None
+        path = local(project.dot, f"decisions/{name}.md")
+        if not found or not found["content"] or found.get("subject") != contract_subject(project, found["content"]):
+            return False
+        expected = found["content"].get(project.rel(path))
+        if not expected or not path.is_file():
+            return False
+        meta, _ = frontmatter.split(read_regular(path).decode("utf-8"))
+        return meta.get("status") not in ("rejected", "superseded") and expected == digest_without_status(path)
     except (OSError, ValueError, AttributeError, AtipSpecError):
         return False
 

@@ -482,7 +482,8 @@ def workflow(risk, context, *, authorized=False, ask=False):
     if level == "HIGH" and action in PREPARE:
         steps.append("prepare")
     sensitive = level == "CRITICAL" or (level == "HIGH" and action not in PREPARE)
-    if (ask or (sensitive and not authorized)) and action != "inspect":
+    # A client prompt runs the command immediately on approval. It cannot supply missing rules.
+    if known and (ask or (sensitive and not authorized)) and action != "inspect":
         # A person decides: approve, change, redirect, rescope, reject or cancel.
         steps.append("request-authorization")
         blocked = blocked or "authorization-required"

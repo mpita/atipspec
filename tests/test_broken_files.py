@@ -453,7 +453,7 @@ class Broken(Clients):
         good = shared.read_bytes()
         for path, text, why in (
             (shared, b"{\n<<<<<<< HEAD\n=======\n>>>>>>> theirs\n}\n", "unresolved Git conflict, line 2"),
-            (shared, b"{", "Expecting property name"), (shared, b"[" * 200_000, "recursion"), (shared, b"\xff", "decode"),
+            (shared, b"{", "Expecting property name"), (shared, b"[" * 200_000, "(?:recursion|Stack overflow)"), (shared, b"\xff", "decode"),
             (shared, b'{"\\u001b[2J": 1, "\\u001b[2J": 2}', r"Duplicate JSON key \\u001b\[2J"),
             (shared, good.replace(b'"rules": []', b'"rules": [1]'), "Invalid policy rule 1"),
             (own, b"{", "Expecting property name"), (own, b'{"paths": {"api": "api"}}', "unknown repository api"),
