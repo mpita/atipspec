@@ -853,6 +853,18 @@ class TaskIdentityTests(Hooks):
         self.prompt("Now rename the variable")  # a different request is a new turn
         self.assertEqual(self.session_tasks()[0]["turns"], 2)
 
+    def test_what_tells_that_it_came_twice_is_the_time_between_both(self):
+        """And not the second of the clock at which the first one came."""
+        for second in (0, 4, 9):
+            for after, turns in ((1, 1), (9, 1), (11, 2)):
+                with self.subTest(second=second, after=after):
+                    session = f"clock-{second}-{after}"
+                    for at in (second, second + after):
+                        with patch("atipspec.harness.lifecycle.timestamp", lambda at=at: f"2027-01-02T10:00:{at:02}.000000Z"):
+                            self.prompt("yes", session)
+                    (agent,) = [a for a in self.command("agents") if a["session"] == session]
+                    self.assertEqual(agent["turns"], turns)
+
     def test_an_unrelated_request_after_completed_work_gets_its_own_task(self):
         self.write("other.py", "y = 1\n")
         self.command("index")
