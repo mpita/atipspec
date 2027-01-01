@@ -251,6 +251,13 @@ class LifecycleTests(Hooks):
         (usage,) = [e for e in self.command("events", limit=500) if e["topic"] == "usage.reported"]
         self.assertEqual((usage["confidence"], usage["source"]), ("CONFIRMED", "provider"))
 
+    def test_cache_is_part_of_input_and_missing_counts_stay_unknown(self):
+        for turn, cached in enumerate((4, None, 12)):
+            self.hook("PostModelRequest", "s", "codex", turn_id=str(turn),
+                      token_usage={"input_tokens": 7, "output_tokens": 5, "cached_input_tokens": cached})
+        self.assertEqual(self.command("status")["usage"]["context"]["measured"],
+                         {"reports": 3, "tokens": 36, "cache_reports": 1, "cached_input_tokens": 4, "uncached_input_tokens": 3})
+
     def test_claude_does_not_accept_codex_only_events(self):
         reply = self.hook("PostModelRequest", token_usage={"input_tokens": 1})
         self.assertEqual(reply, {})

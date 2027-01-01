@@ -49,7 +49,7 @@ KNOWN = re.compile("|".join((
     r"(?:nx|turbo) (?:run )?(?:build|test|lint|dev|serve|typecheck)\b", r"python[\d.]* -m (?:venv|build|json\.tool|py_compile|compileall|zipfile -l|tarfile -[lt]|pip|coverage|pytest|unittest|mypy|timeit|pydoc|site|webbrowser)\b")))
 # The tools of an environment are the ones of their name.
 INSTALLED = re.compile(r"^(?:[\w./$-]*/)?(?:\.?venv|\.?env|node_modules/\.bin|vendor/bin)/(?:bin/|Scripts/)?(?=[\w.-]+$)")
-# What serves the project, checks it or builds it, and writes none of its sources.
+# Recognized project tasks. Their names alone cannot establish what they write.
 SERVES = re.compile(
     r"python[\d.]* -m http\.server\b|php -S\b|(?:npx |bunx |pnpm (?:exec |dlx )?|yarn (?:dlx )?)?(?:serve|http-server|live-server|vite|next (?:dev|start|build)|"
     r"(?:nuxt|astro|ng) (?:dev|serve|build)|wrangler dev|playwright test|cypress run|vitest|jest|tsc)(?![\w:-])(?!.*(?:--fix|--write| -u\b|--update))|"
@@ -57,7 +57,11 @@ SERVES = re.compile(
     r"(?:\./)?(?:gradlew|mvnw|gradle|mvn) (?:test|check|build|verify|compile)$|(?:bundle exec )?rspec\b|"
     r"(?:npm|pnpm|yarn|bun) (?:run )?(?:dev|start|serve|preview|watch|test|build|lint|typecheck|check)(?![\w:-])(?!.*--(?:fix|write))|"
     r"(?:uvicorn|gunicorn|hypercorn|flask run|rails s(?:erver)?)\b|(?:python[\d.]* )?manage\.py (?:runserver|check|test)\b")
-# A task of the project: only its name says what it does, and those above are the ones that write no source.
+# These commands may run project code even when their advertised purpose is verification.
+PROJECT_CODE = re.compile(
+    r"(?:(?:uv|poetry|hatch|pdm|pipenv) run (?:-\S+ )*)?(?:python[\d.]* -m (?:pytest|unittest|coverage|build)|pytest|py\.test|coverage run|tox|nox)\b|"
+    r"(?:go|cargo|dotnet|swift|flutter|mix) (?:build|test|check|bench|compile)\b|(?:gradlew?|mvnw?|php artisan|rake|rails|bundle exec rake)\b|"
+    r"docker(?: compose|-compose) (?:exec|run)\b|(?:node|ruby) .*?(?:-r|--require|--import|--loader|--test)\b|(?:nx|turbo|make|just|task)\b")
 TASKS = re.compile(r"(?:npm|pnpm|yarn|bun|nx|turbo|make|just|task|rake|grunt|gulp|composer|deno) ")
 # The tools with which an assistant looks at a page: what they change is there, and not in the files of the project.
 LOOKS_AT = re.compile(r"(?i)^mcp__[\w-]*(?:chrome|browser|playwright|puppeteer|devtools|simulator|computer)|"
@@ -217,8 +221,11 @@ def _part(found, part, depth, defined):
     if len(words) == 2 and words[1] in ("--version", "-v", "-V", "--help", "version", "help") and "/" not in words[0]:
         return
     whole = " ".join(w for w in part.written if w not in KEYWORDS)
-    if any(map(SERVES.match, (" ".join(words), whole))) and ("/" not in words[0] or re.match(r"\./(?:gradlew|mvnw)$", words[0])):
+    if any(map(PROJECT_CODE.match, (" ".join(words), whole))):
         found.task = found.task or " ".join(words[:3])
+    if any(map(SERVES.match, (" ".join(words), whole))) and ("/" not in words[0] or re.match(r"\./(?:gradlew|mvnw)$", words[0])):
+        if not re.match(r"python[\d.]* -m http\.server\b|docker(?: compose|-compose) (?:logs|ps)\b", " ".join(words)):
+            found.task = found.task or " ".join(words[:3])
         return
     line = " ".join("'" + w.replace("'", "'\\''") + "'" if re.search(r"[^\w./:=@%+-]", w) else w for w in words)
     if "xargs" in part.written and program != "xargs" and not only_parses(part, found.line):  # the files are what another command says

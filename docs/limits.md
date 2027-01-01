@@ -33,10 +33,14 @@ A [rule that asks before](decide/approve.md#before) is about what each call says
 | A command that names its files | The same | The same |
 | Code on the line that does not say them | It does not run. The assistant uses its editor | The same |
 | A program that decides them: a generator, a formatter, `./script` | It asks for permission, for that exact command, and again if a program or configuration that it may run changes. A yes lets it write in any file | The same, in its prompt or in your terminal |
-| Tests, builds and servers with a usual name (`npm test`, `pytest`, `npm run build`, `make test`) | They run. If one writes a sensitive file it is seen when it ends, and nothing else is written until you decide | The same |
+| Tests, builds and servers with a usual name (`npm test`, `pytest`, `npm run build`, `make test`) | When they run project code that can choose its own output files, permission is requested before execution. This includes recognized Node and Ruby preloads. | The same |
 | A tool that does not reach the hooks, a program that was already running, or yourself | It is seen later, or at the end | The same |
 
-To restore a file is not to have asked before, so AtipSpec does not offer it as such. What code opens, in a file that said nothing of access, is known by its content: only the editor says it before. To close the rest, use what the system enforces: [the sandbox](#sandbox), a container, or `CODEOWNERS` in your repository. A program started with `node -r` or `ruby -r` is not asked about: what it writes is seen when it ends.
+If a rule forbids writes and a program chooses its own destinations, the operation is blocked. Use the editor when a rule depends on content and the command cannot show the new code. A test needs no further permission for individually named sensitive files once all of them are authorized.
+
+Under `usage.context`, `decisions` counts recorded requests, resolutions and denials. One answer can cover several decisions. `mean_ms` measures time from hook entry to a request or denial. `measured.cache_reports` counts reports that distinguish cached from uncached input. Cached tokens are already part of input.
+
+To restore a file is not to have asked before, so AtipSpec does not offer it as such. Hooks can stop only calls they receive and recognize. External processes and tools that conceal their behavior can write outside that control. To prevent those writes too, restrict process permissions at the OS level.
 
 Once you authorized that code and the work is checked, you are not asked to accept it at the end: the tests, and the reviews of its code and its security by other agents, take the place of your look. AtipSpec knows which content each review was about, and not how well it was read. If you want to see every such change yourself before it ends, give the rule the level `HIGH`: it is then accepted at the end.
 

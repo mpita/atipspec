@@ -921,6 +921,9 @@ def _forward(ws, name, event, payload):
             tokens = values.get("total_tokens")
             if tokens is None and {"input_tokens", "output_tokens"} <= values.keys():
                 tokens = values["input_tokens"] + values["output_tokens"]
+            if "input_tokens" in values and 0 <= values.get("cached_input_tokens", -1) <= values["input_tokens"]:
+                options["cached_input_tokens"] = values["cached_input_tokens"]
+                options["uncached_input_tokens"] = values["input_tokens"] - values["cached_input_tokens"]
         options["tokens"] = tokens
         options["status"] = payload.get("status") if payload.get("status") in ("completed", "failed", "cancelled") else None
         if isinstance(correlation, str) and correlation:

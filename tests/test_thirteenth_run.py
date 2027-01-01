@@ -405,7 +405,7 @@ class OnlyTheSyntax(Before):
                      "cat > package.json <<'EOF'\n{\"scripts\": {\"check\": \"node --check web/app.mjs\", \"start\": \"NODE_OPTIONS=--inspect node web/app.mjs\"}}\nEOF",
                      "git commit -m 'Use node --check, without NODE_OPTIONS=x'", "git add -A && git commit -m \"$(cat <<'EOF'\nnode --check and NODE_OPTIONS=x\nEOF\n)\"",
                      "cat > docs/check.md <<'EOF'\nRun `node --check web/app.mjs` with NODE_OPTIONS=x\nEOF", "atipspec note 'node --check runs with NODE_OPTIONS=x'",
-                     "NODE_ENV=test npm test; grep -rn 'node --check' docs"):
+                     "NODE_ENV=test grep -rn 'node --check' docs"):
             for at in CLIENTS:
                 with self.subTest(line, at=at[1]):
                     self.setUp()
@@ -424,8 +424,10 @@ class OnlyTheSyntax(Before):
             with self.subTest(at[1]):
                 self.setUp()
                 self.says("Genera el cliente", at)
-                for each in (line, *(f"{one} && node --test tests/" for one in READS)):
-                    self.assertIsNone(self.do(each, at=at), each)
+                for one in READS:
+                    self.assertIsNone(self.do(one, at=at), one)
+                for each in (line, "NODE_ENV=test npm test; grep -rn 'node --check' docs", *(f"{one} && node --test tests/" for one in READS)):
+                    self.assertIsNotNone(self.do(each, lambda: self.fail("tests ran"), at=at), each)
                 self.assertEqual(self.authorized(), [])
         for more in RUNS:
             if re.search(r"-- web| -r |list|ls web|\$X|>", more):

@@ -845,7 +845,7 @@ EDITOR = ("In this project some files are authorized before they are changed, an
 def _before(db, ws, task, files, factors, extra):
     """In a project where some changes are authorized before they are made, what this call says that it writes. Returns why it does
     not run, the files that nobody authorized, and the factors of the call. Nobody is asked about a script: the editor says it."""
-    if not policy.before(db, ws):
+    if not (rules := policy.before(db, ws)):
         return None, {}, factors
     start = started(ws, task, db) if task and task.get("execution") else None
     names, code, program, future = list(files), False, None, None
@@ -853,14 +853,17 @@ def _before(db, ws, task, files, factors, extra):
         future = extra["future"]() if callable(extra.get("future")) else {}
     elif callable(extra.get("says")):
         names, code, program, named = extra["says"]()
-        if named and not program and any(writes.DEFINES.search(ref) for ref in [*names, *((task or {}).get("changed") or ())]):
-            program = named  # this work changed what that name runs
+        if named and not program:
+            program = named  # a familiar task name does not constrain the program it runs
     unread = policy.unread_access(db, ws, [f for f in names if f not in (future or {})])
     # What is there already and nobody authorized is asked now, before anything else is written.
     guard = policy.guarded(db, ws, names, start, future)
-    if any("forbidden" in why for why in guard.values()):
+    if any("forbidden" in why for why in guard.values()) or (program and any(rule["level"] == "FORBIDDEN" for rule in rules)):
         return "forbidden", {}, factors
     waits = {**policy.left(task, policy.guarded(db, ws, set((task or {}).get("changed") or ()) - set(names), start), written=True), **policy.left(task, guard)}
+    # A new access check can be introduced even in a file with no previous access profile.
+    if not files and policy.by_access(db, ws) and any(not access.inert(ref) and ":.atipspec/" not in ref for ref in names):
+        code = True
     if not waits and (code or unread and not files):
         return words.say(EDITOR, get(db, SPEAKS, "en")), {}, factors
     if files and (hidden := [f for f in names if f not in (future or {})]) and policy.by_access(db, ws) and (unread or len(names) > 1):
@@ -2233,6 +2236,7 @@ def _usage(db, ws, session, task, extra):
         confidence="CONFIRMED" if tokens is not None else "UNKNOWN",
         session=session,
         tokens=tokens,
+        **{k: extra[k] for k in ("cached_input_tokens", "uncached_input_tokens") if type(extra.get(k)) is int},
         status=extra.get("status"),
     )
     if task and tokens is not None:
@@ -2659,7 +2663,7 @@ def handle_event(
     def needed(task):
         return _needs_refresh(stage, action, extra, task, get(db, LOOSE))
 
-    with event_scope(source="hook", provider=name, session=session), connect(ws) as db:
+    with event_scope(source="hook", provider=name, session=session, hook_start=time.perf_counter()), connect(ws) as db:
         ready = _ready(db, ws, stage, needed(tracking.session_task(db, name, session)))
         if not ready and stage != "turn.started":  # the request is kept, also before there is an index
             return _response(None)

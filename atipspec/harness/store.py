@@ -697,6 +697,8 @@ def emit(
         latest = db.execute("SELECT max(at) FROM events").fetchone()[0]
         if latest and date_time(at) < date_time(latest):
             metrics["late"] = True
+        if topic in ("approval.requested", "action.denied") and "hook_start" in info:
+            metrics["decision_ms"] = round((time.perf_counter() - info["hook_start"]) * 1000, 3)
         session = metrics.get("session") if isinstance(metrics.get("session"), str) else info.get("session")
         cursor = db.execute(
             """INSERT INTO events(at,topic,metrics,id,workspace,task_id,execution,provider,source,confidence,session)
