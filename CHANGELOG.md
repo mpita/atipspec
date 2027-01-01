@@ -41,6 +41,8 @@ What it checks and shows:
 - **A link that somebody declared is drawn as confirmed.** What a specification or a decision declares about code, tests and other pages was dashed, as if it had been guessed. Solid is confirmed, dashed is inferred and dotted is unknown.
 - **`atipspec graph ID --relation implements` finds the code that a specification names**, and an entity that is only proposed is no longer called an unresolved reference.
 - **Two dashboards can be open at once in the same browser.** Opening the second one closed the first.
+- **The source package no longer has the tests.** It is the code that `pip` and `uv` install, and nothing changes for who installs it. Among the examples of the tests there are lines that download code and run it, which AtipSpec has to recognise
+  before they run, and a scanner can take them for real. They are in the repository, as before.
 
 ## 1.0.0 — You talk, and you decide
 

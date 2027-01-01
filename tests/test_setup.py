@@ -115,6 +115,17 @@ class Setup(unittest.TestCase):
         patterns = data["tool"]["setuptools"]["package-data"]["atipspec"]
         self.assertTrue(any(source in (REPO / "atipspec").glob(p) for p in patterns))
 
+    def test_no_package_has_the_tests(self):
+        """Their examples of lines that download code and run it can be taken for real by a scanner. Setuptools puts
+        tests/test*.py in the source package by itself, and of what MANIFEST.in says of a file, the last thing is what counts."""
+        lines = [line.split() for line in (REPO / "MANIFEST.in").read_text(encoding="utf-8").splitlines() if line.strip() and not line.startswith("#")]
+        self.assertIn(["prune", "tests"], lines)
+        after = {line[0] for line in lines[lines.index(["prune", "tests"]) + 1:]}
+        self.assertLessEqual(after, {"prune", "exclude", "recursive-exclude", "global-exclude"}, "nothing comes back after it")
+        setuptools = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))["tool"]["setuptools"]
+        self.assertEqual([name for name in setuptools["packages"] if name.partition(".")[0] != "atipspec"], [])
+        self.assertEqual([name for patterns in setuptools["package-data"].values() for name in patterns if ".." in name or "tests" in name], [])
+
     def test_own_files_are_extended_and_given_back_on_disconnect(self):
         settings = '{\n  "model": "opus",\n  "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "x"}]}]}\n}'
         for end, newline in (("", "\n"), ("\n", "\n"), ("", "\r\n"), ("\r\n", "\r\n")):

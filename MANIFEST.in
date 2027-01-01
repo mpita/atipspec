@@ -1,3 +1,4 @@
-# The tests of the source package need their helpers and their data, not only the files named test_*.py.
-graft tests
+# The source package is the code that is installed. The tests are in the repository: among their examples there are lines that
+# download code and run it, which AtipSpec has to recognise, and a scanner can take them for real.
+prune tests
 global-exclude __pycache__ *.py[cod]
