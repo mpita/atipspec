@@ -15,6 +15,7 @@ from pathlib import Path, PurePosixPath
 
 from ..errors import AtipSpecError
 from ..trust import read_regular
+from .given import accepted, telling, waiting
 from .store import clean_text, get
 from .workspace import local, require
 
@@ -27,6 +28,7 @@ VOCABULARY = ("implements", "depends_on", "requires", "affects", "consumes", "pr
 EQUIVALENT = {
     "depends": ("depends_on", False), "imports": ("depends_on", False), "calls": ("depends_on", False),
     "uses": ("consumes", False), "provided-by": ("provides", True), "implementation": ("implements", True),
+    "implemented-by": ("implements", True),
     "tested-by": ("validates", True), "tests": ("validates", False), "decided-by": ("constrained_by", False),
     "constrained-by": ("constrained_by", False), "depends-on": ("depends_on", False),
     "owned-by": ("owned_by", False), "related-to": ("related_to", False),
@@ -38,6 +40,14 @@ STRUCTURAL = {"contains", "defines"}
 # resolved static import (confidence 0.8 or more); inferred when it comes from a pattern or a call
 # resolved by name; unknown when one end does not exist in the index.
 CONFIRMED_AT = 0.8
+# What is read from the file system and from code, by the thousand: the first that is left out of a drawing.
+CODE_KINDS = {"file", "test-file", "directory", "contract-document", "function", "class", "test", "const", "interface", "operation"}
+LINKS = 50_000  # links that are read for a drawing, at most: with more, it says that there can be others
+# Exclude retired nodes before expanding either direction. A historical decision
+# must not silently connect two current requirements in an impact calculation.
+CURRENT_ENDS = """ AND NOT EXISTS (
+            SELECT 1 FROM nodes n WHERE n.id IN (edges.source,edges.target)
+            AND n.state NOT IN ('current','observed'))"""
 
 
 def vocabulary(kind: str) -> tuple[str, bool]:
@@ -85,9 +95,11 @@ class Graph:
         )
 
 
-def search(db, query, *, limit=15, history=False):
+def search(db, query, *, limit=15, history=False, request=False, kind="", scope="", among=None):
+    """What matches these words, the best first. ``kind``, ``scope`` and ``among`` (IDs) choose before the limit cuts, not after.
+    ``request``: it is what a person asked for, whole, and not a name: only its words that say what it is about count."""
     require(type(limit) is int and 1 <= limit <= 100, "Search limit must be 1..100")
-    terms = list(dict.fromkeys(re.findall(r"[^\W_]+", query.lower())))[:16]
+    terms = telling(query) if request else list(dict.fromkeys(re.findall(r"[^\W_]+", query.lower())))[:16]
     if not terms:
         return []
     select = "SELECT n.id,n.kind,n.title,n.state,n.scope,n.owner,substr(n.body,1,400) AS excerpt "
@@ -95,13 +107,16 @@ def search(db, query, *, limit=15, history=False):
     state = " AND NOT (n.kind='file' AND n.title LIKE '.atipspec/%')"
     if not history:
         state += " AND n.state IN ('current','observed')"
+    state += " AND n.kind=?" * bool(kind) + " AND n.scope=?" * bool(scope)
+    state += " AND n.id IN (SELECT value FROM json_each(?))" * (among is not None)
+    chosen = [*filter(None, (kind, scope)), *([json.dumps(sorted(among))] if among is not None else [])]
     if get(db, "fts"):
         sql = select + (
             "FROM search JOIN nodes n ON n.rowid=search.rowid WHERE search MATCH ?"
             + state
             + " ORDER BY n.state='current' DESC,bm25(search,6,4,1),n.id LIMIT ?"
         )
-        params = [" OR ".join(f'"{term}"' for term in terms)]
+        params = [" OR ".join(f'"{term}"' + "*" * (request and len(term) > 3) for term in terms), *chosen]
     else:
         rank = " + ".join(["(instr(lower(n.id || ' ' || n.title || ' ' || n.body), ?) > 0)"] * len(terms))
         sql = (
@@ -110,7 +125,7 @@ def search(db, query, *, limit=15, history=False):
             + state
             + f" ORDER BY n.state='current' DESC,({rank}) DESC,n.id LIMIT ?"
         )
-        params = terms * 2
+        params = [*terms, *chosen, *terms]
     return [dict(row) for row in db.execute(sql, (*params, limit))]
 
 
@@ -394,6 +409,16 @@ def _read(root, name):
     return ""
 
 
+def _agreed(db, ws, hit):
+    """Whether what was accepted has this requirement too, word for word: the index has the draft in the place of its page."""
+    from ..delivery import parse_spec
+
+    if "#" not in hit["id"] or not (said := accepted(ws, hit["owner"])):
+        return False
+    body = db.execute("SELECT body FROM nodes WHERE id=?", (hit["id"],)).fetchone()[0].strip()
+    return any((one.id, one.title, "\n".join(one.body).strip()) == (hit["id"].partition("#")[2], hit["title"], body) for one in parse_spec(said).requirements)
+
+
 def find(db, ws, query, *, limit=15, history=False):
     """search(), with the definitions of exactly that name first, each with who uses it, and every hit with its place."""
     others = search(db, query, limit=limit, history=history)
@@ -402,8 +427,11 @@ def find(db, ws, query, *, limit=15, history=False):
     named = {hit["id"] for hit in exact}
     hits = [*exact, *(hit for hit in others if hit["id"] not in named)][:limit]
     m = _Map(db, ws, history) if exact else None
+    drafted = waiting(ws) if any(hit["id"].startswith("legacy:") for hit in hits) else {}
     for hit in hits:
         hit.update(_place(db, ws, hit["id"]))
+        if hit["owner"] in drafted and not _agreed(db, ws, hit):
+            hit["state"] = "proposed"
         if hit["id"] in named:
             hit["used_by"] = _uses(m, hit["id"])
     if m:
@@ -580,6 +608,19 @@ def cycles(edges):
     return found
 
 
+def _told(edge, missing):
+    """An edge with its vocabulary term and how sure it is."""
+    broken = missing & {edge["source"], edge["target"]}
+    edge["verified"] = bool(edge["verified"] and not broken)
+    edge["relation"], edge["inverse"] = vocabulary(edge["type"])
+    edge["evidence"] = (
+        "unknown" if broken
+        else "confirmed" if (edge["confidence"] or 0) >= CONFIRMED_AT
+        else "inferred"
+    )
+    return edge
+
+
 def walk(db, start: str, *, direction="out", depth=1, limit=80, relation=None, history=False, structure=True):
     require(direction in ("out", "in", "both"), "Direction must be in, out or both")
     require(
@@ -587,14 +628,7 @@ def walk(db, start: str, *, direction="out", depth=1, limit=80, relation=None, h
         "Depth must be 1..8 and edge limit 1..300",
     )
     require(type(history) is bool, "Expected a history flag")
-    # Exclude retired nodes before expanding either direction. A historical decision
-    # must not silently connect two current requirements in an impact calculation.
-    visible = "" if history else " AND state IN ('current','observed')"
-    filters = "" if structure else " AND type != 'contains'"
-    if not history:
-        filters += """ AND NOT EXISTS (
-            SELECT 1 FROM nodes n WHERE n.id IN (edges.source,edges.target)
-            AND n.state NOT IN ('current','observed'))"""
+    filters = ("" if structure else " AND type != 'contains'") + ("" if history else CURRENT_ENDS)
     kinds = stored_types(relation) if relation else []
     filters += f" AND type IN ({','.join('?' for _ in kinds)})" if relation else ""
     pending = deque([(start, 0)])
@@ -627,25 +661,76 @@ def walk(db, start: str, *, direction="out", depth=1, limit=80, relation=None, h
     nodes = [
         dict(row)
         for row in db.execute(
-            f"SELECT id,kind,title,state,scope,owner FROM nodes WHERE id IN ({marks}){visible} ORDER BY id",
+            f"SELECT id,kind,title,state,scope,owner FROM nodes WHERE id IN ({marks}) ORDER BY id",
             sorted(seen),
         )
     ]
     missing = seen - {n["id"] for n in nodes}
-    for edge in edges.values():
-        broken = missing & {edge["source"], edge["target"]}
-        edge["verified"] = bool(edge["verified"] and not broken)
-        edge["relation"], edge["inverse"] = vocabulary(edge["type"])
-        edge["evidence"] = (
-            "unknown" if broken
-            else "confirmed" if (edge["confidence"] or 0) >= CONFIRMED_AT
-            else "inferred"
-        )
     return {
-        "nodes": nodes,
-        "edges": list(edges.values()),
+        "nodes": [n for n in nodes if history or n["state"] in ("current", "observed")],  # only the start can be another
+        "edges": [_told(edge, missing) for edge in edges.values()],
         "unresolved": sorted(missing),
         "cycles": cycles(edges.values()),
         "truncated": truncated,
         "depth": depth,
+    }
+
+
+def _entity(db, key):
+    return db.execute("SELECT id,kind,title,state,scope,owner FROM nodes WHERE id=?", (key,)).fetchone()
+
+
+def within(db, start: str, *, direction="both", depth=1):
+    """What is within ``depth`` links of an entity: ({ID: from where it was reached}, the nearest first; the links; whether there
+    can be more). It reads every link, and not the first ones: a rule would be left out by the calls that were read before it.
+    It does not go on from what the index does not have: two modules that import the same library are not near for that."""
+    first = _entity(db, start)
+    # What a folder holds is what there is to see of it. From anywhere else it would bring every file next to one.
+    folder = first and first["kind"] in ("directory", "repository")
+    filters = CURRENT_ENDS + " AND NOT (type='contains' AND provenance='filesystem')" * (not folder)
+    ends = [("source", "target")] * (direction != "in") + [("target", "source")] * (direction != "out")
+    pending, links, through = deque([(start, 0)]), {}, {start: None}
+    while pending and pending[0][1] < depth and len(links) < LINKS:
+        key, distance = pending.popleft()
+        if key != start and not _entity(db, key):
+            continue
+        for here, there in ends:
+            for row in db.execute(f"SELECT * FROM edges WHERE {here}=?{filters} ORDER BY type,source,target,owner", (key,)):
+                links[tuple(row)] = row
+                if row[there] not in through:
+                    through[row[there]] = key
+                    pending.append((row[there], distance + 1))
+    return through, links, bool(pending) and pending[0][1] < depth
+
+
+def around(db, start: str, *, direction="both", depth=1, room=40):
+    """What is drawn of an entity: itself, then at most ``room`` in all of what is within ``depth`` links, and how many there were.
+
+    Knowledge (a decision, a rule, a requirement) goes before files and symbols, those before what the index does not have, and
+    the near before the far. Each one comes with what ties it to the entity: nothing is drawn loose."""
+    require(direction in ("out", "in", "both"), "Direction must be in, out or both")
+    first, (through, links, more) = _entity(db, start), within(db, start, direction=direction, depth=depth)
+    known = {key: dict(row) for key in through if (row := _entity(db, key))}
+    drawn = {start: None}
+    for key in sorted(through, key=lambda key: known[key]["kind"] in CODE_KINDS if key in known else 2):
+        way = []
+        while key not in drawn:
+            way.append(key)
+            key = through[key]
+        if len(drawn) + len(way) <= room:
+            drawn.update(dict.fromkeys(reversed(way)))
+    missing = [key for key in through if key not in known]
+    edges = [_told(dict(row), set(missing)) for row in links.values() if row["source"] in drawn and row["target"] in drawn]
+    circles = sorted(cycles(edges), key=len)
+    return {
+        "nodes": [known.get(key) or {"id": key, "kind": "missing", "title": key, "state": "missing"} for key in drawn],
+        "edges": edges,
+        "total": len(through),
+        "unresolved": missing[:room],
+        "unresolved_total": len(missing),
+        "cycles": circles[:3],
+        "cycles_total": len(circles),
+        "truncated": more,  # there can be more than those
+        "depth": depth,
+        "followed": not first or first["state"] in ("current", "observed"),
     }

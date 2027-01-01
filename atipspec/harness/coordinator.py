@@ -93,7 +93,7 @@ def coordinate(
         ws,
         goal,
         refs=task["files"][:DECLARED],
-        **retrieval,
+        **{"asked": goal, **retrieval},
         complex_task="complex" in factors or len(risk["repositories"]) > 1,
         # Claude Code runs subagents (its delegation tool), so DELEGATE is offered there; for other
         # clients the engine isolates the research instead.
@@ -501,7 +501,7 @@ def _finish(db, ws, start, task, reports, untested=None, checked=None, evidence=
     tracking.settle_effects(db, task, after, mine)
     found = specs.follow(db, ws, task, start, after)  # with what others left of its specifications
     if checked:
-        specs.say_checked(task, found, after, checked, looked.kept(ws, specs.proof(ws, task, after, evidence, reports)))
+        specs.say_checked(db, ws, task, found, after, checked, looked.kept(ws, specs.proof(ws, task, after, evidence, reports)))
     specs.looked_for_them(task, found, after)
     specs.save(ws, task, ending=True)
     changed = tracking.difference(start["before"], after)
@@ -687,8 +687,8 @@ def _finish(db, ws, start, task, reports, untested=None, checked=None, evidence=
         looked.finished(db, ws, task, after)
         earlier, unseen = looked.outdated(db, ws, after, relevant)
         if (earlier or unseen) and checked and evidence:  # they looked at the page again, with this change in it
-            looked.again(db, ws, task, clean_text(checked, 600), evidence, only=[*earlier, *unseen])
-            earlier, unseen = [], []
+            looked.again(db, ws, task, clean_text(checked, 600), evidence, changed=relevant)
+            earlier, unseen = looked.outdated(db, ws, after, relevant)  # what it did not name is as it was
         receipt["looked_before"], receipt["never_looked"] = earlier, unseen
         # Verified and closed in one explicit step: every mandatory check passed.
         tracking.transition(db, task, "verified")

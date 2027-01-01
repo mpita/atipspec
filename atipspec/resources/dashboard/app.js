@@ -545,8 +545,8 @@ function explorer() {
       el("select", { "aria-label": "Direction", on: { change: e => { x.direction = e.target.value; focusNode(x.focus, false); } } },
         [["both", "Both directions"], ["in", "Impact (who depends on it)"], ["out", "Dependencies"]].map(([v, t]) => el("option", { value: v, text: t, selected: v === x.direction }))),
       el("select", { "aria-label": "Depth", on: { change: e => { x.depth = e.target.value; focusNode(x.focus, false); } } },
-        ["1", "2", "3"].map(v => el("option", { value: v, text: v + (v === "1" ? " hop" : " hops"), selected: v === x.depth })))), graph],
-      { hint: "Solid edges are declared or verified; dashed edges are inferred, with their confidence." }))];
+        ["1", "2", "3"].map(v => el("option", { value: v, text: v + (v === "1" ? " hop" : " hops"), selected: v === x.depth })))), graph, linkLegend()],
+      { hint: "Proposed, inferred and retired entities are not connected." }))];
 }
 async function runSearch(initial = false) {
   const x = state.explorer;
@@ -567,34 +567,40 @@ async function focusNode(id, push = true) {
   catch (error) { x.graph = { error: String(error.message || error), nodes: [], edges: [] }; }
   if (state.view === "explorer") render();
 }
+// How sure each link is comes from the server, and each kind has its line.
+const EVIDENCE = [["confirmed", "Solid: confirmed. Somebody declared it, or it was read as such in the project."],
+  ["inferred", "Dashed: inferred by a name or a pattern, with its confidence."], ["unknown", "Dotted: unknown. The index does not have one of its ends."]];
+function linkLegend() {
+  return el("ul", { class: "links" }, EVIDENCE.map(([kind, text]) => el("li", {},
+    svg("svg", { width: 28, height: 8, "aria-hidden": "true" }, svg("line", { class: `edge ${kind}`, x1: 0, y1: 4, x2: 28, y2: 4 })), text)));
+}
 function graphView(g) {
   if (g.error) return empty("Cannot load this entity", g.error);
-  const focus = state.explorer.focus;
-  const nodes = g.nodes.filter(n => n.kind !== "directory").slice(0, 40);
-  const ids = new Set(nodes.map(n => n.id));
+  // The server chooses what is drawn and in which order: here it only gets a place.
+  const focus = state.explorer.focus, nodes = g.nodes, edges = g.edges;
   const others = nodes.filter(n => n.id !== focus);
   const W = 560, H = 380, cx = W / 2, cy = H / 2;
   const pos = { [focus]: { x: cx, y: cy } };
   others.forEach((n, i) => { const a = (2 * Math.PI * i) / Math.max(1, others.length); const r = others.length > 14 ? 160 : 130; pos[n.id] = { x: cx + r * Math.cos(a), y: cy + r * Math.sin(a) * .82 }; });
-  const edges = g.edges.filter(e => ids.has(e.source) && ids.has(e.target) && e.type !== "contains");
-  const f = g.focus;
+  const f = g.focus, absent = g.unresolved || [];
   return [
     f ? facts([["Entity", el("b", { text: f.title || f.id })], ["ID", el("code", { text: f.id })], ["Kind", badge(f.kind)], ["State", f.state], ["Owner", el("code", { text: f.owner || "—" })],
-      ["Excerpt", el("span", { class: "wrap", text: f.excerpt || "—" })], g.truncated ? ["Note", "Neighbourhood truncated at 80 edges"] : null,
-      (g.cycles || []).length ? ["Cycles", g.cycles.map(c => c.join(" → ")).join(" | ")] : null]) : empty("Unknown entity", focus),
+      ["Excerpt", el("span", { class: "wrap", text: f.excerpt || "—" })],
+      typeof g.total !== "number" ? null : ["Drawn", `${nodes.length} of ${g.truncated ? "at least " : ""}${fmt(g.total)} within ${g.depth} hop${g.depth === 1 ? "" : "s"}` + (nodes.length < g.total ? ": knowledge before files and symbols, and the near before the far" : "")],
+      g.followed !== false ? null : ["Note", "Its links are not followed: it is neither current nor observed"],
+      (g.cycles || []).length ? ["Cycles", g.cycles.map(c => c.join(" → ")).join(" | ") + (g.cycles_total > g.cycles.length ? ` and ${fmt(g.cycles_total - g.cycles.length)} more` : "")] : null]) : empty("Unknown entity", focus),
     el("div", { class: "scroll-x" }, svg("svg", { class: "chart", viewBox: `0 0 ${W} ${H}`, width: "100%", height: H, role: "img", "aria-label": "Entity neighbourhood" },
       edges.map(e => {
         const a = pos[e.source], b = pos[e.target];
         if (!a || !b) return null;
-        const inferred = !e.verified || (e.confidence ?? 1) < 1;
-        return svg("g", {}, svg("line", { class: "edge" + (inferred ? " inferred" : ""), x1: a.x, y1: a.y, x2: b.x, y2: b.y }),
-          svg("text", { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 - 3, "text-anchor": "middle", text: e.type + (inferred ? ` (${e.confidence ?? "?"})` : "") }));
+        return svg("g", {}, svg("line", { class: `edge ${e.evidence}`, x1: a.x, y1: a.y, x2: b.x, y2: b.y }),
+          svg("text", { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 - 3, "text-anchor": "middle", text: e.type + (e.evidence === "inferred" ? ` (${e.confidence ?? "?"})` : "") }));
       }),
       nodes.map(n => svg("g", { class: `gnode ${n.kind}${n.id === focus ? " focus" : ""}`, tabindex: "0", on: { click: () => focusNode(n.id), keydown: e => { if (e.key === "Enter") focusNode(n.id); } } },
         svg("circle", { cx: pos[n.id].x, cy: pos[n.id].y, r: n.id === focus ? 12 : 8 }),
         svg("text", { x: pos[n.id].x, y: pos[n.id].y + 24, "text-anchor": "middle", text: (n.title || n.id).slice(0, 26) }),
         svg("title", { text: `${n.kind} · ${n.id} · ${n.state}` }))))),
-    (g.unresolved || []).length ? el("p", { class: "muted wrap", text: "Unresolved references: " + g.unresolved.join(", ") }) : null,
+    absent.length ? el("p", { class: "muted wrap", text: "Not in the index: " + absent.join(", ") + (g.unresolved_total > absent.length ? ` and ${fmt(g.unresolved_total - absent.length)} more` : "") }) : null,
   ];
 }
 

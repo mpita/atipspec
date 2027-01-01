@@ -274,7 +274,8 @@ def _nested(root):
 
 
 def run(args) -> int:
-    from .memory import remember
+    from . import approvals
+    from .memory import remember, ruled
     from .service import DECISIONS, _not_live_elsewhere, execute
     from .store import connect
 
@@ -374,7 +375,12 @@ def run(args) -> int:
         if view == "search" and not as_json and limit == 15:
             options["limit"] = 100  # to count what the summary leaves out
         if op == "remember":
-            path = remember(ws, document(options["source"]))
+            entity = document(options["source"])
+            if approvals.agent_marker() and (rule := ruled(ws, entity)):
+                # Its client asks the person before an editor writes that file, and here it would be known only when the work ends.
+                raise AtipSpecError(f"{rule} is a rule of this project that is in force, and a person decides before it changes. Change "
+                                    f".atipspec/memory/{rule}.json with your editor: they are asked then")
+            path = remember(ws, entity)
             result = {"source": path, "index": execute(ws, "index")}
         elif op in ("connect", "disconnect"):
             from .integrations import connect_project

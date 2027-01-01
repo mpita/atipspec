@@ -129,6 +129,9 @@ assume registered `api` and `web` repositories.
 {"id":"guard","kind":"policy","scope":"organization","state":"current","text":"Protect exports","rules":[{"action":"export","level":"FORBIDDEN"},{"path":"infra/**","level":"HIGH"}]}
 ```
 
+Run by an assistant, `remember` does not change or retire a policy or a constraint that is `current`: it is told to write that file
+with its editor, and the person is asked before.
+
 Use `current`, `proposed`, `discarded`, `superseded`, `observed` or `inferred` (deduced, served
 only as optional context). Kinds include product, domain, component, behavior, requirement,
 specification, business_rule, acceptance_criterion, risk, decision, architecture, constraint,
@@ -165,12 +168,13 @@ cannot be read or a repository that is not here only matters to a task that chan
 `dir:api:src`, `file:api:src/users.py#Users.list` and `mem:access`. Use incoming edges for
 impact. Depth is 1–8, up to 300 edges. Cycles cover the returned subgraph only.
 
-Context sorts sources into mandatory, directly relevant, optional and historical. Mandatory
-constraints are never dropped to fit a budget: if they do not fit, nothing is delivered. The
+Context sorts sources into mandatory, directly relevant, optional and historical. When the constraints and policies in force do
+not fit whole, each one is given by how it begins, and those that still do not fit are counted: the work goes on and the
+assistant is told where to read them. With a `--budget` of your own you get them whole or nothing. The
 budget estimates the text payload at three UTF-8 bytes per token. Set `tokens` in the manifest
 or reduce it per request. Recommendations are CONTINUE, ISOLATE_RESEARCH, DELEGATE, CHECKPOINT
-or FRESH_CONTEXT; they are suggestions. Through hooks, a session never receives the same entry
-twice. Roles are optional. A task combines explicit factors, scoped paths and the strictest
+or FRESH_CONTEXT; they are suggestions. Through hooks, a session receives an entry once, and again after its client compacts
+or clears the conversation. A very long one comes with the request only by how it begins, with the name of its file, and whole with the first edit of the work that it is about. Roles are optional. A task combines explicit factors, scoped paths and the strictest
 applicable rules. LOW runs autonomously, MODERATE runs with its tests, HIGH
 prepares the change and waits for a person before it is integrated or before the sensitive
 operation, CRITICAL waits for a person before the sensitive action, and FORBIDDEN blocks.
@@ -431,6 +435,16 @@ tell you. The map has: main folders, declared entry points, how tests run and th
 and `impact` commands. It holds names from the index only, never file content, and is not repeated
 on each prompt.
 
+When the client compacts the conversation, the rules in force are told again, with the open work: what was asked, what was agreed,
+what changed and the next step.
+
+With each request, also when there is work open, the hook adds up to 8 recorded things that share words with all of it: decisions,
+rules, contracts and specifications that the session was not told. They are found by their words and not by their meaning: one may be
+about something else, and what is written in another language than the request may be missing. A draft is given as what it is, “Nobody
+accepted it”. The specification that is accepted comes beside it when the request is about that one too. A page of `.atipspec/decisions/` is said to have no yes of a person on
+record, unless it was accepted with the [contract](../flow/contract.md) of guided delivery and is as it was then. What a hook
+adds to the conversation is cut at 9900 characters in Claude Code and at 9900 bytes in Codex, because they cut longer texts.
+
 A prompt is a turn of the session's task, not a new task. The same turn ID with the same text is
 one submission; Claude Code gives a prompt that waits the ID of the running response, so the ID
 alone does not decide. Without a client turn ID, the same prompt again within 10 seconds is the
@@ -462,7 +476,8 @@ Alias of sync. Rebuild regenerates the derived index; tasks, approvals and evide
 atipspec search QUERY [--root DIR] [--limit N] [--history] [--json]
 ```
 
-Find current and observed nodes. Request history explicitly for retired decisions. The answer, at
+Find current and observed nodes. Request history explicitly for retired decisions. What only a draft
+of a specification says is given as that, with the state `proposed`. The answer, at
 most 1500 characters, gives each definition of that exact name as `path:first-last` line with the
 files and lines that use it, then a few other matches. A use the graph resolved is given as it is.
 Other indexed files that write the name as a word, comment lines aside, are listed as `by name`:
@@ -509,7 +524,9 @@ other way (`inverse`), and its `evidence`: confirmed (declared, manifest, file s
 static import), inferred (a call resolved by name, a JS/TS pattern) or unknown (one end missing).
 `--relation` accepts a vocabulary term or a stored type. Repositories are `owned_by` the teams
 the manifest names. JS/TS calls are recorded only through relative imports or declarations in
-the same file. Check confidence and coverage before relying on an inferred call.
+the same file. Check confidence and coverage before relying on an inferred call. What a specification names as `Code:` is stored
+as `implemented-by`, from the requirement to the code, and is `implements` read the other way. `unresolved` lists what the index
+does not have; an entity that is proposed, inferred or retired is not in it, and its links are followed only with `--history`.
 
 ### `atipspec impact`
 
@@ -524,7 +541,7 @@ The answer, at most 1500 characters, lists what the file defines, the files that
 names they use, and its tests (`by name` when only the test file's name links them). Besides the
 graph's links, a file that writes a name the file defines is listed `by name`, last unless it imports
 the file. Methods are listed only where the graph links them: use `search Class.name`. For a file with no names that the map
-reads (`.mjs`, `.html`, `.css`), what writes the name of the file is listed, also `by name`. `--depth`
+reads (`.html`, `.css`), what writes the name of the file is listed, also `by name`. `--depth`
 goes on from linked and importing files, and past the first step follows the graph's links only. `--json` gives the graph record plus `start`, `path`,
 `symbols`, `users`, `tests` and, for a symbol the file no longer has, `missing_symbol`. With
 `--direction out` it prints the graph record. The limits of `search` apply.
@@ -651,7 +668,9 @@ With several requests, or a long one, the end has a line `Asked for` with how ma
 line `Was left` lists it. The assistant looks at each thing and tells you what is not done.
 
 `--checked "HOW"` says how the assistant checked what is marked `[manual]`: what it opened and what it saw, in 10 characters or more. It is said of
-the criteria that the text names (`AC-003`) or, if it names none, of all. `--evidence FILE` names a picture or a report of what it saw, in
+the criteria that the text names (`AC-003`, `AC-SHOP-003`) or, if it names none, of all. When two specifications of the work have the same
+ID, name the page in the same sentence, by its file or its capability: `AC-001 of fees.md: each row fits; AC-001 of queue.md: each row fits`.
+If nobody can tell which one it is, nothing is kept and the answer says how to say it. `--evidence FILE` names a picture or a report of what it saw, in
 `.atipspec/tmp/` (repeatable): it has to be there, not be empty and be later than the last change. With both, what the person left to the assistant
 when they accepted the specification is settled as `REVIEWED`, and nobody is asked. What they did not leave to it is shown to them, and they decide.
 It holds while the same is there.
@@ -822,7 +841,8 @@ Workspace, Knowledge explorer, Context inspector, Reviews, Quality, Usage and Se
 diagnostics. It updates over SSE, says when the server stops answering and follows the light or
 dark theme of the system until you choose one. Open a browser explicitly or use the printed URL:
 it carries an access token generated at each start, and the dashboard answers nothing without it,
-so other users and processes of this machine cannot read it by knowing the port. The local
+so other users and processes of this machine cannot read it by knowing the port. The cookie that keeps
+it has the name of the port, so two dashboards can be open in one browser. The local
 databases and records under `.atipspec/` are readable by their owner only. Usage also counts
 suspected loops (the same request three times with nothing changed), redundant queries,
 retrievals that delivered nothing new and files read again although unchanged.
@@ -1253,7 +1273,8 @@ Any other test of the reports that failed gives 1 too. These give 2 as well: a s
 repository of the workspace that is not here, and a report with a `problem`: `missing`, `invalid`, `empty`, `stale` (its tests ran
 before the last commit or before a later change of the files, or Git keeps it and it has no date) or `incomplete` (it says more tests than it has). Of an `incomplete` report,
 the tests that it has count; the others prove nothing. A retired specification is counted and not looked at. `lost_code` names the code that a criterion cites and is
-no longer there, and changes no exit code.
+no longer there, and changes no exit code. What could not be looked at gives 2 as well, such as an OpenAPI document in YAML where
+PyYAML is not installed: the text lists it under `Not checked`, and `--json` in `limits`. A draft is never judged: the specification is what was accepted.
 
 The names of the tests are matched with their file. When a runner does not write it and two files have a test with that name, use a
 reporter that writes the file, or leave each report in the folder of its package. With several repositories, a report proves

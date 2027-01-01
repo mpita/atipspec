@@ -133,6 +133,9 @@ suponen los repositorios `api` y `web` registrados.
 {"id":"guard","kind":"policy","scope":"organization","state":"current","text":"Protect exports","rules":[{"action":"export","level":"FORBIDDEN"},{"path":"infra/**","level":"HIGH"}]}
 ```
 
+Ejecutado por un asistente, `remember` no cambia ni retira una política o una restricción que esté `current`: se le dice que escriba ese
+archivo con su editor, y se pregunta antes a la persona.
+
 Usa `current`, `proposed`, `discarded`, `superseded`, `observed` o `inferred` (deducido, solo
 como contexto opcional). Los tipos incluyen product, domain, component, behavior, requirement,
 specification, business_rule, acceptance_criterion, risk, decision, architecture, constraint,
@@ -175,11 +178,11 @@ Los IDs del grafo incluyen `repo:api`, `dir:api:src`, `file:api:src/users.py#Use
 aristas. Los ciclos cubren solo el subgrafo devuelto.
 
 El contexto clasifica las fuentes en obligatorias, directamente relevantes, opcionales e
-históricas. Las restricciones obligatorias nunca se descartan para cumplir un presupuesto: si
-no caben, no se entrega nada. El presupuesto estima el texto a tres bytes UTF-8 por token.
+históricas. Cuando las restricciones y políticas vigentes no caben enteras, de cada una se da el comienzo, y las que aun así no
+caben se cuentan: el trabajo sigue y al asistente se le dice dónde leerlas. Con un `--budget` propio las recibes enteras o nada. El presupuesto estima el texto a tres bytes UTF-8 por token.
 Define `tokens` en el manifiesto o redúcelo por petición. Las recomendaciones son CONTINUE,
 ISOLATE_RESEARCH, DELEGATE, CHECKPOINT o FRESH_CONTEXT; son sugerencias. A través de los hooks,
-una sesión nunca recibe dos veces la misma entrada. Los roles son opcionales. Una tarea combina
+una sesión recibe cada entrada una vez, y otra después de que su cliente compacte o limpie la conversación. De una muy larga llega con la petición solo el comienzo, con el nombre de su archivo, y entera con la primera edición del trabajo del que trata. Los roles son opcionales. Una tarea combina
 factores explícitos, rutas del alcance y las reglas aplicables más estrictas. LOW se ejecuta de forma autónoma, MODERATE con sus pruebas,
 HIGH prepara el cambio y espera a una persona antes de integrarlo o de la operación sensible,
 CRITICAL espera a una persona antes de la acción sensible y FORBIDDEN bloquea.
@@ -449,6 +452,16 @@ vez en la sesión, para que el asistente te lo cuente. El mapa tiene: carpetas p
 declarados, cómo se ejecutan las pruebas y las órdenes `search` e `impact`. Solo lleva nombres del
 índice, nunca contenido de archivos, y no se repite en cada petición.
 
+Cuando el cliente compacta la conversación, se vuelven a decir las reglas vigentes, con el trabajo abierto: lo que se pidió, lo que se
+acordó, lo que cambió y el siguiente paso.
+
+Con cada petición, también con trabajo abierto, el hook añade hasta 8 cosas registradas que comparten palabras con toda ella:
+decisiones, reglas, contratos y especificaciones que la sesión no ha recibido. Se encuentran por sus palabras y no por su significado:
+alguna puede tratar de otra cosa, y puede faltar lo que está escrito en un idioma distinto al de la petición. Un borrador se da como lo
+que es, «Nobody accepted it». La especificación aceptada va a su lado cuando la petición también trata de ella. De una página de `.atipspec/decisions/` se dice que no consta el sí de
+una persona, salvo que se aceptara con el [contrato](../flow/contract.md) de la entrega guiada y siga como entonces. Lo que un hook
+añade a la conversación se corta en 9900 caracteres en Claude Code y en 9900 bytes en Codex, porque ellos cortan los textos más largos.
+
 Un prompt es un turno de la tarea de la sesión, no una tarea nueva. El mismo ID de turno con el
 mismo texto es un solo envío; Claude Code da a un prompt que espera el ID de la respuesta en
 curso, así que el ID por sí solo no decide. Sin un ID de turno del cliente, el mismo prompt
@@ -481,7 +494,8 @@ evidencias.
 atipspec search QUERY [--root DIR] [--limit N] [--history] [--json]
 ```
 
-Busca nodos vigentes y observados. Pide el historial explícitamente para decisiones retiradas. La
+Busca nodos vigentes y observados. Pide el historial explícitamente para decisiones retiradas. Lo
+que solo dice un borrador de una especificación se da como tal, con el estado `proposed`. La
 respuesta, de 1500 caracteres como máximo, da cada definición con ese nombre exacto como
 `ruta:primera-última` línea, con los archivos y líneas que la usan, y después algunas coincidencias
 más. Un uso que el grafo resolvió se da tal cual. Otros archivos indexados que escriban el nombre
@@ -533,7 +547,9 @@ sistema de archivos, import estático resuelto), inferred (una llamada resuelta 
 patrón JS/TS) o unknown (falta un extremo). `--relation` acepta un término del vocabulario o un
 tipo guardado. Los repositorios son `owned_by` de los equipos que nombra el manifiesto. Las
 llamadas JS/TS solo se registran a través de imports relativos o declaraciones del mismo archivo.
-Comprueba la confianza y la cobertura antes de fiarte de una llamada inferida.
+Comprueba la confianza y la cobertura antes de fiarte de una llamada inferida. Lo que una especificación nombra como `Code:` se guarda
+como `implemented-by`, del requisito al código, y es `implements` leído al revés. `unresolved` lista lo que el índice no tiene; una
+entidad propuesta, inferida o retirada no está ahí, y sus enlaces solo se siguen con `--history`.
 
 ### `atipspec impact`
 
@@ -548,8 +564,7 @@ candidatos. `graph` admite lo mismo. La respuesta, de 1500 caracteres como máxi
 define el archivo, los archivos que lo usan con los nombres que usan, y sus pruebas (`by name`
 cuando solo las une el nombre del archivo de prueba). Además de los enlaces del grafo, un archivo
 que escriba un nombre que el archivo define se lista `by name`, al final salvo que lo importe. Los
-métodos solo se listan donde el grafo los enlaza: usa `search Class.name`. De un archivo sin nombres que el mapa lea (`.mjs`,
-`.html`, `.css`) se lista quien escribe el nombre del archivo, también `by name`. `--depth` solo continúa
+métodos solo se listan donde el grafo los enlaza: usa `search Class.name`. De un archivo sin nombres que el mapa lea (`.html`, `.css`) se lista quien escribe el nombre del archivo, también `by name`. `--depth` solo continúa
 desde archivos enlazados o que importan, y tras el primer paso sigue solo los enlaces del grafo. `--json` da el registro del grafo más `start`, `path`,
 `symbols`, `users`, `tests` y, para un símbolo que el archivo ya no tiene, `missing_symbol`. Con
 `--direction out` imprime el registro del grafo. Valen los límites de `search`.
@@ -680,7 +695,9 @@ Con varias peticiones, o una larga, el final tiene una línea `Asked for` que di
 una línea `Was left` lo enumera. El asistente mira cada cosa y te dice lo que no está hecho.
 
 `--checked "HOW"` dice cómo comprobó el asistente lo marcado `[manual]`: qué abrió y qué vio, en 10 caracteres o más. Se dice de los
-criterios que nombra el texto (`AC-003`) o, si no nombra ninguno, de todos. `--evidence FILE` nombra una captura o un informe de lo que vio, en
+criterios que nombra el texto (`AC-003`, `AC-SHOP-003`) o, si no nombra ninguno, de todos. Cuando dos especificaciones del trabajo tienen el mismo
+ID, nombra la página en la misma frase, por su archivo o su capacidad: `AC-001 of fees.md: each row fits; AC-001 of queue.md: each row fits`.
+Si nadie puede saber cuál es, no se guarda nada y la respuesta dice cómo decirlo. `--evidence FILE` nombra una captura o un informe de lo que vio, en
 `.atipspec/tmp/` (repetible): tiene que existir, no estar vacío y ser posterior al último cambio. Con los dos, lo que la persona dejó al asistente
 al aceptar la especificación queda resuelto como `REVIEWED`, y no se pregunta a nadie. Lo que no le dejó se le enseña, y decide ella.
 Vale mientras haya lo mismo.
@@ -857,7 +874,8 @@ explorer, Context inspector, Reviews, Quality, Usage y Settings & diagnostics. S
 SSE, avisa cuando el servidor deja de responder y sigue el tema claro u oscuro del sistema mientras
 no elijas uno. Abre un navegador explícitamente o usa la
 URL impresa: lleva un token de acceso generado en cada arranque y sin él el dashboard no responde,
-así que otros usuarios y procesos de esta máquina no pueden leerlo conociendo el puerto. Las bases
+así que otros usuarios y procesos de esta máquina no pueden leerlo conociendo el puerto. La cookie que lo
+guarda lleva el nombre del puerto, y así puede haber dos tableros abiertos en un navegador. Las bases
 de datos y registros locales de `.atipspec/` solo los puede leer su propietario. El uso cuenta
 también los posibles bucles (la misma petición tres veces sin cambios), las consultas
 redundantes, las recuperaciones que no entregaron nada nuevo y los archivos releídos sin cambios.
@@ -1310,7 +1328,8 @@ Cualquier otra prueba de los informes que haya fallado también da 1. También d
 tiene criterios, un repositorio del workspace que no está aquí y un informe con un `problem`: `missing`, `invalid`, `empty`, `stale`
 (sus pruebas se ejecutaron antes del último commit o antes de un cambio posterior de los archivos, o Git lo guarda y no tiene fecha) o `incomplete` (dice que tiene
 más pruebas de las que tiene). De un informe `incomplete` cuentan las pruebas que tiene; los demás no demuestran nada. Una especificación retirada se cuenta y no se mira.
-`lost_code` nombra el código que cita un criterio y que ya no está, y no cambia ningún código de salida.
+`lost_code` nombra el código que cita un criterio y que ya no está, y no cambia ningún código de salida. Lo que no se pudo mirar también da 2, como un
+documento OpenAPI en YAML donde PyYAML no está instalado: el texto lo lista en `Not checked`, y `--json` en `limits`. Un borrador nunca se juzga: la especificación es lo que se aceptó.
 
 Los nombres de las pruebas se emparejan con su archivo. Cuando un ejecutor de pruebas no lo escribe y dos archivos tienen una prueba
 con ese nombre, usa un generador de informes que escriba el archivo, o deja cada informe en la carpeta de su paquete. Con varios

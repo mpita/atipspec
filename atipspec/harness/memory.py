@@ -109,6 +109,19 @@ def validate(entity: dict, ws: Workspace):
             )
 
 
+def ruled(ws: Workspace, entity: dict):
+    """The rule in force (a policy or a constraint) that writing this entity would change, retire or take the place of, or None."""
+    validate(entity, ws)
+    for key in (entity["id"], *(link["to"][4:] for link in entity.get("links", []) if entity["state"] == "current" and link["type"] == "supersedes" and link["to"].startswith("mem:"))):
+        path = local(ws.memory, identifier(key) + ".json")
+        held = decode(read_regular(path)) if path.is_file() else {}
+        if held == entity:
+            return None
+        if held.get("kind") in ("policy", "constraint") and held.get("state") == "current":
+            return held["id"]
+    return None
+
+
 def remember(ws: Workspace, entity: dict):
     """Update a single stable file. A missing knowledge checkout is never silently created."""
     validate(entity, ws)

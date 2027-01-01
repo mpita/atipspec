@@ -4,8 +4,9 @@
 
 ``tests/test_saved_projects.py`` opens each one with the code of now and looks that nothing in it is lost. Run it for each
 version that is published, before the next change of what AtipSpec keeps. It holds one of each thing: work that ended with a
-decision, work left half done, work that is open, a command without a task, memory, a specification, contracts, and what a
-person wrote around and inside the files of AtipSpec. Nobody's name or folder goes into it.
+decision, work left half done, work that is open with a draft that waits for an answer, a command without a task, memory (a
+decision, a rule and a constraint), a decision in its own page, a specification, contracts, and what a person wrote around and
+inside the files of AtipSpec. Nobody's name or folder goes into it.
 """
 
 from __future__ import annotations
@@ -53,6 +54,53 @@ None.
   - Test: tests/test_fees.py::test_fee
   - Code: fees.py#fee
 """
+DRAFT = """---
+capability: reserve
+---
+
+# Reserve
+
+## Goal
+
+Whoever waits for a thing keeps it when it is back.
+
+## Out of scope
+
+Paying to be first.
+
+## Where it fits
+
+`reserve.py`.
+
+## Risks
+
+None.
+
+## Requirements
+
+### REQ-001: In order
+
+- AC-001: when 2 people wait for a thing, the system shall keep it for the first one
+  - Test: tests/test_reserve.py::test_first
+  - Code: reserve.py#first
+"""
+DECISION = """---
+id: DEC-001
+title: Whole euros
+status: accepted
+affects: [fees]
+---
+
+# DEC-001: Whole euros
+
+## Context
+
+People pay at the desk.
+
+## Decision
+
+A fee is a whole number of euros.
+"""
 FILES = {
     "README.md": "# Shop\n",
     "CLAUDE.md": "# Our rules\n\nSpeak plainly.\n",
@@ -70,6 +118,7 @@ MEMORY = {
     "identity": {"id": "identity", "kind": "decision", "state": "current", "scope": "workspace", "text": "People enter with one account."},
     "guarded": {"id": "guarded", "kind": "policy", "state": "current", "scope": "workspace", "text": "Payments need a person.",
                 "rules": [{"level": "HIGH", "path": "pay.py"}]},
+    "names": {"id": "names", "kind": "constraint", "state": "current", "scope": "workspace", "text": "No name of a person goes into a log."},
 }
 
 
@@ -84,7 +133,7 @@ class Project:
             (self.bin / name).chmod(0o755)
         kept = {k: v for k, v in os.environ.items() if k in ("PYTHONPATH", "TMPDIR", "SYSTEMROOT")}
         self.env = {**kept, "HOME": str(place / "home"), "USER": "ana", "LOGNAME": "ana", "PATH": f"{self.bin}{os.pathsep}/usr/bin{os.pathsep}/bin",
-                    "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull}
+                    "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull, "TZ": "UTC"}
         (place / "home").mkdir()
 
     def run(self, *argv, ok=(0,), session=None, data=None):
@@ -124,7 +173,7 @@ class Project:
 
 
 def daily(project):
-    project.write({**FILES, ".atipspec/specs/fees.md": SPEC})
+    project.write({**FILES, ".atipspec/specs/fees.md": SPEC, ".atipspec/decisions/DEC-001-whole-euros.md": DECISION})
     project.run("git", "init", "-q", "-b", "main")
     project.commit("The shop")
     project.run("atipspec", "init")
@@ -152,6 +201,9 @@ def daily(project):
     project.hook("SessionStart", "two", source="startup")
     project.hook("UserPromptSubmit", "two", prompt="Say hello in the readme", prompt_id="p3")
     project.edit("two", "README.md", "# Shop\n\nHello.\n")
+    # What it proposes in a draft, that nobody answered yet.
+    project.hook("UserPromptSubmit", "two", prompt="And people reserve what is lent", prompt_id="p5")
+    project.edit("two", ".atipspec/drafts/reserve.md", DRAFT)
     project.hook("SessionStart", "three", source="startup")
     project.hook("UserPromptSubmit", "three", prompt="Clean up", prompt_id="p4")
     project.calls += 1

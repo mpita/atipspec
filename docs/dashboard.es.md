@@ -14,6 +14,8 @@ La dirección que imprime lleva un token nuevo en cada arranque. Solo sirve a tu
 atipspec monitor --web --port 8790
 ```
 
+Puede haber varios abiertos a la vez en el mismo navegador, cada uno con su puerto.
+
 Sin navegador:
 
 ```bash
@@ -37,6 +39,8 @@ atipspec title "Clientes prioritarios"
 ## Solo muestra lo registrado
 
 No decide, ejecuta ni edita nada, ni comprueba si los archivos cambiaron. En un clon nuevo, ejecuta antes `atipspec index`. Las vistas técnicas están en Advanced.
+
+El explorador de conocimiento (Knowledge explorer) dibuja como máximo 40 cosas alrededor de la que eliges, y dice cuántas hay. Las decisiones, reglas y requisitos se quedan antes que los archivos y los símbolos, y lo cercano antes que lo lejano. Una línea continua está confirmada: alguien la declaró, o se leyó así en el proyecto. Una discontinua se infiere por un nombre o un patrón. Una de puntos es desconocida: el índice no tiene uno de sus extremos.
 
 ## En el terminal
 

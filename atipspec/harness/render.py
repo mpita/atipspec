@@ -318,7 +318,7 @@ def verified(record):
     from .criteria import text
 
     if found := record.get("criteria"):
-        return text(found, record["result"], record["failures"])
+        return text(found, record["result"], record["failures"], record["limits"])
     lines = [f"{record['result']}  {len(record['imported_junit'])} reports; there are no specifications here to prove"]
     return "\n".join([*lines, *(f"  - {_short(said, 300)}" for said in [*record["failures"], *record["limits"]])])
 
@@ -402,9 +402,10 @@ def found(hits, query, notes):
         lines += ["Also matching:"] if defined else []
         for hit in shown:
             excerpt = "" if hit["id"].startswith("file:") else " ".join(hit["excerpt"].split())
-            where = _located(hit) if hit["id"].startswith("file:") else hit["id"]
-            lines.append(f"  {hit['kind']}  {where}  " + (_short(f"{hit['title']}: {excerpt}", 110) if excerpt
-                         else hit["title"] if hit["title"] not in where else ""))
+            where = _located(hit) if hit["id"].startswith("file:") else hit["id"] + "  (a draft: nobody accepted it)" * (hit["state"] == "proposed")
+            # `Sessions not tokens: they expire` reads as the name of a secret and its value, and only one word, or one with a digit, may be that.
+            joined = f"{hit['title']}{'. ' if ' ' in excerpt and not re.search(r'[0-9]', excerpt.split()[0]) else ': '}{excerpt}"
+            lines.append(f"  {hit['kind']}  {where}  " + (_short(joined, 110) if excerpt else hit["title"] if hit["title"] not in where else ""))
     if more := len(others) - len(shown):
         lines.append(f"  +{more} more matches{' at least' if len(hits) == 100 else ''}: {everything}")
     tail = notes

@@ -4,7 +4,7 @@ Un segundo agente mira el cambio antes de darlo por hecho.
 
 ## Cómo funciona
 
-AtipSpec escribe un paquete con la especificación, o tu petición, y el diff. Un agente nuevo lee solo ese archivo. El asistente registra el resultado:
+AtipSpec escribe un paquete con la especificación, o tu petición, lo que está decidido en el proyecto y el diff. Un agente nuevo lee solo ese archivo, y señala lo que va contra una decisión aunque funcione. El asistente registra el resultado:
 
 ```text
 Packet      .atipspec/tmp/review-892a017a9151.md (3 files)

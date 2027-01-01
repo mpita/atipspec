@@ -21,13 +21,14 @@ import re
 import time
 from collections import Counter
 
-from ..delivery import PAGE, living
+from ..delivery import PAGE, REQ_PATTERN, living
 from ..errors import AtipSpecError
 from ..gitrepo import blobs, history, texts
 from ..junit import bare, covers, read_report, report_time, unloadable
 from ..trust import canonical, date_time, digest, read_regular, timestamp
 from ..ui import visible
 from . import access, chat, drafts, naming, tracking
+from .given import decisions as binding
 from .quality import TEST_PATH
 from .records import started
 from .store import bounded, clean_text, emit, get, put, title
@@ -442,7 +443,7 @@ def _lost(old, new):
     return [key for key, said in before.items() if had[said[0]] > has[said[0]] and (key not in now or now[key][0] != said[0] and had[now[key][0]])]
 
 
-REQUIREMENT = re.compile(r"#+ (REQ-\d+): (.*)")
+REQUIREMENT = re.compile(rf"#+ ({REQ_PATTERN}): (.*)", re.I)
 
 
 def _left_out(old, new):
@@ -573,7 +574,7 @@ def tests_go(removes, lang):
 
 
 def _plain(line):
-    return re.sub(r"^(?:under [^:]*: )?(?:#+ )?(?:REQ-\d+: |Out of scope: )?", "", clean_text(line, 10**6))
+    return re.sub(rf"^(?:under [^:]*: )?(?:#+ )?(?:{REQ_PATTERN}: |Out of scope: )?", "", clean_text(line, 10**6))
 
 
 def _outside(pages):
@@ -832,16 +833,72 @@ def looked_for_them(task, found, current):
                     "mark": one["mark"], "stale": False, "by": "assistant", "how": one["how"], "evidence": saw["evidence"]}
 
 
-def say_checked(task, found, current, how, evidence=()):
+NAMED = re.compile(r"\bAC-(?:[A-Z0-9]+-)*[0-9]+\b", re.I)  # as AC_PATTERN
+
+
+CLAUSE = re.compile(r",\s+|\s(?:and|y|e)\s")
+BOTH = re.compile(r"\b(?:both|ambas|ambos|las dos|n?as duas)\b(?=(?:\s+[ao]s)?\s+(?:pages|specifications|specs|páginas|especifica\w+)|\s*(?:[.,;:)]|$))", re.I)
+
+
+def about(ws, own, how, its):
+    """Of these criteria, {specification: {criterion: ...}}, those that a note names or, if it names none, all. The same ID may be in
+    several pages: it is of those whose file is named with it or, without a file, of the only one whose capability its sentence says,
+    or else of the last page that was named before. When nobody can tell, and only then, nothing is kept and it is said how to say it: else a note never stops the end of a work.
+    ``own``: the pages of the work. What does not name a page is of them, before any other: a note about one that a test proves is
+    not of another with the same ID."""
+    if not NAMED.search(how):
+        return its
+
+    def named(text, words):
+        return re.search(rf"(?<![\w:-])(?:{'|'.join(map(re.escape, filter(None, words)))})(?![\w-]|\.(?!md\b)\w)", text, re.I)
+
+    def said(text, takes):
+        """Those whose file it names: with its repository, if it says it."""
+        files = {}
+        for ref in takes:
+            _, repo, path = ref.split(":", 2)
+            files[ref] = f"{repo}:{path.rpartition('/')[2]}", f"{ws.repos[repo]['path']}/{path}", path.rpartition("/")[2]
+        whole = [ref for ref, (one, other, _) in files.items() if named(text, (one, other))]
+        bare = [ref for ref, (*_, name) in files.items() if named(text, (name,))]
+        return whole or (bare if len({files[ref][2] for ref in bare}) == len(bare) else [])
+
+    found, above, pages = {}, [], {*its, *own}
+    for sentence in re.split(r"(?<=[.;!?])\s+|\n+", how):
+        clauses, before = [], []
+        for clause in CLAUSE.split(sentence):  # with its page, or with the last one that the same sentence named, or else the next one
+            here = said(clause, pages)
+            clauses = [(ac, there, near or here) for ac, there, near in clauses] + [(ac.upper(), here, here or before) for ac in NAMED.findall(clause)]
+            before = here or before
+        for ac, here, near in clauses:
+            while not (takes := [ref for ref, ones in its.items() if ac in ones]) and NAMED.fullmatch(ac.rpartition("-")[0]):
+                ac = ac.rpartition("-")[0]  # `AC-001-360.png` is a picture of AC-001
+            mine = {ref for ref in own if takes and ac in shape(ws, ref).get("criteria", {})}
+            if len(having := {*takes, *mine}) > 1:
+                words = [ref for ref in sorted(having) if named(sentence, (ref.rpartition("/")[2].removesuffix(".md"), shape(ws, ref).get("capability")))]
+                names = [_named(ws, ref, "") for ref in takes]
+                places = near * (len(clauses) > 1), said(sentence, having), words * (len(words) == 1), above, said(how, having)
+                if len(takes) == 1:  # only one can take it: it is of another when that one is named right there, and not by a word that may be common
+                    places = here, [ref for ref in words if re.search(rf"{ac}\W+(?:(?:of|in|the|de|del|da|do|en|em|la|el|a|o)\W+)*{re.escape(shape(ws, ref).get('capability') or '-')}\b", sentence, re.I)]
+                meant = next(filter(None, ([ref for ref in some if ref in having] for some in places)), ())
+                if not meant:
+                    meant = having if len(having) == 2 and BOTH.search(sentence) else mine if mine.isdisjoint(takes) else ()
+                takes = [ref for ref in takes if ref in meant] if meant or len(takes) > 1 else takes
+                require(meant or takes, f"{ac} is in {' and in '.join(names)}, so nothing was kept. Name one page in each sentence: "
+                        + "; ".join(f"{ac} of {name}: what you saw" for name in names))
+            for ref in takes:
+                found.setdefault(ref, {})[ac] = its[ref][ac]
+        above = said(sentence, pages) or above
+    return found
+
+
+def say_checked(db, ws, task, found, current, how, evidence=()):
     """The assistant says how it checked what no test can: of the criteria that it names or, if it names none, of all. It is what
     it says, for the person who decides: it settles nothing by itself, and holds while what it looked at is the same."""
-    how = title(clean_text(how, 10**4).strip(), 600)
+    said, how = how, title(clean_text(how, 10**4).strip(), 600)
     require(len(how) >= 10, "Say how you checked it, in a few words: what you opened, and what you saw")
-    named = set(re.findall(r"\bAC-\d+\b", how))
-    for ref, its in by_hand(task, found, current).items():
+    for ref, its in about(ws, task["specs"], said, by_hand(task, found, current)).items():
         for ac, one in its.items():
-            if not named or ac in named:
-                task.setdefault("_looked", {}).setdefault(ref, {})[ac] = {"mark": one["mark"], "how": how, "evidence": list(evidence)}
+            task.setdefault("_looked", {}).setdefault(ref, {})[ac] = {"mark": one["mark"], "how": how, "evidence": list(evidence)}
 
 
 LOOKS = "looks"
@@ -1044,7 +1101,7 @@ def _rows(name, old, new):
     """What a specification asks for now and did not, and what it no longer asks for."""
     def said(criterion, text):
         under = clean_text(criterion.get('under') or '', 10**6)
-        if known := re.match(r"REQ-\d+", under):
+        if known := re.match(REQ_PATTERN, under):
             under = known[0] if under in placed else under  # the first one of each place says it whole
             placed.add(clean_text(criterion.get("under") or "", 10**6))
         manual = criterion["method"] == "manual"
@@ -1496,8 +1553,8 @@ def _packet(db, ws, task, start, found, content, security):
     from ..review import MAX_DIFF_BYTES, shown
 
     parts = [ASK.format(title="Security review" if security else "Review", key=task["id"][:12], what=SECURITY if security else CODE)]
-    given = [ref for ref in content if SPEC.fullmatch(ref)]
-    parts += [f"## {ref.split(':', 2)[2]}\n\n{(_text(ws, ref) or 'Deleted.').strip()}" for ref in given]
+    pages = [ref for ref in content if SPEC.fullmatch(ref)]
+    parts += [f"## {ref.split(':', 2)[2]}\n\n{(_text(ws, ref) or 'Deleted.').strip()}" for ref in pages]
     if found:
         parts.append("## Criteria of this change\n\n" + "\n".join(
             f"- {ref.split(':', 2)[2]}: " + ", ".join(sorted(k for k in {**_terms(old), **_terms(new)} if _terms(old).get(k) != _terms(new).get(k)))
@@ -1509,9 +1566,11 @@ def _packet(db, ws, task, start, found, content, security):
                      + "\n\nThey are told as what was already so before this change. Check each one against its criterion: "
                        "if the test would still pass with that broken, or the criterion asks for something new, report it.")
     parts += consumers(db, ws, content, found)
+    if decided := binding(db, ws, content, " ".join([task["goal"], *(_text(ws, ref) or "" for ref in pages)])):
+        parts.append(decided)
     diffs = []
     for repo in sorted({ref.split(":")[1] for ref in content}):
-        names = [ref.split(":", 2)[2] for ref in content if ref.split(":")[1] == repo and ref not in given]
+        names = [ref.split(":", 2)[2] for ref in content if ref.split(":")[1] == repo and ref not in pages]
         diffs.append(f"Repository {repo}: {', '.join(names) or 'only its specification'}")
         diffs += shown(ws.repository(repo), {name: ((task.get("_before") or {}).get(f"file:{repo}:{name}") or {}).get("revision") or (
             tracking.commit_of(start.get("revisions"), repo)) for name in names})

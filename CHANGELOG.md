@@ -1,5 +1,45 @@
 # Release history
 
+## 1.0.1 — It does not forget, and it does not make up a yes
+
+Corrections of 1.0.0, found by using it on copies of real projects. No new command, option or file, and nothing to learn. Teammates with 1.0.0 go on as they are, with one exception: when the rules in force no longer fit whole (some 30 of two hundred characters), 1.0.0 still refuses
+their edits, and whoever has 1.0.1 is no longer stopped before that. Update them too.
+
+**To update:** install it. There is nothing to run in your projects; each one is read again once, by itself.
+
+What your assistant is told:
+
+- **After a long conversation is compacted, the rules of the project are told again**, with the open work: what was asked, what was agreed, what changed and the next step. Until now they were taken as told, once for
+  the whole session, and of the open work only its name and how to go on with it came back.
+- **What was decided about a request arrives also when there is work open**, and also when the request begins with a greeting: only its first line was read, and only without work open.
+- **Common words no longer bring everything.** “Make the button blue” announced decisions that had nothing to do with a button. In a set of 72 invented requests over 48 records, what arrives is about half of the text and of the noise, and it finds 49% of
+  what matters where 1.0.0 found 38% (in Portuguese, about the same as before). It still looks for words: a request in another language than the record may not find it.
+- **A session is no longer told a draft that nobody accepted as if it was the specification.** Another session received it as agreed. Now it is told as a proposal, with what is accepted beside it when the request is about that too, and `atipspec search`
+  says what is only in a draft. `atipspec impact`, `atipspec graph` and the dashboard still show what the draft says.
+- **“Approved by a person” is only said when somebody did.** A page that the assistant wrote alone in `.atipspec/decisions/` was announced to the next session as a decision that only a person could change.
+- **Many rules no longer stop the work.** With 60 of ordinary length none arrived and every edit was refused. Now each one is told by how it begins, those that do not fit are counted, and the work goes on.
+- **`atipspec workspace remember` no longer changes a rule in force without asking you.** Run by the assistant, it rewrote, retired or replaced a constraint, and you were asked only when it was already changed. Now it is told to use its editor, and you are
+  asked before. A script that does not say what it writes is still seen only when it ends.
+- **A specification is not committed before you accept it.** When a command wrote one and committed it at once you were asked, but until you answered it counted as the accepted one, as if Git had brought it, and it stayed there if you said no. Now that
+  command does not run, and your assistant is told to do it in two: what you have to accept waits as a draft. And a page that Git merges well while another file has a conflict stays merged: it went to the draft, and the merge commit left out what your teammate had written.
+- **Whoever reviews a change knows what is decided**, and reports what goes against it even if it works.
+
+What it checks and shows:
+
+- **`atipspec verify` judges what was accepted, and never a draft.** On the machine of whoever wrote it, a draft that took out a criterion nobody had proved turned its answer from 2 to 0. In a pipeline there are no drafts, so nothing changes there.
+- **What the assistant says that it saw is kept for the criterion that it names, and for no other.** With two specifications in one work, a note about `AC-001` was written on the `AC-001` of both, and one about `AC-SHOP-001` on every criterion that a person
+  checks. If two pages have it and the note does not say which, nothing is kept and the answer says how to say it.
+- **A work ends when its note is only about its own criteria.** `atipspec finish --checked` was refused when the same change made old what somebody had looked at in another page.
+- **A requirement such as `REQ-SHOP-002` that a draft leaves out is told**, as `REQ-002` was.
+- **`atipspec verify` says why it is partial.** With an OpenAPI document in YAML and without PyYAML it ended with 2, and the reason was only in `--json`. The exit codes are the same.
+- **The settings of a guided project are no contract.** `.atipspec/config.yaml` was read as an OpenAPI document, and `atipspec verify` ended with 2.
+- **A title about tokens or passwords is no secret.** `atipspec search` printed the decision “Sessions not tokens” as “Sessions not [redacted]”. A value written beside its name (`password: ...`) is still hidden. Under a title that names a secret, what follows is
+  hidden only if it is one word or its first word has a digit: write no secret in a decision.
+- **The Knowledge explorer no longer leaves out what was agreed.** It drew the first 40 things by their ID, so requirements, decisions and even the entity that you had chosen went. Now files and symbols are left out before knowledge, and it says how many of how many it draws.
+- **A link that somebody declared is drawn as confirmed.** What a specification or a decision declares about code, tests and other pages was dashed, as if it had been guessed. Solid is confirmed, dashed is inferred and dotted is unknown.
+- **`atipspec graph ID --relation implements` finds the code that a specification names**, and an entity that is only proposed is no longer called an unresolved reference.
+- **Two dashboards can be open at once in the same browser.** Opening the second one closed the first.
+
 ## 1.0.0 — You talk, and you decide
 
 The first stable version with daily work. You say what you want to Claude Code or Codex; AtipSpec records what you agreed, asks before what is risky, in the chat, and checks the tests before

@@ -4,7 +4,7 @@ A second agent looks at the change before it counts as done.
 
 ## How it works
 
-AtipSpec writes a packet with the specification, or your request, and the diff. A new agent reads only that file. The assistant records the result:
+AtipSpec writes a packet with the specification, or your request, what is decided in the project, and the diff. A new agent reads only that file, and reports what goes against a decision even if it works. The assistant records the result:
 
 ```text
 Packet      .atipspec/tmp/review-892a017a9151.md (3 files)

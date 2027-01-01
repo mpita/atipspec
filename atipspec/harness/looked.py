@@ -8,7 +8,6 @@ place. Only what the assistant names for a criterion is kept, and only for ``evi
 from __future__ import annotations
 
 import os
-import re
 import time
 from pathlib import Path
 
@@ -110,24 +109,32 @@ def told(db, task, criteria):
     return criteria
 
 
+def _made_old(one, changed):
+    """Whether what was said of a criterion is earlier than this change of one of its files."""
+    return bool(one) and one["earlier"] and bool(set(changed) & set(one["files"]))
+
+
 def outdated(db, ws, current, changed):
     """The criteria whose last look is earlier than this change of one of the files that were looked at, and those that a person
     only accepted and that changed again: nobody ever looked at them."""
-    found = [(ac, seen(one)) for its in held(db, ws, current).values() for ac, one in its.items() if one["earlier"] and set(changed) & set(one["files"])]
+    found = [(ac, seen(one)) for its in held(db, ws, current).values() for ac, one in its.items() if _made_old(one, changed)]
     return sorted({ac for ac, looked in found if looked}), sorted({ac for ac, looked in found if not looked})
 
 
-def again(db, ws, task, how, evidence, *, only=None):
+def again(db, ws, task, how, evidence, *, changed=None):
     """The assistant looked once more, or for the first time, at what no test proves of a work that ended. It is added to what is
-    known, and changes nothing of how that work was accepted."""
+    known, and changes nothing of how that work was accepted. ``changed``: the files of a work that ends now, that made old what was
+    said of any page. What it says may be of its own criteria only: then nothing is added."""
     current = tracking.footprint(db)
-    known, wanted, named = held(db, ws, current), {}, set(re.findall(r"\bAC-\d+\b", how))
-    for ref in known if only else task.get("specs") or {}:
-        spec = specs.shape(ws, ref)
-        for ac, criterion in spec.get("criteria", {}).items():
+    known, wanted, named = held(db, ws, current), {}, specs.NAMED.search(how)
+    for ref in known if changed else task.get("specs") or {}:
+        for ac, criterion in specs.shape(ws, ref).get("criteria", {}).items():
             one = known.get(ref, {}).get(ac)
-            if criterion["method"] == "manual" and (not named or ac in named) and (ac in only if only else named or not seen(one) or one["earlier"]):
+            if criterion["method"] == "manual" and (_made_old(one, changed) if changed else named or not seen(one) or one["earlier"]):
                 wanted.setdefault(ref, {})[ac] = {"by": "assistant", "how": how}
+    wanted = specs.about(ws, task.get("specs") or {}, how, wanted)
+    if changed and not wanted:
+        return []
     require(wanted, "Nothing of this work is left for somebody to look at")
     # Only where a person chose that it looks: what the assistant kept by itself is a proposal, and takes nothing that they accepted as it was.
     require((specs.chosen(db) or {}).get("by") == "assistant", "They did not leave it to you. It is theirs to look at, or to leave to you in their terminal: atipspec looks assistant --with \"WHAT\"")

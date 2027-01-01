@@ -37,7 +37,7 @@ It runs none of your commands, needs no credentials and reads nothing of the mac
 |---|---|
 | 0 | Every criterion with a test is proven. Those only a person checks are listed, never counted as passed |
 | 1 | A test failed |
-| 2 | Something is not proven: a missing, skipped, old, broken or ambiguous result, or a criterion without a test |
+| 2 | Something is not proven: a missing, skipped, old, broken or ambiguous result, a criterion without a test, or something that could not be looked at, such as an OpenAPI document in YAML without PyYAML. The text says which |
 
 You choose what stops a delivery: use the exit code, or read `criteria.summary` of `--json`. This one lets pass a criterion whose test was not run, and stops on anything else:
 

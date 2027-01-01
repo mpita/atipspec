@@ -37,7 +37,7 @@ Não executa nenhum dos seus comandos, não precisa de credenciais e não lê na
 |---|---|
 | 0 | Cada critério com um teste está comprovado. Os que só uma pessoa confere são listados, nunca contados como aprovados |
 | 1 | Um teste falhou |
-| 2 | Algo não está comprovado: um resultado ausente, pulado, antigo, quebrado ou ambíguo, ou um critério sem teste |
+| 2 | Algo não está comprovado: um resultado ausente, pulado, antigo, quebrado ou ambíguo, um critério sem teste, ou algo que não pôde ser olhado, como um documento OpenAPI em YAML sem PyYAML. O texto diz qual |
 
 Você escolhe o que detém uma entrega: use o código de saída, ou leia `criteria.summary` de `--json`. Este deixa passar um critério cujo teste não foi executado, e para em qualquer outra coisa:
 

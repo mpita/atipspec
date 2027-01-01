@@ -37,7 +37,7 @@ No ejecuta ninguna de tus órdenes, no necesita credenciales y no lee nada de la
 |---|---|
 | 0 | Todos los criterios con una prueba están demostrados. Los que solo comprueba una persona se listan, nunca cuentan como superados |
 | 1 | Falló una prueba |
-| 2 | Algo no está demostrado: un resultado que falta, omitido, antiguo, roto o ambiguo, o un criterio sin prueba |
+| 2 | Algo no está demostrado: un resultado que falta, omitido, antiguo, roto o ambiguo, un criterio sin prueba, o algo que no se pudo mirar, como un documento OpenAPI en YAML sin PyYAML. El texto dice cuál |
 
 Tú eliges qué detiene una entrega: usa el código de salida, o lee `criteria.summary` de `--json`. Este deja pasar un criterio cuya prueba no se ejecutó, y se detiene con cualquier otra cosa:
 

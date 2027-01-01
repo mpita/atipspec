@@ -4,7 +4,7 @@ Um segundo agente olha a mudança antes de ela valer como pronta.
 
 ## Como funciona
 
-O AtipSpec escreve um pacote com a especificação, ou o seu pedido, e o diff. Um agente novo lê só esse arquivo. O assistente registra o resultado:
+O AtipSpec escreve um pacote com a especificação, ou o seu pedido, o que está decidido no projeto e o diff. Um agente novo lê só esse arquivo, e aponta o que vai contra uma decisão mesmo que funcione. O assistente registra o resultado:
 
 ```text
 Packet      .atipspec/tmp/review-892a017a9151.md (3 files)

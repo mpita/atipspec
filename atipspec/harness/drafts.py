@@ -21,6 +21,7 @@ FOLDER, SPECS = ".atipspec/drafts", ".atipspec/specs"
 DRAFT = re.compile(rf"{re.escape(FOLDER)}/([^/]+\.md)")
 KEPT = ".atipspec/state/pages"  # what each specification said before the action that runs
 RUNNING = f"{KEPT}/running.json"  # the ones that were named by the actions of a response that is not over
+HEADS = f"{KEPT}/heads.json"  # what Git was bringing in each repository before the action that runs
 
 
 def page(name, root=None):
@@ -165,6 +166,7 @@ def keep(ws, asks, named):
                 copy.unlink(missing_ok=True)
     if asks:
         atomic(local(ws.root, RUNNING), json.dumps(sorted({*named, *(before or ())})).encode())
+        atomic(local(ws.root, HEADS), json.dumps({repo: _heads(root) for repo, root in _pages(ws)}).encode())
     return moved
 
 
@@ -175,9 +177,27 @@ def ended(ws):
     return left
 
 
-def _of_git(root, name, said):
+def clashes(ws, ref):
+    """Whether this specification has a conflict of Git to resolve."""
+    _, repo, name = ref.split(":", 2)
+    with suppress(OSError, ValueError, AtipSpecError):
+        return bool(conflict(read_regular(local(ws.repository(repo), name)).decode("utf-8", "replace")))
+    return False
+
+
+def _heads(root):
+    """What Git is bringing here: it stopped in a merge, a rebase, a cherry-pick or a revert. One of these may stay after it ended."""
+    found, heads = [], ("MERGE_HEAD", "REBASE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD")
+    for name in git(root, "rev-parse", *(word for head in heads for word in ("--git-path", head))).stdout.decode("utf-8", "replace").splitlines():
+        with suppress(OSError):
+            found.append(f"{name.rpartition('/')[2]} {(root / name).read_text(encoding='utf-8').strip()}")
+    return found
+
+
+def _of_git(root, name, said, before=()):
     """Whether Git has this content already: it was committed, or it is what a merge, another branch or a stash brought back. What
-    was only added to the next commit, maybe by the action that wrote it, does not come from Git."""
+    was only added to the next commit, maybe by the action that wrote it, does not come from Git, unless that action made Git stop while
+    it brings something (it was bringing ``before`` something else, or nothing): then it is what Git made of both sides."""
     made = git(root, "hash-object", "--stdin", f"--path={name}", data=said)
     blob = made.stdout.decode().strip()
     if made.returncode or not blob or git(root, "cat-file", "-e", blob).returncode:
@@ -185,7 +205,7 @@ def _of_git(root, name, said):
     added = git(root, "ls-files", "-s", "--", name).stdout.decode().split()
     if blob not in added:
         return True
-    return blob in git(root, "log", "--all", "-m", "--format=", "--raw", "--no-abbrev", "--", name).stdout.decode().split()
+    return blob in git(root, "log", "--all", "-m", "--format=", "--raw", "--no-abbrev", "--", name).stdout.decode().split() or bool({*_heads(root)} - {*before})
 
 
 def _unstage(root, name, said, was):
@@ -202,7 +222,9 @@ def set_aside(ws, asks, named=None, edited=()):
     else that nobody accepted: a link that changed is no matter for them. ``edited``: these were written with an
     editor, and nothing of them comes from Git, whatever it has. What was in the draft, and a copy of what moves, are
     kept in the folder of temporary files. Returns the references."""
-    found = []
+    found, heads = [], {}
+    with suppress(OSError, ValueError, AtipSpecError):
+        heads = json.loads(read_regular(local(ws.root, HEADS)))
     for repo, root in _pages(ws):
         folder, there = local(ws.root, f"{KEPT}/{repo}"), root / SPECS
         for path in sorted(there.glob("*.md")) if there.is_dir() else ():
@@ -215,7 +237,7 @@ def set_aside(ws, asks, named=None, edited=()):
                 if said == was or any(conflict((text or b"").decode("utf-8", "replace")) for text in (was, said)) or not asks(ref, was, said):
                     continue
                 kept = {other.name: read_regular(other) for other in folder.glob("*.md")}
-                if said in kept.values() or was is None and any(not (there / other).exists() for other in kept) or ref not in edited and _of_git(root, name, said):
+                if said in kept.values() or was is None and any(not (there / other).exists() for other in kept) or ref not in edited and _of_git(root, name, said, heads.get(repo, ())):
                     continue
                 draft = held(root).get(name, f"{FOLDER}/{path.name}")
                 if name in held(root) and (earlier := read_regular(local(root, draft))) != said:

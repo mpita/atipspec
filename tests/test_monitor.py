@@ -160,8 +160,8 @@ class DashboardTests(MonitorFixture):
         self.assertTrue(self.http("/?token=wrong", token="s3cret").startswith("HTTP/1.1 403"))
         first = self.http("/?token=s3cret", token="s3cret")
         self.assertTrue(first.startswith("HTTP/1.1 200"))
-        self.assertIn("Set-Cookie: atipspec=s3cret; HttpOnly; SameSite=Strict; Path=/", first)
-        later = self.http("/app.js", headers=["Cookie: theme=dark; atipspec=s3cret"], token="s3cret")
+        self.assertIn("Set-Cookie: atipspec-8765=s3cret; HttpOnly; SameSite=Strict; Path=/", first)
+        later = self.http("/app.js", headers=["Cookie: theme=dark; atipspec-8765=s3cret"], token="s3cret")
         self.assertTrue(later.startswith("HTTP/1.1 200"))
         self.assertNotIn("Set-Cookie", later)
 

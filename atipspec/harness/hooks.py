@@ -19,8 +19,9 @@ from ..trust import canonical, digest
 from .approvals import IN_CHAT, approving
 from .chat import Message, apart, author, language, no, ours, yes
 from .clients import CLIENTS
-from .drafts import page
+from .drafts import clashes, page
 from .effects import ATIPSPEC_READ, ATIPSPEC_STATE, NATIVE, SCRATCH, SHELLS, Effect, classify_tool, command_of
+from .given import ROOM, fit
 from .quality import PROGRAM
 from .remote import Reader
 from .specs import SPEC, only
@@ -592,6 +593,20 @@ OWN = "written here:"
 SCRIPT = re.compile(r"\s*(?:(?:(?:ba|da|z)?sh|python3?|node|ruby|perl) +|(?=\S*/))([\w./~][\w./~-]*)(?: +[\w./=:,@%+-]+)*\s*")
 
 
+def _commits_page(ws, cwd, line):
+    """The specification that this line writes and commits at once, or None. Git would have it before a person accepts it, and from
+    then on nothing could tell it from what somebody brought: a branch, a merge, a teammate. In two lines, what they had accepted is
+    back in its place when it is committed. One with a conflict of Git is of both sides, and that commit ends the merge."""
+    if "commit" not in line or "specs" not in line or not any(
+            (told := re.search(r"\bgit\b", command)) and re.search(r"\bcommit\b", command[told.end():]) for command in re.split(r"[\n;&|]+", writes.DOCUMENT.sub(" ", line))):
+        return None
+    said = writes.said(line)  # where a `cd` leaves it in doubt between two folders, both are there: it is the deepest one
+    if re.search(r"(?<!git )\bmv\b", line) and any("specs/" not in name for name in said.trees):  # the draft, or a file of its own, that takes the place of the page
+        said.trees.clear()
+    return max((ref for ref in _places(ws, cwd, sorted(said.files - said.trees))[0] if SPEC.fullmatch(ref) and not clashes(ws, ref)),
+               key=lambda ref: len(ws.repos[ref.split(":")[1]]["path"]), default=None)
+
+
 def _brought(ws, name, session, cwd, request, ended, line=""):
     """The files that the commands of this session brought from elsewhere, as a line that runs in ``cwd`` names them."""
     with connect(ws) as db:
@@ -668,6 +683,11 @@ def _action(ws, name, tool, args, cwd, session, ended=False, alone=lambda: False
     exists.made, exists.kept = made, kept
     if tool in SHELLS and not ended and (link := _link(ws, cwd, str(command_of(args)))):
         raise Refused(f"{link} is a link, and what is written there goes somewhere else. Remove that link first, alone: rm {link}")
+    if tool in SHELLS and not ended and (spec := _commits_page(ws, cwd, str(command_of(args)))):
+        folder = ws.repos[spec.split(":")[1]]["path"]
+        draft = f"{folder}/" * (folder != ".") + f".atipspec/drafts/{spec.rpartition('/')[2]}"
+        raise Refused(f"A specification is not written and committed in one line. Write it in one and commit in the next: what nobody has to accept stays, and the "
+                      f"rest waits in {draft} for their yes.")
     known = ()
     if tool not in NATIVE and command_of(args):
         known = _brought(ws, name, session_id(session), cwd, call_digest(tool, args),
@@ -767,6 +787,8 @@ def _forward(ws, name, event, payload):
                        asking=bool(re.search(r"[?？][\s*_)\]»\"'`]*$", str(payload.get("last_assistant_message") or "")[-300:])),
                        courtesy=bool(COURTESY.search(str(payload.get("last_assistant_message") or "")[-300:])))
         _brought(ws, name, session_id(session), cwd, None, False)  # what came out by now, also of a command that failed
+    if event == "SessionStart":
+        options["source"] = payload.get("source")
     stage = STAGES[event]
     turn = payload.get("turn_id") or payload.get("prompt_id")
     correlation = turn if event in ("UserPromptSubmit", "Stop", "Interrupt", "PostModelRequest") else None
@@ -950,8 +972,7 @@ SAID = re.compile("|".join(
     re.escape(words.say(text, lang)).replace(r"\{0\}", {"show": r"(?s:.*)", "again": r"(?s:.*)", "undo": r"(?s:.*)", "unasked": r"atipspec finish[^\n]*"}.get(key, r"atipspec (?:task )?approve(?: [0-9a-f]+)?"))
     for lang in ("en", "es", "pt") for key, text in CONTINUED.items()))
 ANSWER = re.compile(r"\batipspec\s[^\n]*\bapprove\b")
-# Clients take up to 10,000 characters from a hook.
-LONGEST_TEXT = 9000
+LONGEST_TEXT = ROOM
 
 
 def _lines(text):
@@ -1033,4 +1054,4 @@ def handle_hook(ws: Workspace, name: str, payload: dict):
         return {}
     if not isinstance(event, str) or event not in STAGES:
         return {"systemMessage": reason}
-    return {"hookSpecificOutput": {"hookEventName": event, "additionalContext": text or reason}}
+    return {"hookSpecificOutput": {"hookEventName": event, "additionalContext": fit(text or reason, name)}}

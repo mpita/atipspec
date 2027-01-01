@@ -41,6 +41,9 @@ LINES = [(re.compile(pattern), its) for pattern, its in (
         "pt": r"\1 é de outra tarefa sem terminar (\3). Continue com ela: atipspec resume \2. Ou peça que a pausem ou cancelem."}),
     (r"Covers: this exact command only; it does not declare the files it writes \(files already in the task: (.+)\)", {
         "es": r"Abarca: solo esta orden exacta; no dice qué archivos escribe (ya son de la tarea: \1)", "pt": r"Abrange: só esta ordem exata; não diz quais arquivos escreve (já são da tarefa: \1)"}),
+    (r"A specification is not written and committed in one line\. Write it in one and commit in the next: what nobody has to accept stays, and the rest waits in (\S+) for their yes\.", {
+        "es": r"Una especificación no se escribe y se confirma en Git en la misma orden. Escríbela en una y haz el commit en la siguiente: lo que nadie tiene que aceptar se queda, y lo demás espera en \1 a que digan que sí.",
+        "pt": r"Uma especificação não é escrita e salva no Git na mesma linha. Escreva-a em uma e faça o commit na seguinte: o que ninguém precisa aceitar fica, e o resto espera em \1 até dizerem que sim."}),
     (r"(\S+) is a link, and what is written there goes somewhere else\. Remove that link first, alone: (.+)", {
         "es": r"\1 es un enlace, y lo que se escribe ahí va a otro sitio. Quítalo antes, solo: \2", "pt": r"\1 é um link, e o que se escreve ali vai para outro lugar. Remova-o antes, sozinho: \2"}),
     (r"Several decisions are pending\. Name one: (.+) A person sees them all in their terminal with: atipspec approve", {
@@ -57,8 +60,8 @@ LINES = [(re.compile(pattern), its) for pattern, its in (
 # What a specification lacks before a person can accept it.
 LACKS = [(re.compile(pattern), its) for pattern, its in (
     (r"The specification is not ready for a person to agree\. ", {"es": "", "pt": ""}), (r"\. Complete it, then go on\.$", {"es": ".", "pt": "."}),
-    (r"(AC-[\w-]+|REQ-\d+) is written twice", {"es": r"\1 está escrito dos veces: dale otro número", "pt": r"\1 está escrito duas vezes: dê outro número"}),
-    (r"(REQ-\d+) is marked \[remove\]: take it out instead", {"es": r"\1 está marcado [remove]: quítalo", "pt": r"\1 está marcado [remove]: tire-o"}),
+    (r"((?:AC|REQ)-[\w-]+) is written twice", {"es": r"\1 está escrito dos veces: dale otro número", "pt": r"\1 está escrito duas vezes: dê outro número"}),
+    (r"(REQ-[\w-]+) is marked \[remove\]: take it out instead", {"es": r"\1 está marcado [remove]: quítalo", "pt": r"\1 está marcado [remove]: tire-o"}),
     (r"unresolved Git conflict, line (\d+)", {"es": r"un conflicto de Git sin resolver, línea \1", "pt": r"um conflito do Git sem resolver, linha \1"}),
     (r"(\S+\.md) lacks: ", {"es": r"A \1 le falta: ", "pt": r"Falta em \1: "}),
     (r"a capability of its own: (.+?) is already in (\S+), edit that one", {"es": r"un nombre propio: \1 ya está en \2, cambia esa", "pt": r"um nome próprio: \1 já está em \2, mude essa"}),

@@ -439,6 +439,7 @@ def workflow(risk, context, *, authorized=False, ask=False):
     blocked = None
     if level == "FORBIDDEN":
         return {"mode": "CRITICAL", "steps": [], "status": "blocked", "reason": "forbidden"}
+    known = context["mandatory_complete"] or bool(context.get("shortened"))  # the rules in force, whole or by how they begin
     multi = len(risk["repositories"]) > 1
     if level in ("CRITICAL", "HIGH"):
         mode = "CRITICAL"
@@ -448,7 +449,7 @@ def workflow(risk, context, *, authorized=False, ask=False):
         level != "LOW"
         or "functional" in factors
         or risk.get("file_count", 0) > 1
-        or not context["mandatory_complete"]
+        or not known
     ):
         mode = "STANDARD"
     else:
@@ -472,9 +473,9 @@ def workflow(risk, context, *, authorized=False, ask=False):
         blocked = "unindexed-scope"
     elif action == "inspect" and "snapshot" in context and not context["snapshot"]:
         pass  # there is no index yet, and to look at the project needs none
-    elif not context["mandatory_complete"] and context.get("required_tokens", 0) <= context.get("budget", 0):
+    elif not known and context.get("required_tokens", 0) <= context.get("budget", 0):
         blocked = "missing-knowledge"
-    elif not context["mandatory_complete"]:
+    elif not known:
         blocked = "insufficient-budget"
     elif context["conflicts"] and action in ("integrate", "deploy"):
         blocked = "unresolved-conflicts"

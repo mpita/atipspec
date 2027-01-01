@@ -23,7 +23,7 @@ from ..errors import AtipSpecError
 from ..legacy import CONFIG
 from ..project import resource_root
 from . import approvals, looked, naming, specs, tracking, words
-from .graph import search, walk
+from .graph import around, search, within
 from .monitor import read_view
 from .records import unseal
 from .store import UNREADABLE, CorruptIndex, CorruptState, clean_text, connect, events, get, listed, records, safe_metrics, transaction
@@ -58,16 +58,15 @@ def _search(db, params):
     # Domains use explicitly connected knowledge and implementation nodes within two hops.
     by_domain = None
     if domain:
-        by_domain = {n["id"] for n in walk(db, domain, direction="both", depth=2, limit=300)["nodes"]}
+        by_domain = set(within(db, domain, depth=2)[0])
     if text:
-        candidates = search(db, text, limit=100)
+        candidates = search(db, text, limit=100, kind=kind, scope=repo and "repo:" + repo, among=by_domain)
     elif by_domain:
-        marks = ",".join("?" for _ in by_domain)
         candidates = records(
             db,
-            f"""SELECT id,title,kind,scope,state FROM nodes WHERE id IN ({marks})
+            """SELECT id,title,kind,scope,state FROM nodes WHERE id IN (SELECT value FROM json_each(?))
             AND state IN ('current','observed') ORDER BY kind,title""",
-            *sorted(by_domain),
+            json.dumps(sorted(by_domain)),
         )
     else:
         candidates = records(
@@ -184,7 +183,7 @@ def _board(db, ws, view):
         # What a person decides without being a task (two pieces of knowledge that disagree), and what else blocks finish.
         "notes": [{"status": "blocked", "kind": "Knowledge conflict: it blocks finish", "text": clean_text(i, 300)} for i in conflicts]
                  + [{"status": "pending", "kind": "Decision to accept or discard",
-                     "text": clean_text(f"{p['id']}: {p['title']}", 160) + ". " + _decided(db, ws, p)} for p in view["pending_decisions"]],
+                     "text": f"{clean_text(p['id'], 80)}: {clean_text(p['title'], 160)}. " + _decided(db, ws, p)} for p in view["pending_decisions"]],
         "blocks": [clean_text(i, 300) for i in view["issues"] if i not in conflicts],
         "columns": [{"stage": k, "count": len(v), "tasks": v[:5] if k == "done" else v} for k, v in found.items()],
         "waiting": waiting,
@@ -364,7 +363,7 @@ def query(root, path, params):
             key = _param(params, "id", "repo:root")
             depth = _param(params, "depth", "1")
             require(depth in ("1", "2", "3"), "Invalid depth")
-            result = walk(db, key, direction=_param(params, "direction", "both"), depth=int(depth), limit=80)
+            result = around(db, key, direction=_param(params, "direction", "both"), depth=int(depth))
             row = db.execute(
                 """SELECT id,title,state,scope,owner,kind,substr(body,1,1600) AS excerpt
                               FROM nodes WHERE id=?""",
@@ -393,7 +392,7 @@ def query(root, path, params):
 
 
 def headers(media, status="200 OK", cookie=None):
-    session = f"Set-Cookie: atipspec={cookie}; HttpOnly; SameSite=Strict; Path=/\r\n" if cookie else ""
+    session = f"Set-Cookie: {cookie}; HttpOnly; SameSite=Strict; Path=/\r\n" if cookie else ""
     return (
         f"HTTP/1.1 {status}\r\nContent-Type: {media}; charset=utf-8\r\n{session}"
         "Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n"
@@ -440,17 +439,20 @@ class Unauthorized(Exception):
     """A request without this server's access token."""
 
 
-def _token(fields, params, token):
-    """The access token from the query (first visit) or the cookie set then. Compared in constant time."""
+def _token(fields, params, token, port):
+    """The access token from the query (first visit) or the cookie set then. Compared in constant time. Returns the cookie to set.
+
+    The cookie has the name of the port: a browser sends those of one port to all the others of the machine."""
+    cookie = f"atipspec-{port}"
     offered = params.get("token", [None])[0]
     if offered is None:
         for part in fields.get("cookie", "").split(";"):
             name, _, value = part.strip().partition("=")
-            if name == "atipspec":
+            if name == cookie:
                 offered = value
     if not (isinstance(offered, str) and hmac.compare_digest(offered.encode(), token.encode())):
         raise Unauthorized
-    return token if "token" in params else None
+    return f"{cookie}={token}" if "token" in params else None
 
 
 async def handle(root, reader, writer, token=None):
@@ -465,7 +467,7 @@ async def handle(root, reader, writer, token=None):
         require(verb == "GET" and allowed_origin(fields, port), "Invalid origin")
         url = urlsplit(target)
         params = parse_qs(url.query, max_num_fields=6)
-        cookie = _token(fields, params, token) if token is not None else None
+        cookie = _token(fields, params, token, port) if token is not None else None
         params.pop("token", None)
         if url.path in ASSETS:
             name, media = ASSETS[url.path]

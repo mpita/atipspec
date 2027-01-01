@@ -21,7 +21,7 @@ from .. import __version__
 from ..errors import AtipSpecError
 from ..legacy import LegacyConfigUnreadable, LegacyTrustRequired
 from ..trust import canonical, date_time, digest, read_regular, timestamp
-from . import access, approvals, chat, drafts, naming, policy, specs, tracking, words, writes
+from . import access, approvals, chat, drafts, given, naming, policy, specs, tracking, words, writes
 from .context import Budget, context, summary
 from .effects import SHELLS
 from .coordinator import (CONFIG, LOOSE, NOTHING_LEFT, access_profiles, as_it_is, begin, claim_changes, coordinate, holds, keep_loose, left_outside,
@@ -1259,12 +1259,14 @@ KNOWLEDGE = ("decision", "contract", "requirement", "specification", "constraint
              "behavior", "component", "domain", "product", "business_rule", "acceptance_criterion", "risk")
 
 
-# How a packet names the page of a specification, or a part of it.
-PAGE = re.compile(r"\n\[legacy:[^|]+ \| [^|]+ \| file:([^:]+):(\.atipspec/specs/[^\]]+)\] .*")
+# How a packet names the page of a specification, or a part of it, and a draft of one.
+PAGE = re.compile(r"\n\[(?:legacy|draft):[^|]+ \| [^|]+ \| file:([^:]+):(\.atipspec/(?:specs|drafts)/[^\]]+)\] .*")
 
 
 def _named(page):
-    return f"\nSpecification {page[1]}:{page[2]}:".replace(" root:", " ")
+    where = f"{page[1]}:{page[2]}".removeprefix("root:")
+    return (f"\nProposed in {where} by another work. Nobody accepted it: what it adds, changes or takes out is not in force yet:" if page[2].startswith(drafts.FOLDER)
+            else f"\nSpecification {where}:")
 
 
 def _words(text):
@@ -1275,23 +1277,33 @@ def _about(entry, task, written):
     """Whether this work needs to be told a specification: one that its session did not write, that names one of its
     files or has in its titles a word of the request. Anything else in a packet, always."""
     page = PAGE.match(entry)
-    if not page or f"file:{page[1]}:{page[2]}" in written:
+    if not page or f"file:{page[1]}:{drafts.page(page[2])}" in written:
         return not page
     titles = " ".join(re.findall(r"(?m)^#(?:##+)? (?:REQ-\d+: )?(.*)", entry))
     return bool(_words(titles) & _words(task["goal"])) or any(file.split(":", 2)[2] in entry for file in task["files"])
 
 
-def _fresh(db, provider, session, packet, *, sections=None, kinds=KNOWLEDGE, task=None):
-    """Entries this session has not received yet, about its ``task``; marks them as delivered (H05)."""
+CUT = "…"  # after the ID of what was told only by how it begins
+
+
+def _delivered(db, provider, session):
+    row = db.execute("SELECT delivered FROM agents WHERE provider=? AND session=?", (provider, session)).fetchone()
+    return set(json.loads(row[0])) if row and row[0] else set()
+
+
+def _fresh(db, provider, session, packet, *, sections=None, kinds=KNOWLEDGE, task=None, room=given.ROOM - 500, most=None, width=None):
+    """Entries this session has not received yet, about its ``task``; marks them as delivered (H05), and only those that are
+    given: the first ones that fit in ``room`` bytes, ``most`` of them and each one up to ``width`` characters, or more when they are
+    fewer. One that is cut says where it is whole, and it is marked with a CUT: it is not cut twice, and the first edit of a work that
+    it is about gives it whole."""
     if not session:
         return [], packet.get("text", "")
-    row = db.execute("SELECT delivered FROM agents WHERE provider=? AND session=?", (provider, session)).fetchone()
-    delivered = set(json.loads(row[0])) if row and row[0] else set()
-    written = {f for t in tracking.stored(db, "provider=? AND session=?", provider, session) for f in t["files"]}
+    delivered = _delivered(db, provider, session)
+    written = {f for t in tracking.stored(db, "provider=? AND session=?", provider, session) for f in (*t["files"], *(t.get("written") or ()))}
     keys = [
         s["id"]
         for s in packet["sources"]
-        if s["id"] not in delivered
+        if s["id"] not in delivered and not (width and s["id"] + CUT in delivered)
         and (sections is None or s["section"] in sections)
         and (kinds is None or s["kind"] in kinds)
         and s["id"] in packet.get("entries", {})
@@ -1299,16 +1311,43 @@ def _fresh(db, provider, session, packet, *, sections=None, kinds=KNOWLEDGE, tas
     ]
     keys = [k for k in keys if "#" not in k or not PAGE.match(packet["entries"][k])
             or k.partition("#")[0] not in {*keys, *delivered}]
+    short, said, cut = packet.get("shortened"), {}, set()
+    owners, states = ({s["id"]: s[what] for s in packet["sources"]} for what in ("owner", "state"))
+    rules = [key for key in keys if key in {s["id"] for s in packet["sources"] if s["section"] == "mandatory"}]
+    before = given.NOTE * bool(short and rules)
+    room -= given.size(DATA_NOTE + before) + 100 * bool(rules)
+    width = width and max(width, width * most // max(1, len(keys[:most])))
+
+    def entry(key, width):
+        text = PAGE.sub(_named, packet["entries"][key], count=1)
+        if not width:
+            return text, False
+        head, line, body = text.lstrip("\n").partition("\n")
+        begins = given.part(body, width, owners[key].split(":", 2)[2])
+        # What the memory keeps has its own name in the text of its record: that takes no other line.
+        return f"\n[{key} | {states[key]}] {begins}" if key.startswith("mem:") else f"\n{head}{line}{begins}", begins != body.strip("\n")
+
+    for key in keys[:most]:
+        text, short_of = entry(key, width)
+        if given.size(text) > room > 800 and key not in rules:  # it never fits whole: what fits of it, and where it is
+            text = entry(key, max(100, room * len(text) // given.size(text) - 200))[0]
+        if (room := room - given.size(text)) < 0:
+            break
+        said[key] = text
+        cut |= {key} if short_of else set()
+    # A rule in force that is not said is counted, whatever left it out.
+    after = given.left_out([*(key for key in rules if key not in said), *(short["left_out"] if before else ())])
+    keys = list(said)
     if keys:
         tracking.known(db, provider, session, "context")
         db.execute(
             "UPDATE agents SET delivered=? WHERE provider=? AND session=?",
-            (json.dumps(sorted(delivered | set(keys))[-500:]), provider, session),
+            (json.dumps(sorted(delivered | {key + CUT * (key in cut) for key in keys})[-500:]), provider, session),
         )
-    text = "".join(PAGE.sub(_named, packet["entries"][k], count=1) for k in keys)
+    text = before + "".join(said.values()) + after
     if not keys and packet.get("entries"):
         emit(db, "context.unnecessary", entries=len(packet["entries"]), confidence="OBSERVED")
-    return keys, (DATA_NOTE + text if text else "")
+    return keys, (DATA_NOTE + text if keys or after else "")
 
 
 def _coverage_note(packet):
@@ -1317,19 +1356,43 @@ def _coverage_note(packet):
     return ("\nNot verifiable in this checkout: " + " | ".join(limits[:3])) if limits else ""
 
 
-def _hint(db, ws, provider, session, goal):
-    """Selective, deduplicated context for a turn without a task. Nothing already delivered is repeated."""
-    if not goal or len(goal.split()) < 2:
+def _up_to_date(db, ws):
+    """The index as the project is now: they may have changed what is recorded since the last action. When it cannot be read, as it was:
+    what they ask is kept all the same, and the next action says why."""
+    if not complete(db):
+        return
+    db.execute("SAVEPOINT now")
+    try:
+        refresh(db, ws)
+    except (AtipSpecError, OSError):
+        db.execute("ROLLBACK TO now")
+    finally:
+        db.execute("RELEASE now")
+
+
+HINTED = 8  # entries that a request brings, at most
+
+
+def _hint(db, ws, provider, session, goal, asked=None, room=given.ROOM - 500):
+    """What is recorded that may matter for what they ask, whole and not only its first line: a few things that the session was
+    not told, each one said as what it is. It is found by its words, so it may be about something else, and it says so."""
+    asked = asked or goal
+    if not given.about(asked) or not complete(db):
         return ""
-    packet = context(db, ws, goal, depth=1, budget=min(ws.config["tokens"], 1500))
+    packet = context(db, ws, goal[:400] or "Request", depth=1, budget=min(ws.config["tokens"], 1500), asked=asked, brief=True,
+                     held={key.removesuffix(CUT) for key in _delivered(db, provider, session)})
     fresh, text = _fresh(db, provider, session, packet, sections=("direct", "expandable"),
-                         task={"goal": goal, "files": []})
-    parts = [text] if text else []
-    decisions = [key for key in fresh if any(s["id"] == key and s["kind"] == "decision" for s in packet["sources"])]
-    if decisions:
+                         task={"goal": asked, "files": []}, most=HINTED, width=500, room=room)
+    parts, state = [text] if text else [], {s["id"]: s["state"] for s in packet["sources"] if s["kind"] == "decision"}
+    decisions = [key for key in fresh if key in state]
+    agreed = [key for key in decisions if given.decided(ws, key, state[key])]
+    if written := [key for key in decisions if key not in agreed]:
+        parts.insert(0, f"\nWritten in this project as decided, and no yes of a person to it is on record: {', '.join(written)}. If the request goes against "
+                        "one, tell the person before you do it.")
+    if agreed:
         parts.insert(
             0,
-            "\nCurrent decisions apply: " + ", ".join(decisions) + ". Changing them needs a new decision "
+            "\nCurrent decisions apply, if they are about this: " + ", ".join(agreed) + ". Changing them needs a new decision "
             "approved by a person; propose it instead of implementing a contradicting change.",
         )
     if packet["conflicts"] and fresh:
@@ -1352,14 +1415,24 @@ def _outdated(ws, provider):
     return ""
 
 
-def _session_started(db, ws, provider, session, task):
+COMPACTED = "This conversation was made shorter, so what AtipSpec had said in it is said again. The same work goes on."
+
+
+def _session_started(db, ws, provider, session, task, source=None):
+    """``source``: why the client starts it. After ``compact`` or ``clear`` nothing of what was said is sure to be there: all of
+    it is told again, with the work that goes on."""
     emit(db, "session.started", session=session, confidence="OBSERVED")
+    if source in ("compact", "clear"):
+        db.execute("UPDATE agents SET delivered=NULL WHERE provider=? AND session=?", (provider, session))
+    works = task if source == "compact" and task and task["status"] not in tracking.TERMINAL and not tracking.paused(task) else None
     pending = [
         f"{t['id']} ({t['status']}: {naming.of(t)})"
         for t in tracking.open_tasks(db, limit=5)
-        if t["status"] != "created"
+        if t["status"] != "created" and t["id"] != (works or {}).get("id")
     ]
-    packet = context(db, ws, "Workspace constraints", budget=ws.config["tokens"], minimal=True)
+    goes_on = f"\n{COMPACTED}\n{_handoff(db, works, here=True)}" if works else ""
+    packet = context(db, ws, "Workspace constraints", budget=min(ws.config["tokens"], max(500, (given.ROOM - given.size(goes_on)) // 3)), minimal=True,
+                     brief=True)
     text = f"AtipSpec workspace {ws.config['id']}." + _coverage_note(packet)
     text += _outdated(ws, provider)
     if pending:
@@ -1370,14 +1443,18 @@ def _session_started(db, ws, provider, session, task):
         named = sorted({str(rule.get("factor") or rule.get("path") or "every change").removeprefix("file:root:") for rule in rules})
         text += (f" A person authorizes some code before it changes: {', '.join(named[:8])}{' and more' * (len(named) > 8)}. Write files with your editor, "
                  "or name each one in the command. Do not ask for it in your own words: AtipSpec says when and how.")
-    if packet["mandatory_complete"]:
+    if packet["mandatory_complete"] or packet["shortened"]:
         tracking.agent(db, provider, session, "session.started", task)
-        _, mandatory = _fresh(db, provider, session, packet, kinds=None)
+        _, mandatory = _fresh(db, provider, session, packet, kinds=None, room=given.TAKEN - given.size(text + goes_on))
         text += mandatory
     else:
         text += " Mandatory context incomplete. Check status before edits."
-    # After everything else, in what is left of what a client takes from a hook (10,000 characters).
-    if orientation := project_map(db, ws, 9000 - len(text)):
+    text += goes_on
+    if works and (left := given.ROOM - given.size(text)) > 600:
+        about = context(db, ws, works["goal"], refs=works["files"][:DECLARED], depth=2, asked="\n".join(tracking.requests(db, works))[-6000:] or works["goal"], brief=True, held=_delivered(db, provider, session))
+        text += _fresh(db, provider, session, about, task=works, room=left, most=HINTED * 2, width=900)[1]
+    # After everything else, in what is left of what a client takes from a hook.
+    if (left := given.ROOM - given.size(text)) > 400 and (orientation := project_map(db, ws, left)):
         text += "\n" + orientation
     return _response(task, text)
 
@@ -1423,7 +1500,7 @@ def _turn_started(db, ws, provider, session, task, goal, extra):
                 tracking.persist(db, task)
         return _response(task)
     if not task:
-        return _response(None, NOT_ASKED if extra.get("yes") and extra["unasked"] else _hint(db, ws, provider, session, goal))
+        return _response(None, NOT_ASKED if extra.get("yes") and extra["unasked"] else _hint(db, ws, provider, session, goal, extra.get("asked")))
     task["turns"] = task.get("turns", 0) + 1
     if not extra.get("no") and task.get("execution") and not specs.pending(task):  # what was changed when they asked for this: see _refused
         now = tracking.footprint(db)
@@ -1460,14 +1537,19 @@ def _turn_started(db, ws, provider, session, task, goal, extra):
     with tracking.scope(task):
         _continue(db, task)
         if task.get("phase") == "resumed" and task["status"] == "in_progress":
-            packet = context(db, ws, task["goal"], refs=task["files"][:DECLARED], depth=2)
+            packet = context(db, ws, task["goal"], refs=task["files"][:DECLARED], depth=2, asked=task["goal"])
             reason = tracking.charge(db, ws, task, estimated=packet["estimated_tokens"])
-            if reason or not packet["mandatory_complete"]:
+            if reason or not (packet["mandatory_complete"] or packet["shortened"]):
                 tracking.block(db, task, reason or "Mandatory context incomplete")
                 return _response(task, reason=task["reason"])
-            text += ("" if task.get("_told") else _handoff(db, task)) + _fresh(db, provider, session, packet)[1]
+            text += "" if task.get("_told") else _handoff(db, task)
+            text += _fresh(db, provider, session, packet, room=given.ROOM - given.size(text))[1]
             tracking.transition(db, task, "implement")
         tracking.persist(db, task)
+    if not extra.get("yes") and not naming.answers(extra.get("asked") or goal, asked=True):
+        # They ask for something, with this open or not: what was decided about it comes before how the work goes on.
+        _up_to_date(db, ws)
+        text = _hint(db, ws, provider, session, goal, extra.get("asked"), given.ROOM - 500 - given.size(text)) + text
     return _response(task, text)
 
 
@@ -1760,8 +1842,9 @@ def _asked(requests, where, limit=1500):
     return [first, *gap, *kept]
 
 
-def _handoff(db, task):
-    """What the next client needs to continue without the previous conversation: first what stops it, last the next step."""
+def _handoff(db, task, here=False):
+    """What the next client needs to continue without the previous conversation: first what stops it, last the next step.
+    ``here``: it is the same session, that lost it."""
     from .render import _join, _rows, _said
 
     where, origin = f"atipspec task show {task['id'][:12]} --json", task.get("resumed_from") or "a previous session"
@@ -1774,7 +1857,7 @@ def _handoff(db, task):
     checks = ["  " + _said(f"{c['name']} {c['status']}: {c.get('detail')}", 300) for c in tracking.unmet(task)]
     known = [k for k in [*(task.get("decisions") or []), *(task.get("constraints") or [])] if k != ".atipspec/workspace.json"]
     return "\n".join([
-        f"Resumed AtipSpec task {task['id']} (from {origin})",
+        f"AtipSpec task {task['id']}" if here else f"Resumed AtipSpec task {task['id']} (from {origin})",
         f"Work: {naming.of(task)}",
         *([f"Stopped: {_part(task['rejected'], 2100, where)}"] if task.get("rejected") else []),
         *([f"Waits for a person's decision: {_part(' | '.join(asked), 900, where)}"] if question and not passed else []),
@@ -1793,7 +1876,7 @@ def _handoff(db, task):
         "Open checks:" + " none recorded" * (not checks) + f" (whole in {where})" * any("…" in row for row in checks),
         *_rows(checks, 1000, lambda kept: f"  +{len(checks) - kept} more: {where}"),
         *([f"If they asked only to look, offer: {'; '.join(found)}. Else go on, and ask nothing."] if (found := tracking.choices(task)) else []),
-        ("" if origin == f"{task['provider']}:{task['session']}" else "Approvals did not carry over: "
+        ("" if here or origin == f"{task['provider']}:{task['session']}" else "Approvals did not carry over: "
          + "the specification stays agreed; " * bool(agreed and not specs.pending(task))
          + (f"they authorized to change {', '.join(sorted(ref.split(':', 2)[2] for ref in task['_authorized']))}; " if task.get("_authorized") else "")
          + "risk approvals are asked again. ")
@@ -2370,7 +2453,7 @@ def _dispatch(db, ws, provider, session, stage, goal, files, action, factors, ex
     if extra.get("asks_apart") is not None:
         tracking.asks_them(db, provider, session, apart=extra["asks_apart"])
     if stage == "session.started":
-        result = _session_started(db, ws, provider, session, task)
+        result = _session_started(db, ws, provider, session, task, extra.get("source"))
     elif stage == "turn.started":
         result = _turn_started(db, ws, provider, session, task, goal, extra)
     elif stage in ("pre_action", "post_action") and extra.get("approving") is not None:

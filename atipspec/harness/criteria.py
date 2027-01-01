@@ -299,13 +299,22 @@ def _criterion(files, repo, key, its, reports):
 
 
 def evaluate(db, ws, given=()):
-    """What the reports ``given`` prove of the specifications in this checkout, or None when there are none."""
-    refs = [tuple(row) for row in db.execute("SELECT id,repo,path,sha FROM files WHERE path GLOB '.atipspec/specs/*.md' ORDER BY repo,path")]
+    """What the reports ``given`` prove of the specifications in this checkout, or None when there are none. A draft says nothing
+    here: it is on this machine only, and nobody accepted what it adds or takes out."""
+    refs, accepted = [], {}
+    for row in db.execute("SELECT id,repo,path,sha FROM files WHERE path GLOB '.atipspec/specs/*.md' ORDER BY repo,path"):
+        ref, repo, path, sha = row
+        if (its := specs._under(ws, ref)) is not None:  # the index has its draft in its place
+            if not (held := local(ws.repository(repo), path)).is_file():
+                continue
+            accepted[ref], sha = its, digest(read_regular(held))
+        refs.append((ref, repo, path, sha))
     if not refs:
         return None
-    reports, broken, pages, files = read(db, ws, given), unread(db), [], Files(ws, db)
+    reports, pages, files = read(db, ws, given), [], Files(ws, db)
+    broken = {ref: why for ref, why in unread(db).items() if ref not in accepted}
     for ref, repo, path, sha in refs:
-        its = specs.shape(ws, ref)
+        its = accepted[ref] if ref in accepted else specs.shape(ws, ref)
         page = {"repository": repo, "path": path, "sha256": sha, "retired": bool(its.get("retired")), "problem": None, "criteria": [], "lost_code": []}
         pages.append(page)
         if page["retired"]:
@@ -349,16 +358,19 @@ def verdict(found):
     return failures, open_
 
 
-def text(found, result, failed=()):
-    """The same, for who reads the log of a pipeline. ``failed``: all that did, whether or not a criterion names it."""
+def text(found, result, failed=(), limits=()):
+    """The same, for who reads the log of a pipeline. ``failed``: all that did, whether or not a criterion names it. ``limits``: all that
+    was not proven or could not be looked at, that makes the result partial as well."""
     counts = found["summary"]
     failures, open_ = verdict(found)
     failures += [item for item in failed if item not in failures]
+    unseen = [clean_text(item, 600) for item in limits if item not in open_]
     manual = [f"{page['path']} {one['id']}: {clean_text(one['text'], 100)}" for page in found["specifications"] for one in page["criteria"]
               if one["state"] == MANUAL]
     lost = [f"{page['path']}: {', '.join(page['lost_code'])}" for page in found["specifications"] if page["lost_code"]]
     lines = [f"{result}  {counts['PASSED']} of {counts['criteria'] - counts[MANUAL]} criteria proven by {counts['reports']} reports, in "
              f"{counts['specifications'] - counts['retired']} specifications"]
-    for title, items in (("Failed", failures), ("Not proven", open_), ("For a person to check", manual), ("Code that is no longer there", lost)):
+    for title, items in (("Failed", failures), ("Not proven", open_), ("Not checked", unseen), ("For a person to check", manual),
+                         ("Code that is no longer there", lost)):
         lines += [f"{title} ({len(items)})", *(f"  - {re.sub(r'[ ]{2,}', ' ', item)}" for item in items)] if items else []
     return "\n".join(lines)

@@ -114,7 +114,8 @@ class EachDailyProject(Saved):
             self.assertEqual((index["issues"], index["added"]), ([], []))
             with store.connect(self.ws) as db:
                 kinds = {row[0] for row in db.execute("SELECT id FROM nodes WHERE id GLOB 'mem:*'")}
-            self.assertEqual(kinds, {"mem:identity", "mem:guarded"})
+            self.assertEqual(kinds, {f"mem:{path.stem}" for path in (self.root / ".atipspec/memory").glob("*.json")})
+            self.assertLessEqual({"mem:identity", "mem:guarded"}, kinds)
 
     def test_one_command_brings_its_files_up_to_date_and_keeps_those_of_people(self):
         for recorded in (True, False):  # and in the clone of a teammate, that has no record of who wrote them

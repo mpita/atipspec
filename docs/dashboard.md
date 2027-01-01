@@ -14,6 +14,8 @@ The printed address carries a token generated at each start. It serves only your
 atipspec monitor --web --port 8790
 ```
 
+Several can be open at once in the same browser, each one with its own port.
+
 Without a browser:
 
 ```bash
@@ -37,6 +39,8 @@ atipspec title "Priority customers"
 ## It only shows what is recorded
 
 It does not decide, run or edit anything, and does not check whether files changed since. In a new clone, run `atipspec index` first. Technical views are under Advanced.
+
+The Knowledge explorer draws at most 40 things around the one you choose, and says how many there are. Decisions, rules and requirements stay before files and symbols, and the near before the far. A solid line is confirmed: somebody declared it, or it was read as such in the project. A dashed one is inferred by a name or a pattern. A dotted one is unknown: the index does not have one of its ends.
 
 ## In the terminal
 

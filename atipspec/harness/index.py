@@ -257,6 +257,8 @@ def extract(graph, ws, owner, path, raw, revision):
             # A specification that is not UTF-8 is refused where a person agrees it, and can be corrected.
             text = raw.decode("utf-8", "replace" if path.parts[1] == "specs" else "strict")
             knowledge(graph, ws, owner, path, text, revision)
+        elif own:
+            raw.decode("utf-8")  # the settings of guided delivery: no contract, and one that is damaged is said
         elif (parser := EXTRACTORS.get(path.suffix)) and (not document or openapi.looks_like(path.name, raw)):
             parser(graph, owner, path, raw.decode("utf-8"), revision)
     except (AtipSpecError, SyntaxError, ValueError, TypeError, AttributeError, LookupError, ArithmeticError,
