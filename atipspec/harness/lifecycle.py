@@ -22,7 +22,7 @@ from ..errors import AtipSpecError
 from ..legacy import LegacyConfigUnreadable, LegacyTrustRequired
 from ..trust import canonical, date_time, digest, read_regular, timestamp
 from . import access, approvals, chat, drafts, given, naming, policy, specs, tracking, words, writes
-from .context import Budget, context, summary
+from .context import Budget, context, settings, summary
 from .effects import SHELLS
 from .coordinator import (CONFIG, LOOSE, NOTHING_LEFT, access_profiles, as_it_is, begin, claim_changes, coordinate, holds, keep_loose, left_outside,
                           loose_changes, rewritten, settle_deletions, test_baseline, unrelated_changes, unsettled, went)
@@ -1431,8 +1431,9 @@ def _session_started(db, ws, provider, session, task, source=None):
         if t["status"] != "created" and t["id"] != (works or {}).get("id")
     ]
     goes_on = f"\n{COMPACTED}\n{_handoff(db, works, here=True)}" if works else ""
-    packet = context(db, ws, "Workspace constraints", budget=min(ws.config["tokens"], max(500, (given.ROOM - given.size(goes_on)) // 3)), minimal=True,
-                     brief=True)
+    # What the workspace asks of each change takes room in the packet, and none in what is told here.
+    budget = Budget.estimate(settings(ws)) + max(500, (given.ROOM - given.size(goes_on)) // 3)
+    packet = context(db, ws, "Workspace constraints", budget=min(ws.config["tokens"], budget), minimal=True, brief=True)
     text = f"AtipSpec workspace {ws.config['id']}." + _coverage_note(packet)
     text += _outdated(ws, provider)
     if pending:

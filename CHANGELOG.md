@@ -17,7 +17,7 @@ What your assistant is told:
 - **A session is no longer told a draft that nobody accepted as if it was the specification.** Another session received it as agreed. Now it is told as a proposal, with what is accepted beside it when the request is about that too, and `atipspec search`
   says what is only in a draft. `atipspec impact`, `atipspec graph` and the dashboard still show what the draft says.
 - **“Approved by a person” is only said when somebody did.** A page that the assistant wrote alone in `.atipspec/decisions/` was announced to the next session as a decision that only a person could change.
-- **Many rules no longer stop the work.** With 60 of ordinary length none arrived and every edit was refused. Now each one is told by how it begins, those that do not fit are counted, and the work goes on.
+- **Many rules no longer stop the work.** With 60 of ordinary length none arrived and every edit was refused. Now each one is told by how it begins, those that do not fit are counted, and the work goes on. When the repository that has them is not whole here, as in a sparse checkout, nothing is edited, as before.
 - **`atipspec workspace remember` no longer changes a rule in force without asking you.** Run by the assistant, it rewrote, retired or replaced a constraint, and you were asked only when it was already changed. Now it is told to use its editor, and you are
   asked before. A script that does not say what it writes is still seen only when it ends.
 - **A specification is not committed before you accept it.** When a command wrote one and committed it at once you were asked, but until you answered it counted as the accepted one, as if Git had brought it, and it stayed there if you said no. Now that

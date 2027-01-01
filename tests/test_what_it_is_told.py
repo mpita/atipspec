@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import json
+import shutil
 import unittest
+from unittest.mock import patch
 
 from atipspec.harness import given, lifecycle
 from atipspec.harness.context import context
 from atipspec.harness.memory import remember
+from atipspec.harness.policy import workflow
 from atipspec.harness.store import connect, transaction
 from atipspec.harness.workspace import Workspace
 from tests.helpers import ProjectCase, passing
@@ -430,6 +433,184 @@ class ManyRules(Told):
         self.edit("README.md", "# y\n")
         self.writes(".atipspec/memory/cache.json", json.dumps({"id": "cache", "kind": "constraint", "state": "current", "scope": "workspace", "text": "Redis keeps the queue.", "links": []}))
         self.assertRegex(self.start(("m-6", "claude")), r"cache: \(proposed by task \w+, not decided\) Redis keeps")
+
+
+class WhenTheRulesAreNotHere(Told):
+    """Too many rules are told by how they begin and the work goes on. Rules that are not here are told by nothing, and it does not:
+    how many they are changes nothing of that, and a packet without them never says that they were given."""
+
+    BOTH = (("m-1", "claude"), ("m-2", "codex"))
+    FEW, MANY = (3, "Rule {0}: money is kept in cents."), (60, ManyRules.LONG)
+    HIDDEN = ".atipspec/memory/r00.json"
+
+    def project(self, rules):
+        """A new one with these rules, in Git."""
+        self.setUp()
+        self.rules(rules)
+        self.git("add", "-A")
+        self.git("commit", "-qm", "rules")
+
+    def rules(self, rules):
+        count, text = rules
+        for n in range(count):
+            remember(self.ws, {"id": f"r{n:02}", "kind": "constraint", "state": "current", "scope": "workspace", "text": text.format(n), "links": []})
+        self.command("index")
+
+    def hide(self):
+        """As a sparse checkout leaves it: Git knows that there is a rule, and it is not here."""
+        self.git("update-index", "--skip-worktree", self.HIDDEN)
+        (self.root / self.HIDDEN).unlink()
+        self.command("index")
+
+    def bring_back(self):
+        self.git("update-index", "--no-skip-worktree", self.HIDDEN)
+        self.git("checkout", "--", self.HIDDEN)
+        self.command("index")
+
+    def settings(self, asks, tokens):
+        """The workspace asks something of the changes of so many folders, and has this limit."""
+        path = self.root / ".atipspec/workspace.json"
+        config = json.loads(path.read_text(encoding="utf-8"))
+        path.write_text(json.dumps({**config, "tokens": tokens, "rules": [{"path": f"file:root:a-folder-{n}/*", "level": "MODERATE"} for n in range(asks)]}), encoding="utf-8")
+        self.ws = Workspace.load(self.root)
+        self.command("index")
+
+    def packet(self, **how):
+        with connect(self.ws) as db, transaction(db, write=True):
+            return context(db, self.ws, "Correct the title", **how)
+
+    def nothing_was_given(self, packet):
+        self.assertEqual((packet["mandatory_complete"], packet["shortened"], packet["text"], packet["entries"], packet["sources"]), (False, None, "", {}, []))
+        self.assertIn("Mandatory instructions unavailable or over budget. Do not execute.", packet["limits"])
+        self.assertNotIn("given by how they begin", " ".join(packet["limits"]))
+        self.assertEqual((packet["recommendation"], packet["strategy"]), ("CHECKPOINT", "handoff"))
+
+    def nobody_edits(self, at, why):
+        before = (self.root / "README.md").read_text(encoding="utf-8")
+        for said in (self.edit("README.md", "# Other\n", *at), self.do("echo x > README.md", lambda: self.write("README.md", "x\n"), at=at)):
+            self.assertIn(why, said or "it was let through")
+        self.assertEqual((self.root / "README.md").read_text(encoding="utf-8"), before)
+
+    def test_nobody_edits_and_the_session_is_told_it(self):
+        for at in self.BOTH:
+            for rules in (self.FEW, self.MANY):
+                with self.subTest(at[1], rules=rules[0]):
+                    self.project(rules)
+                    self.hide()
+                    for how in ({}, {"brief": True, "budget": 1500}, {"minimal": True}):
+                        self.nothing_was_given(self.packet(**how))
+                    text = self.start(at)
+                    self.assertIn("Mandatory context incomplete. Check status before edits.", text)
+                    self.assertNotIn("Too many rules to say each one whole", text)
+                    self.ask("Correct the title", at)
+                    self.nobody_edits(at, "missing-knowledge")
+
+    def test_nor_with_a_knowledge_repository_that_is_partial_or_absent(self):
+        for at in self.BOTH:
+            for rules, partial in ((self.FEW, True), (self.MANY, True), (self.MANY, False)):
+                with self.subTest(at[1], rules=rules[0], partial=partial):
+                    self.setUp()
+                    (self.root / "knowledge").mkdir()
+                    self.ws = self.ws.register("knowledge", "knowledge", [], [], partial, True)
+                    self.rules(rules)
+                    if not partial:
+                        self.assertEqual(self.packet()["shortened"]["all"], rules[0])
+                        (self.root / "knowledge").rename(self.root.parent / f"{self.root.name}-knowledge")
+                        self.addCleanup(shutil.rmtree, self.root.parent / f"{self.root.name}-knowledge", True)
+                        self.command("index")
+                    self.nothing_was_given(self.packet())
+                    self.assertIn("Mandatory context incomplete", self.start(at))
+                    self.ask("Correct the title", at)
+                    self.nobody_edits(at, "missing-knowledge")
+
+    def test_nor_when_what_goes_before_them_leaves_no_room_for_any(self):
+        """What the workspace asks of the changes is given whole: if that alone does not fit, or leaves no room, no rule is given by how
+        it begins. Nor with a limit in which none fits."""
+        for at in self.BOTH:
+            for asks, tokens in ((400, 3000), (0, 80)):
+                with self.subTest(at[1], asks=asks, tokens=tokens):
+                    self.project(self.MANY)
+                    self.settings(asks, tokens)
+                    self.nothing_was_given(self.packet())
+                    self.assertIn("Mandatory context incomplete", self.start(at))
+                    self.ask("Correct the title", at)
+                    self.nobody_edits(at, "insufficient-budget")
+
+    def test_it_is_worked_out_once_for_each_packet(self):
+        """It was again for each thing that came after the rules when none of them fitted, and a request took as long as a client waits."""
+        self.project(self.MANY)
+        for n in range(12):
+            remember(self.ws, {"id": f"d{n:02}", "kind": "decision", "state": "current", "scope": "workspace", "text": f"The title says what the shop is, part {n}.", "links": []})
+        for tokens, given_any in ((80, False), (3000, True)):
+            with self.subTest(tokens=tokens), patch("atipspec.harness.given.rules", wraps=given.rules) as rules:
+                self.settings(0, tokens)
+                packet = self.packet()
+                self.assertEqual((rules.call_count, bool(packet["shortened"])), (1, given_any))
+                self.assertGreater(len(packet["omitted"] if not given_any else packet["sources"]), 60)  # the decisions came after them
+
+    def test_nobody_is_told_that_they_are_not_here_when_they_are(self):
+        """What the workspace asks takes room in a packet and is not told when a session starts: it took the room of the rules there."""
+        for at in self.BOTH:
+            for asks, tokens, rules in ((80, 3000, self.FEW), (115, 3000, self.MANY), (200, 10000, self.FEW), (200, 10000, self.MANY)):
+                with self.subTest(at[1], asks=asks, tokens=tokens, rules=rules[0]):
+                    self.project(rules)
+                    self.settings(asks, tokens)
+                    for source in ("startup", "compact"):
+                        text = self.start(at, source)
+                        self.assertNotIn("Mandatory context incomplete", text)
+                        said = sum(f"mem:r{n:02}" in text for n in range(rules[0]))
+                        self.assertTrue(said == rules[0] or said and f"+{rules[0] - said} more are not said here" in text, text)
+                        self.ask("Correct the title\n" + "\n".join(f"- the line {n} of the page says what it is about" for n in range(90)), at)
+                        self.assertIsNone(self.edit("README.md", f"# {source}\n", *at))
+
+    def test_the_work_goes_on_when_they_are_back(self):
+        for at in self.BOTH:
+            with self.subTest(at[1]):
+                self.project(self.MANY)
+                self.hide()
+                self.start(at)
+                self.ask("Correct the title", at)
+                self.nobody_edits(at, "missing-knowledge")
+                self.bring_back()
+                packet = self.packet()
+                self.assertEqual((packet["mandatory_complete"], packet["shortened"]["all"]), (False, 60))
+                self.assertIn("60 rules in force do not fit whole: they are given by how they begin", packet["limits"])
+                text = self.start(at)
+                self.assertEqual(sum(f"- mem:r{n:02}:" in text for n in range(60)), 60)
+                self.assertIsNone(self.edit("README.md", "# Other\n", *at))
+                self.assertEqual(self.agent("finish", session=at[0], name=at[1])[0], 0)
+
+    def test_a_work_that_is_taken_up_again(self):
+        """With too many rules it goes on, and without them it does not."""
+        for at in self.BOTH:
+            for here in (True, False):
+                with self.subTest(at[1], here=here):
+                    self.project(self.MANY)
+                    self.start(at)
+                    self.ask("Correct the title", at)
+                    self.assertIsNone(self.edit("README.md", "# One\n", *at))
+                    self.assertEqual(self.agent("checkpoint", "--pending", "the title", session=at[0], name=at[1])[0], 0)
+                    self.assertEqual(self.agent("resume", session=at[0], name=at[1])[0], 0)
+                    if not here:
+                        self.hide()
+                    text = self.ask("Go on with the title", at)
+                    self.assertEqual("Mandatory context incomplete" in text, not here, text)
+                    self.assertEqual(self.tasks(at[0])[0]["status"], "in_progress" if here else "blocked")
+                    if here:
+                        self.assertIsNone(self.edit("README.md", "# Two\n", *at))
+                        self.assertEqual(self.agent("finish", session=at[0], name=at[1])[0], 0)
+                    else:
+                        self.assertIsNotNone(self.edit("README.md", "# Two\n", *at))
+
+    def test_what_lets_the_work_go_on(self):
+        """Whole, or by how they begin. Nothing else is to have them."""
+        risk = {"level": "LOW", "factors": [], "action": "edit", "repositories": ["root"]}
+        for whole, short, needs, status, why in (
+            (True, None, 10, "ready", None), (False, {"all": 60, "left_out": []}, 10, "ready", None), (False, {"all": 300, "left_out": ["mem:r99"]}, 10, "ready", None),
+            (False, None, 10, "blocked", "missing-knowledge"), (False, None, 99, "blocked", "insufficient-budget")):
+            with self.subTest(whole=whole, short=short, needs=needs):
+                found = workflow(risk, {"mandatory_complete": whole, "shortened": short, "required_tokens": needs, "budget": 50, "conflicts": []})
+                self.assertEqual((found["status"], found.get("reason")), (status, why))
 
 
 class TheReviewerKnowsWhatWasDecided(Told):

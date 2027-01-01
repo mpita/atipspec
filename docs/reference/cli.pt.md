@@ -178,7 +178,8 @@ cobrem apenas o subgrafo devolvido.
 
 O contexto classifica as fontes em obrigatórias, diretamente relevantes, opcionais e
 históricas. Quando as restrições e políticas em vigor não cabem inteiras, de cada uma é dado o começo, e as que mesmo assim não
-cabem são contadas: o trabalho continua e o assistente é informado de onde lê-las. Com um `--budget` próprio você as recebe inteiras ou nada. O orçamento estima o texto a três bytes UTF-8 por token. Defina
+cabem são contadas: o trabalho continua e o assistente é informado de onde lê-las. Se não cabe nem uma, ou se o repositório que as tem falta ou está incompleto, como em um
+sparse checkout, nenhuma é dada e o seu assistente não pode fazer nada, nem sequer ler: aumente `tokens` ou traga o repositório inteiro. Com um `--budget` próprio você as recebe inteiras ou nada. O orçamento estima o texto a três bytes UTF-8 por token. Defina
 `tokens` no manifesto ou reduza-o por pedido. As recomendações são CONTINUE, ISOLATE_RESEARCH,
 DELEGATE, CHECKPOINT ou FRESH_CONTEXT; são sugestões. Através dos hooks, uma sessão
 recebe cada entrada uma vez, e outra depois que o cliente compacta ou limpa a conversa. De uma muito longa chega com o pedido só o começo, com o nome do seu arquivo, e inteira com a primeira edição do trabalho de que ela trata. Os papéis são opcionais. Uma tarefa combina fatores

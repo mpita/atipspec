@@ -94,6 +94,11 @@ WHY = {
 }
 
 
+def settings(ws):
+    """What the workspace asks of each change, as a packet has it: whole, before the rules in force."""
+    return "\n[.atipspec/workspace.json] " + json.dumps(ws.config["rules"], ensure_ascii=False) if ws.config["rules"] else ""
+
+
 def context(
     db,
     ws: Workspace,
@@ -135,8 +140,7 @@ def context(
     meter = Budget(limit)
     required_tokens = meter.estimate(goal)
     packet = [goal]
-    if ws.config["rules"]:
-        rules = "\n[.atipspec/workspace.json] " + json.dumps(ws.config["rules"], ensure_ascii=False)
+    if rules := settings(ws):
         packet.append(rules)
         required_tokens += meter.estimate(rules)
     coverage = get(db, "coverage") or {}
@@ -155,22 +159,24 @@ def context(
     direct = set(order["direct"])
     unavailable = set()
     exhausted = False
-    shortened, texts, base, drafted, paged = {}, {}, required_tokens, given.waiting(ws), set()
+    shortened, texts, base, drafted, paged, tried = {}, {}, required_tokens, given.waiting(ws), set(), False
 
     def shorten():
-        """Once every rule in force is known: whole, or as they fit."""
-        nonlocal required_tokens
-        if not brief or required_tokens <= limit or not texts or shortened:
+        """Once every rule in force is known: whole, or as they fit. It is worked out once: what comes after them changes nothing of it."""
+        nonlocal required_tokens, tried
+        if not brief or required_tokens <= limit or not texts or tried:
             return
-        room = max(limit - base if minimal else (limit - base) * 2 // 3, limit // 3)
+        tried = True
+        room = limit - base if minimal else min(limit - base, max((limit - base) * 2 // 3, limit // 3))
         lines, left = given.rules(texts, room)
+        if not lines:
+            return  # there is no room for any: they are not given
         packet[:] = [part for part in packet if part not in {entries[key] for key in texts}] + [given.NOTE, *lines.values(), given.left_out(left)]
         for key in left:
             del entries[key]
         entries.update(lines)
         shortened.update(all=len(texts), left_out=left)
         required_tokens = meter.used = base + meter.estimate(given.NOTE + "".join(lines.values()) + given.left_out(left))
-        limits.append(f"{len(texts)} rules in force do not fit whole: they are given by how they begin" + f", and {len(left)} are left out" * bool(left))
 
     def offer(key, section, state, row, owner, body):
         """Put it in the packet, if there is room."""
@@ -263,9 +269,13 @@ def context(
         omitted = list(dict.fromkeys([*sections["mandatory"], *omitted]))
         packet, sources, meter.used = [], [], 0
         entries = {}
+        # None is given, not even by how it begins: whoever finds this set goes on with the work.
+        shortened.clear()
         limits.append("Mandatory instructions unavailable or over budget. Do not execute.")
     else:
         meter.used = max(meter.used, required_tokens)
+    if shortened:
+        limits.append(f"{shortened['all']} rules in force do not fit whole: they are given by how they begin" + f", and {len(shortened['left_out'])} are left out" * bool(shortened["left_out"]))
     if labelled:
         limits.append("Unapproved knowledge changes, shown as proposed and not as current: " + ", ".join(labelled[:5]))
     issues = get(db, "issues") or []

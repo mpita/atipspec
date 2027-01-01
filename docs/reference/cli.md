@@ -170,7 +170,8 @@ impact. Depth is 1–8, up to 300 edges. Cycles cover the returned subgraph only
 
 Context sorts sources into mandatory, directly relevant, optional and historical. When the constraints and policies in force do
 not fit whole, each one is given by how it begins, and those that still do not fit are counted: the work goes on and the
-assistant is told where to read them. With a `--budget` of your own you get them whole or nothing. The
+assistant is told where to read them. When not even one fits, or the
+repository that has them is absent or partial, as in a sparse checkout, none is given and your assistant can do nothing, not even read: raise `tokens`, or bring the whole repository. With a `--budget` of your own you get them whole or nothing. The
 budget estimates the text payload at three UTF-8 bytes per token. Set `tokens` in the manifest
 or reduce it per request. Recommendations are CONTINUE, ISOLATE_RESEARCH, DELEGATE, CHECKPOINT
 or FRESH_CONTEXT; they are suggestions. Through hooks, a session receives an entry once, and again after its client compacts
