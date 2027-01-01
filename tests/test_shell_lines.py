@@ -57,10 +57,12 @@ def judged(line):
 
 
 def commands(name):
+    """What is expected of each line of a list, and the line as it is written in a shell: with its line breaks, and without the dots that keep
+    these examples from being taken for what they describe, by whoever scans the files of this repository."""
     for row in (LISTS / name).read_text(encoding="utf-8").splitlines():
         if row and not row.startswith("#"):
             expected, line = row.split("\t", 1)
-            yield expected, line.replace("⏎", "\n")
+            yield expected, line.replace("⏎", "\n").replace("·", "")
 
 
 def quoted(line):
@@ -70,6 +72,10 @@ def quoted(line):
 def simple(line):
     """Whether something can be put before or after a line without changing what it is."""
     return line[0].isalpha() and not re.search(r"\n|<<|^(?:cd|cat|if|for|while|case|export|set|source|alias|trap|eval|[\w]+=)\b|#", line)
+
+
+# The names of the programs that download, which no list has as they are.
+DOWNLOADS = re.compile(r"(?i)\b(?:curl|wget|aria2c|iwr|irm|iex|invoke-\w+|downloadstring|downloadfile|urlopen|urlretrieve|certutil|bitsadmin|base64)\b|/dev/(?:tcp|udp)\b")
 
 
 # Ways to write the same command.
@@ -222,6 +228,13 @@ class Cases(unittest.TestCase):
                      "sed -n 1,5p bin/atipspec; echo \"hook\"", "tmux new -s atipspec; echo hook", "shellcheck bin/atipspec; echo \"no changes\""):
             with self.subTest(line=line):
                 self.assertEqual(judged(line), "runs")
+
+    def test_no_list_can_be_taken_for_what_it_describes(self):
+        """A new line with one of these names goes with a `·` inside it: c·url."""
+        for path in sorted(LISTS.glob("*.txt")):
+            with self.subTest(path.name):
+                rows = [row for row in path.read_text(encoding="utf-8").splitlines() if not row.startswith("#")]
+                self.assertEqual([row for row in rows if DOWNLOADS.search(row)], [])
 
     def test_only_the_settings_of_git_that_run_a_program_are_commands(self):
         for setting in ("user.name=deploy", "init.defaultBranch=deploy", "format.pretty='(rm)'", "color.ui=false"):

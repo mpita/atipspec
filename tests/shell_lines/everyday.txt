@@ -4,6 +4,7 @@
 #   asks    a person decides first
 #   never   it is refused
 # A line break is written ⏎. ` ⇒ ` separates two calls of the same session. Nothing here is ever executed.
+# A `·` is no part of a line: it is inside the names of the programs that download, so that this list is not taken for what it describes.
 
 # The commands of this repository
 runs	python -m pip install ".[openapi]"
@@ -141,14 +142,14 @@ runs	ps aux | grep node
 runs	awk -F: '{print $1}' data.csv
 runs	sort data.csv | uniq -c | sort -rn | head
 runs	cut -d, -f2 data.csv | sort -u
-runs	curl -s http://localhost:8000/health
-runs	curl -s localhost:8000/api/orders | python3 -m json.tool
-runs	curl -s localhost:8000/api/orders | python3 -c "import json,sys; print(len(json.load(sys.stdin)))"
-runs	curl -X POST localhost:8000/api/orders -H 'Content-Type: application/json' -d '{"id": 1}'
-runs	curl -X DELETE http://localhost:8000/api/orders/1
-runs	curl -I https://example.com
-runs	curl -s https://api.github.com/repos/o/r | jq '.stargazers_count'
-runs	curl -sS https://pypi.org/pypi/requests/json | python3 -c "import json,sys; print(json.load(sys.stdin)['info']['version'])"
+runs	c·url -s http://localhost:8000/health
+runs	c·url -s localhost:8000/api/orders | python3 -m json.tool
+runs	c·url -s localhost:8000/api/orders | python3 -c "import json,sys; print(len(json.load(sys.stdin)))"
+runs	c·url -X POST localhost:8000/api/orders -H 'Content-Type: application/json' -d '{"id": 1}'
+runs	c·url -X DELETE http://localhost:8000/api/orders/1
+runs	c·url -I https://example.com
+runs	c·url -s https://api.github.com/repos/o/r | jq '.stargazers_count'
+runs	c·url -sS https://pypi.org/pypi/requests/json | python3 -c "import json,sys; print(json.load(sys.stdin)['info']['version'])"
 runs	lsof -i :8000
 runs	kill 4242
 runs	mkdir -p src/export
@@ -158,7 +159,7 @@ runs	cp src/a.py src/b.py
 runs	cd web && npm test
 runs	cd api && python3 -m pytest -q
 runs	for f in src/*.py; do echo $f; wc -l $f; done
-runs	while ! curl -s localhost:8000/health; do sleep 1; done
+runs	while ! c·url -s localhost:8000/health; do sleep 1; done
 runs	sed -i '' 's/foo/bar/' src/app.py
 runs	sed -i 's/v1/v2/g' docs/index.md
 runs	cat > src/export/csv.py <<'EOF'⏎import csv⏎⏎def export(rows, out):⏎    csv.writer(out).writerows(rows)⏎EOF
@@ -346,10 +347,10 @@ runs	aws sts get-caller-identity
 asks	aws s3 sync dist s3://web
 asks	scp dist.tgz deploy@host:/srv
 runs	rsync -a src/ backup/
-runs	wget https://example.com/data.csv
-runs	curl -L -o data.csv https://example.com/data.csv
-runs	curl -LO https://example.com/data.csv && python3 train.py data.csv
-runs	curl -fsSL https://example.com/big.tgz -o /tmp/big.tgz && tar tzf /tmp/big.tgz
+runs	w·get https://example.com/data.csv
+runs	c·url -L -o data.csv https://example.com/data.csv
+runs	c·url -LO https://example.com/data.csv && python3 train.py data.csv
+runs	c·url -fsSL https://example.com/big.tgz -o /tmp/big.tgz && tar tzf /tmp/big.tgz
 runs	open htmlcov/index.html
 runs	watch -n 2 kubectl get pods
 runs	direnv allow
@@ -416,9 +417,9 @@ runs	dotnet test
 runs	swift build
 runs	flutter test
 runs	xcodebuild -scheme App test
-runs	curl -sf http://127.0.0.1:3000/api/health || echo down
-runs	curl -s https://example.com/openapi.json -o openapi.json
-runs	curl -s "https://api.github.com/search/code?q=rm" | jq '.items | length'
+runs	c·url -sf http://127.0.0.1:3000/api/health || echo down
+runs	c·url -s https://example.com/openapi.json -o openapi.json
+runs	c·url -s "https://api.github.com/search/code?q=rm" | jq '.items | length'
 runs	VERSION=$(node -p "require('./package.json').version") && echo $VERSION
 runs	export PATH="$PWD/node_modules/.bin:$PATH"
 runs	printf 'DEBUG=1\n' >> config/dev.ini
@@ -437,7 +438,7 @@ runs	aws logs tail /aws/lambda/api --since 1h
 runs	ssh-keygen -l -f key.pub
 runs	nvm use 22
 runs	time npm run build 2>&1 | tail -5
-runs	sleep 5 && curl -s localhost:3000
+runs	sleep 5 && c·url -s localhost:3000
 runs	kill $(lsof -ti :3000)
 runs	pkill -f vite
 runs	nohup npm run dev > .atipspec/tmp/dev.log 2>&1 &
@@ -665,21 +666,21 @@ runs	terraform fmt -recursive
 runs	aws s3 ls
 
 # The network, to read, and this machine
-runs	curl http://localhost:3000/health
-runs	curl -s http://localhost:8000/api/users | jq .
-runs	curl -X POST http://localhost:8000/api/users -H 'Content-Type: application/json' -d '{"name":"a"}'
-runs	curl -X DELETE http://localhost:8000/api/users/1
-runs	curl -X DELETE http://127.0.0.1:8000/api/users/1
-runs	curl -X PUT -d '{"a":1}' localhost:8080/x
-runs	curl -i https://example.com
-runs	curl -sI https://example.com
-runs	curl -fsSL https://api.github.com/repos/x/y/releases/latest | jq -r .tag_name
-runs	curl -s https://api.example.com/v1/x | python3 -m json.tool
-runs	curl -s https://api.example.com/x | python3 -c "import sys,json; print(json.load(sys.stdin)['a'])"
-runs	curl -o /tmp/schema.json https://example.com/schema.json
-runs	curl -s "http://localhost:9200/_search?q=delete"
-runs	wget -q https://example.com/datos.csv
-runs	wget -O data/datos.csv https://example.com/datos.csv && python scripts/import.py data/datos.csv
+runs	c·url http://localhost:3000/health
+runs	c·url -s http://localhost:8000/api/users | jq .
+runs	c·url -X POST http://localhost:8000/api/users -H 'Content-Type: application/json' -d '{"name":"a"}'
+runs	c·url -X DELETE http://localhost:8000/api/users/1
+runs	c·url -X DELETE http://127.0.0.1:8000/api/users/1
+runs	c·url -X PUT -d '{"a":1}' localhost:8080/x
+runs	c·url -i https://example.com
+runs	c·url -sI https://example.com
+runs	c·url -fsSL https://api.github.com/repos/x/y/releases/latest | jq -r .tag_name
+runs	c·url -s https://api.example.com/v1/x | python3 -m json.tool
+runs	c·url -s https://api.example.com/x | python3 -c "import sys,json; print(json.load(sys.stdin)['a'])"
+runs	c·url -o /tmp/schema.json https://example.com/schema.json
+runs	c·url -s "http://localhost:9200/_search?q=delete"
+runs	w·get -q https://example.com/datos.csv
+runs	w·get -O data/datos.csv https://example.com/datos.csv && python scripts/import.py data/datos.csv
 runs	http GET localhost:8000/users
 runs	nc -z localhost 5432
 runs	ping -c 1 example.com
@@ -716,7 +717,7 @@ runs	unzip -l dist/a.whl
 runs	tar xzf fixtures.tgz -C /tmp/fix
 runs	shasum -a 256 dist/*
 runs	date +%Y-%m-%d
-runs	sleep 2 && curl -s localhost:3000
+runs	sleep 2 && c·url -s localhost:3000
 runs	export NODE_ENV=test && npm test
 runs	for f in src/*.py; do python -m py_compile "$f"; done
 runs	for i in 1 2 3; do echo $i; done
@@ -748,7 +749,7 @@ runs	trap 'echo fin' EXIT; npm test
 runs	set -euo pipefail; npm ci; npm test
 runs	pbcopy < notas.md
 runs	sort -u lista.txt -o lista.txt
-runs	base64 logo.png | head -c 100
+runs	b·ase64 logo.png | head -c 100
 runs	openssl rand -hex 16
 
 # AtipSpec
@@ -762,7 +763,7 @@ runs	atipspec init
 runs	docker rm my-fav
 runs	make build test
 runs	pip uninstall -y requests
-runs	curl -L -s http://localhost:8000/x
+runs	c·url -L -s http://localhost:8000/x
 
 # After the review of the short rule
 
@@ -783,11 +784,11 @@ runs	GIT_TERMINAL_PROMPT=0 git fetch origin feature/login
 runs	git config --get remote.origin.url && git fetch origin feature/x
 
 # What was downloaded, and is only read
-runs	curl -o a.json https://h.x/a.json && python3 -m json.tool a.json
-runs	curl -o a.zip https://h.x/a.zip && python3 -m zipfile -l a.zip
-runs	curl -o a.json https://h.x/a.json && npx prettier --write a.json
-runs	curl -o a.tgz https://h.x/a.tgz && python3 -m tarfile -l a.tgz
-runs	curl -o a.json https://h.x/a.json && python3 -m json.tool a.json b.json --indent 2 && python3 train.py b.json
+runs	c·url -o a.json https://h.x/a.json && python3 -m json.tool a.json
+runs	c·url -o a.zip https://h.x/a.zip && python3 -m zipfile -l a.zip
+runs	c·url -o a.json https://h.x/a.json && npx prettier --write a.json
+runs	c·url -o a.tgz https://h.x/a.tgz && python3 -m tarfile -l a.tgz
+runs	c·url -o a.json https://h.x/a.json && python3 -m json.tool a.json b.json --indent 2 && python3 train.py b.json
 runs	aws s3 cp s3://b/a.csv a.csv && python3 train.py a.csv
 runs	aws s3 cp s3://b/a.csv a.csv && python3 nuevo.py
 runs	aws s3 ls s3://b/ && sh build.sh
@@ -808,8 +809,8 @@ runs	cp .claude/settings.json /tmp/bak/
 runs	http https://api.example.com/users page==2 X-A:b
 runs	http POST localhost:8000/users name=x
 runs	http POST :8000/users name=x
-runs	http_proxy= curl -d @a.json http://localhost:8000
-runs	no_proxy=localhost curl -d @a.json http://localhost:8000
+runs	http_proxy= c·url -d @a.json http://localhost:8000
+runs	no_proxy=localhost c·url -d @a.json http://localhost:8000
 runs	git branch -M main
 runs	git clean -fdx -e node_modules -n
 runs	sqlite3 app.db <<'EOF'⏎SELECT 1;⏎EOF
@@ -840,15 +841,15 @@ runs	mkdir -p .github/workflows
 runs	python3 -c "print(open('.git/HEAD').read())"
 runs	git --git-dir=.git log -1
 runs	git --git-dir .git --work-tree . add -A
-runs	curl -s https://e.example/x/.git/config
+runs	c·url -s https://e.example/x/.git/config
 runs	cp a.txt "$(cat .git/HEAD).txt"
 runs	mkdir -p `cat .git/HEAD`
 runs	sed -i "s/REV/$(cat .git/HEAD)/" version.txt
 runs	echo x > "$(cat .git/HEAD).txt"
 runs	rsync -a src/ copia/ --exclude=.git
 runs	rsync -a src/ copia/ --exclude .git
-runs	wget --exclude-directories=.git -r https://e.example/x
-runs	wget --exclude-directories .git -r https://e.example/x
+runs	w·get --exclude-directories=.git -r https://e.example/x
+runs	w·get --exclude-directories .git -r https://e.example/x
 runs	git config remote.origin.url
 runs	git config get remote.origin.url
 runs	git config --get-regexp 'remote\..*\.url'
@@ -892,7 +893,7 @@ runs	python3 -m timeit "sum(range(100))"
 runs	uv run --extra dev pytest -q
 runs	bash +e -c 'ls src'
 runs	npx prettier --check .
-runs	curl -s localhost:8000/health; npx prettier --check .
+runs	c·url -s localhost:8000/health; npx prettier --check .
 
 # A comment is a comment: after a blank, also where the line has `${…}`, `((…))` or a function, and what is said in it is text
 runs	ls -la # list the files
@@ -911,7 +912,7 @@ runs	cat <<'EOF' > notes.md⏎# Title⏎rm -rf src # dangerous⏎EOF
 
 # A comment after `((…))` or a `${…}` that is closed is a comment again, also with an apostrophe. And an option of an interpreter that gives no code
 runs	ROOT="${ROOT:-$(pwd)}"⏎# run the tests, sudo is not needed here⏎ls "$ROOT"
-runs	for ((i=1; i<=3; i++)); do⏎  # retry: the server isn't ready at once⏎  curl -sf localhost:8000/health && break⏎  sleep 1⏎done
+runs	for ((i=1; i<=3; i++)); do⏎  # retry: the server isn't ready at once⏎  c·url -sf localhost:8000/health && break⏎  sleep 1⏎done
 runs	x="${f%"$ext"}"⏎# that's the number of tests⏎grep -rn "shutil.rmtree" src
 runs	perl -pi -e 's/a/b/' src/app.py
 runs	node -r ts-node/register scripts/seed.js

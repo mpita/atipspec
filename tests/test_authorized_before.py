@@ -6,13 +6,13 @@ import os
 import sys
 import time
 import unittest
-from pathlib import Path
 
 from atipspec.harness import approvals, chat, writes
 from tests.test_chat_decisions import ASK, SPANISH, Chat
 from tests.test_daily_flow import REPORT
 from tests.test_first_real_run import CLAUDE, CODEX
 from tests.test_real_conversation import BEFORE, FIRST, NEW
+from tests.test_shell_lines import commands
 
 PAY = "app/payments.py"
 OTHER = "app/payroll.py"
@@ -604,8 +604,7 @@ class WhatCodeSaysThatItWrites(unittest.TestCase):
 
     def test_everyday_work_is_known(self):
         """Of the everyday commands of tests/shell_lines, only the programs that decide what they write are asked in such a project."""
-        rows = (Path(__file__).with_name("shell_lines") / "everyday.txt").read_text(encoding="utf-8").splitlines()
-        found = {line: writes.said(line.replace("⏎", "\n")) for row in rows if row.startswith("runs\t") for line in [row.split("\t", 1)[1]]}
+        found = {line: writes.said(line) for expected, line in commands("everyday.txt") if expected == "runs"}
         stopped = [line for line, said in found.items() if said.code or said.program]
         self.assertGreater(len(found), 700)
         self.assertLess(len(stopped), len(found) // 9)
