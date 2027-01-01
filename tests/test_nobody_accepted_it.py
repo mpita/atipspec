@@ -351,9 +351,86 @@ class WhatGitBrings(Committed):
                     there = accepted or self.BOTH
                     self.halts("merge", "theirs", then=((PAGE, there + more),))
                     self.assertIn(MOVED, self.after)
-                    self.assertEqual((self.there(), self.read(DRAFT)), (accepted or self.MINE, there + more))
+                    self.assertEqual((self.there(), self.read(DRAFT)), (there, there + more))
                     self.steps(("queue.py", "TURN = 3\n"), "add -A", "commit -q --no-edit")()
-                    self.assertNotIn("AC-009", self.last())
+                    self.assertEqual(self.last(), there)
+
+    def test_a_resolution_written_in_the_merge_command_keeps_both_sides_pending(self):
+        self.both()
+        self.steps("switch -q theirs", (PAGE, WHOLE.replace("in order.", "their order.")),
+                   "commit -qam conflict", "switch -q main")()
+        self.halts("merge", "theirs", then=((PAGE, self.BOTH), "add -A"))
+        self.assertEqual(self.read(DRAFT), self.BOTH)
+        self.assertIn("<<<<<<<", self.there())
+        self.assertIn("their order.", self.there())
+        self.assertIn("in order of arrival.", self.there())
+        self.assertTrue(self.git("ls-files", "-u", "--", PAGE).strip())
+
+    def test_an_accepted_new_page_survives_an_unrelated_merge(self):
+        self.begin()
+        self.steps(f"rm {PAGE}", ("queue.py", "base"), "add -A", "commit -qm base", "switch -qc theirs",
+                   ("queue.py", "theirs"), "commit -qam theirs", "switch -q main",
+                   ("queue.py", "ours"), "commit -qam ours", (PAGE, self.MINE))()
+        self.halts("merge", "theirs", then=((PAGE, WHOLE),))
+        self.assertEqual((self.there(), self.read(DRAFT)), (self.MINE, WHOLE))
+        self.assertIsNone(self.index())
+
+    def test_writing_the_same_draft_twice_does_not_accept_it(self):
+        for at in CLIENTS:
+            with self.subTest(client=at[1]):
+                self.begin(at)
+                self.one("python3 tools/spec.py && git add -A", (PAGE, WHOLE), "add -A")
+                self.assertEqual((self.there(), self.index(), self.read(DRAFT)), (BEFORE, BEFORE, WHOLE))
+                self.one("python3 tools/spec.py", (PAGE, WHOLE))
+                self.assertEqual((self.there(), self.index(), self.read(DRAFT)), (BEFORE, BEFORE, WHOLE))
+                self.steps("add -A", "commit --allow-empty -qm next")()
+                self.assertEqual(self.last(), BEFORE)
+
+    def test_a_completed_merge_is_the_baseline_for_the_rest_of_the_line(self):
+        self.begin()
+        self.branch()
+        self.steps((PAGE, self.MINE), "commit -qam mine")()
+        proposal = self.BOTH + "- AC-009: not agreed yet\n"
+        line = "git merge --no-edit theirs; python3 tools/spec.py && git add -A"
+        act = self.steps("merge -q --no-edit theirs", (PAGE, proposal), "add -A")
+        if self.do(line, act) is not None:
+            self.do(line, act, yes=True)
+        self.assertEqual((self.there(), self.index(), self.read(DRAFT)), (self.BOTH, self.BOTH, proposal))
+        self.steps("commit --allow-empty -qam next")()
+        self.assertEqual(self.last(), self.BOTH)
+
+    def test_a_tree_without_a_merge_head_needs_evidence_for_this_page(self):
+        for command in (("merge", "--squash", "theirs"), ("cherry-pick", "-n", "theirs"), ("stash", "pop")):
+            with self.subTest(command=command):
+                self.both()
+                if command[0] == "stash":
+                    self.steps("switch -q theirs", "reset -q HEAD~1", "stash -q", "switch -q main")()
+                self.halts(*command)
+                self.assertEqual((self.there(), self.index()), (self.BOTH, self.BOTH))
+                self.assertFalse((self.root / DRAFT).exists())
+                self.steps(("queue.py", "TURN = 3\n"), "add -A", "commit -qm done")()
+                self.assertEqual(self.last(), self.BOTH)
+
+    def test_a_page_written_before_a_merge_is_still_a_draft(self):
+        for staged, command in ((False, "merge theirs"), (True, "cherry-pick -n theirs")):
+            with self.subTest(command=command):
+                self.begin()
+                self.steps(("queue.py", "base"), "add -A", "commit -qm base", "switch -qc theirs",
+                           ("queue.py", "theirs"), "commit -qam theirs", "switch -q main",
+                           ("queue.py", "ours"), "commit -qam ours")()
+
+                def act():
+                    self.write(PAGE, WHOLE)
+                    if staged:
+                        self.git("add", PAGE)
+                    result = subprocess.run(["git", "-c", "user.name=a", "-c", "user.email=a@example.com", *command.split()],
+                                            cwd=self.root, capture_output=True)
+                    self.assertEqual(result.returncode, 1, result.stderr)
+
+                line = "python3 tools/spec.py; " + "git add -A; " * staged + "git " + command
+                if self.do(line, act) is not None:
+                    self.do(line, act, yes=True)
+                self.assertEqual((self.there(), self.index(), self.read(DRAFT)), (BEFORE, BEFORE, WHOLE))
 
     def test_what_was_added_before_a_revert_is_no_part_of_it(self):
         """`revert -n` begins from what was added, so what Git keeps of it has the page that the same line wrote."""

@@ -282,7 +282,11 @@ def _own_scratch(ws, payload):
     said = payload.get("scratchpad_dir")
     if not isinstance(said, str) or not os.path.isabs(said):
         return None
-    folder, temporary = Path(os.path.realpath(said)), {os.path.realpath(place) for place in (tempfile.gettempdir(), "/tmp", "/var/tmp")}
+    # A missing system temp directory must not prevent PostToolUse from setting drafts aside.
+    temporary = {os.path.realpath("/tmp"), os.path.realpath("/var/tmp")}
+    with suppress(OSError):
+        temporary.add(os.path.realpath(tempfile.gettempdir()))
+    folder = Path(os.path.realpath(said))
     if len(folder.parts) < 4 or not any(map(folder.is_relative_to, temporary)) or any(place.is_relative_to(folder) or folder.is_relative_to(place) for place in (ws.root, Path.home().resolve())):
         return None
     return folder

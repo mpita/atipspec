@@ -186,55 +186,92 @@ def clashes(ws, ref):
 
 
 def _heads(root):
-    """What Git is bringing here: it stopped in a merge, a rebase, a cherry-pick or a revert. One of these may stay after it ended."""
-    found, heads = [], ("MERGE_HEAD", "REBASE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD")
+    """Snapshot once per action, including operations that leave no MERGE_HEAD."""
+    heads = ("MERGE_HEAD", "REBASE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "AUTO_MERGE")
+    refs = git(root, "rev-parse", "--revs-only", "HEAD", "refs/stash").stdout.decode().split()
+    found = [f"{kind} {oid}" for kind, oid in zip(("HEAD", "STASH"), refs)]
     for name in git(root, "rev-parse", *(word for head in heads for word in ("--git-path", head))).stdout.decode("utf-8", "replace").splitlines():
         with suppress(OSError):
             found.append(f"{name.rpartition('/')[2]} {(root / name).read_text(encoding='utf-8').strip()}")
     return found
 
 
-def _of_git(root, name, said, before=()):
-    """Whether Git has this content already: it was committed, or it is what a merge, another branch or a stash brought back. What
-    was only added to the next commit, maybe by the action that wrote it, does not come from Git, unless that action made Git stop while
-    it brings something (it was bringing ``before`` something else, or nothing): then it is what Git made of both sides."""
-    made = git(root, "hash-object", "--stdin", f"--path={name}", data=said)
-    blob = made.stdout.decode().strip()
-    if made.returncode or not blob or git(root, "cat-file", "-e", blob).returncode:
-        return False
-    added = git(root, "ls-files", "-s", "--", name).stdout.decode().split()
-    if blob not in added:
-        return True
-    return blob in git(root, "log", "--all", "-m", "--format=", "--raw", "--no-abbrev", "--", name).stdout.decode().split() or blob in _made(root, name, {*_heads(root)} - {*before})
+def _page_at(root, name, tree):
+    """Use the same path and working-tree conversions as a checkout, including in a subfolder."""
+    result = git(root, "cat-file", "--filters", f"{tree}:./{name}")
+    return result.stdout if not result.returncode else None
 
 
-def _made(root, name, heads):
-    """What Git made of this file with what it brings, when it stopped at another one. Git keeps it (AUTO_MERGE): that is asked first, as to
-    do the merge again gives something else with a name that changed, an option or lines that end in another way. An older Git, or another
-    way to merge, keeps nothing: so it is done again too, and only a clean result of what is here, of what comes and of what both had is trusted.
-    A revert is only done again: it can begin from what was added and not committed, and then what Git keeps has that."""
+def _merge(root, name, sides):
+    """Reconstruct only clean results, for older Git, reverts and a stash that was dropped."""
     import tempfile
 
-    if not heads:
-        return []
-    revert = any(head.startswith("REVERT_HEAD ") for head in heads)
-    found = [] if revert else git(root, "rev-parse", "-q", "--verify", f"AUTO_MERGE:./{name}").stdout.decode().split()
-    for kind, _, commit in (head.partition(" ") for head in heads):
-        both = git(root, "merge-base", "HEAD", commit).stdout.decode().strip() if kind == "MERGE_HEAD" else f"{commit}^"
-        if not both or not commit:
-            continue
-        sides = ("HEAD", commit, f"{commit}^") if kind == "REVERT_HEAD" else ("HEAD", both, commit)
-        with tempfile.TemporaryDirectory() as folder:
-            for at, side in enumerate(sides):
-                source = git(root, "show", f"{side}:./{name}")
-                if source.returncode:
-                    break
-                (Path(folder) / str(at)).write_bytes(source.stdout)
-            else:
-                merged = git(root, "merge-file", "-p", *(str(Path(folder) / str(at)) for at in range(3)))
-                if not merged.returncode:
-                    found += git(root, "hash-object", "--stdin", data=merged.stdout).stdout.decode().split()
-    return found
+    ours, base, theirs = (_page_at(root, name, side) for side in sides)
+    if base == ours:
+        return theirs
+    if base == theirs or ours == theirs:
+        return ours
+    if None in (ours, base, theirs):
+        return None
+    with suppress(OSError), tempfile.TemporaryDirectory() as folder:
+        paths = [Path(folder) / str(i) for i in range(3)]
+        for path, data in zip(paths, (ours, base, theirs)):
+            path.write_bytes(data)
+        merged = git(root, "merge-file", "-p", *map(str, paths))
+        if not merged.returncode:
+            return merged.stdout
+    return None
+
+
+def _brought(root, name, before, now):
+    """The page Git produced during this action, independent of later writes and git add."""
+    old, new = (dict(item.split(" ", 1) for item in marks) for marks in (before, now))
+    changed = {key: value for key, value in new.items() if old.get(key) != value}
+    # A revert can include arbitrary staged edits in AUTO_MERGE. Replay it from the commit instead.
+    if commit := changed.get("REVERT_HEAD"):
+        return _merge(root, name, ("HEAD", commit, f"{commit}^"))
+    if tree := changed.get("AUTO_MERGE"):
+        page = _page_at(root, name, tree)
+        if page is None:
+            return None
+        if changed.keys() & {"MERGE_HEAD", "REBASE_HEAD", "CHERRY_PICK_HEAD"}:
+            return page
+        # Squash, stash pop and cherry-pick -n may leave only a tree. It can contain
+        # unrelated git add output, so require a matching merge of committed inputs.
+        stash = [old["STASH"]] if "STASH" in old else []
+        commits = git(root, "rev-list", "--max-count=8", "--branches", "--remotes", "--tags", *stash,
+                      "--not", "HEAD", "--", name).stdout.decode().split()
+        for commit in commits:
+            base = git(root, "merge-base", "HEAD", commit).stdout.decode().strip()
+            for ancestor in dict.fromkeys((base, f"{commit}^")):
+                if ancestor and _merge(root, name, ("HEAD", ancestor, commit)) == page:
+                    return page
+        return None
+    for kind in ("MERGE_HEAD", "REBASE_HEAD", "CHERRY_PICK_HEAD"):
+        if commit := changed.get(kind):
+            base = git(root, "merge-base", "HEAD", commit).stdout.decode().strip() if kind == "MERGE_HEAD" else f"{commit}^"
+            if base:
+                return _merge(root, name, ("HEAD", base, commit))
+    if "HEAD" in changed:
+        return _page_at(root, name, changed["HEAD"])
+    stash = old.get("STASH")
+    if stash and stash != new.get("STASH"):
+        untracked = _page_at(root, name, f"{stash}^3")
+        return untracked if untracked is not None else _merge(root, name, ("HEAD", f"{stash}^", stash))
+    return None
+
+
+def _of_git(root, name, said, *, brought=...):
+    """An object left by git add is not evidence that Git supplied this page."""
+    if brought is ...:
+        brought = _brought(root, name, (), _heads(root))
+    if brought == said:
+        return True
+    # A checkout of one path need not move HEAD. Require the exact staged content in committed history.
+    blob = git(root, "hash-object", "--stdin", f"--path={name}", data=said).stdout.decode().strip()
+    if not blob or blob not in git(root, "ls-files", "-s", "--", name).stdout.decode().split():
+        return False
+    return blob in git(root, "log", "--branches", "--tags", "--remotes", "HEAD", "-m", "--format=", "--raw", "--no-abbrev", "--", name).stdout.decode().split()
 
 
 def _unstage(root, name, said, was):
@@ -256,6 +293,7 @@ def set_aside(ws, asks, named=None, edited=()):
         heads = json.loads(read_regular(local(ws.root, HEADS)))
     for repo, root in _pages(ws):
         folder, there = local(ws.root, f"{KEPT}/{repo}"), root / SPECS
+        now = None
         for path in sorted(there.glob("*.md")) if there.is_dir() else ():
             name, ref = f"{SPECS}/{path.name}", f"file:{repo}:{SPECS}/{path.name}"
             if named is not None and ref not in named or path.is_symlink():
@@ -266,14 +304,37 @@ def set_aside(ws, asks, named=None, edited=()):
                 if said == was or any(conflict((text or b"").decode("utf-8", "replace")) for text in (was, said)) or not asks(ref, was, said):
                     continue
                 kept = {other.name: read_regular(other) for other in folder.glob("*.md")}
-                if said in kept.values() or was is None and any(not (there / other).exists() for other in kept) or ref not in edited and _of_git(root, name, said, heads.get(repo, ())):
+                if said in kept.values() or was is None and any(not (there / other).exists() for other in kept):
                     continue
+                unresolved = None
+                if ref not in edited:
+                    before = heads.get(repo, ())
+                    if now is None:
+                        now = _heads(root)
+                    brought = _brought(root, name, before, now)
+                    if _of_git(root, name, said, brought=brought):
+                        continue
+                    # Never replace an accepted but uncommitted page with the older text in HEAD.
+                    previous = next((item[5:] for item in before if item.startswith("HEAD ")), None)
+                    if previous and brought is not None and _page_at(root, name, previous) == was:
+                        if conflict(brought.decode("utf-8", "replace")):
+                            unresolved = brought
+                        else:
+                            was = brought
                 draft = held(root).get(name, f"{FOLDER}/{path.name}")
                 if name in held(root) and (earlier := read_regular(local(root, draft))) != said:
                     _aside(ws, path.stem, "earlier-draft", earlier)
                 ready(root)
                 _aside(ws, path.stem, "written", said)
                 atomic(local(root, draft), said)
+                # If the page itself conflicted, keep both sides for resolution. Never stage
+                # conflict markers or silently pick our side in place of a proposed resolution.
+                if unresolved is not None and (git(root, "ls-files", "-u", "--", name).stdout or (
+                        git(root, "ls-files", "--resolve-undo", "--", name).stdout and
+                        not git(root, "update-index", "--unresolve", name).returncode)):
+                    atomic(path, unresolved)
+                    found.append(ref)
+                    continue
                 if was is None:
                     path.unlink()
                 else:
