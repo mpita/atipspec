@@ -265,7 +265,8 @@ class _Map:
 
     def naming(self, ref, but):
         """The lines that write the name of a file: with its extension, as a page that loads it, or as a module of Python with its folders,
-        as the settings of a program. One that is in no package is also a word alone between quotes, or before what is taken from it."""
+        as the settings of a program. One that is in no package is also a word alone between quotes, or before what is taken from it. In code,
+        only at the start of a text: an import has its link, and `app.config` can be what an object has."""
         repo, path = _file(ref)
         name = PurePosixPath(path).name
         if name.lower().endswith(PROSE):
@@ -284,11 +285,11 @@ class _Map:
         said = re.compile(said)
         for other in self.files.keys() - {ref} - but:
             if any(word in self.text(other) for word in words):
-                comment = COMMENTS.get(PurePosixPath(other).suffix)
+                comment, code = COMMENTS.get(PurePosixPath(other).suffix), other.endswith((".py", *SCRIPT))
                 for number, line in enumerate(self.split(other), 1):
-                    found = said.search(comment.sub(r"\1", line) if comment else line)
-                    if found and (found[0] == name or not IMPORTING.search(line)):  # what an import means has its link
-                        yield {"path": self.files[other], "line": number, "symbol": "", "uses": found[0], "how": "mentions", "by": "name"}
+                    line = comment.sub(r"\1", line) if comment else line
+                    if found := next((f[0] for f in said.finditer(line) if f[0] == name or not code or line[:f.start()][-1:] in ("'", '"', "`")), None):
+                        yield {"path": self.files[other], "line": number, "symbol": "", "uses": found, "how": "mentions", "by": "name"}
                         break
 
     def hands(self, ref):
