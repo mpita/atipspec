@@ -403,7 +403,7 @@ def found(hits, query, notes):
             continue
         could = _could(hit["could_use"], "    ")
         if not users:
-            lines += ["  used by: " + ("not known" if could else "no mention in the indexed files"), *could]
+            lines += ["  used by: " + ("not known" if could else hit["not_looked_for"] or "no mention in the indexed files"), *could]
             continue
         lines.append("  used by:")
         lines += [*_rows(users, room, lambda kept: f"    +{len(users) - kept} more: {command} --json"), *could]
@@ -431,12 +431,11 @@ def impacted(data, start, notes):
     """What ``impact`` answers: what the file defines, the files that use it and its tests."""
     target = data["start"]
     name = shlex.quote(start)
-    present = any(node["id"] == target for node in data["nodes"])
-    kind, _, rest = target.partition(":")
+    present, folder = any(node["id"] == target for node in data["nodes"]), "inside" in data
     path = data.get("path") or target
     absent = (f"no symbol {data['missing_symbol']} in this file" if "missing_symbol" in data else
-              "not in the index (a folder, or deleted, renamed, ignored, retired or unknown)")
-    head = [path if present else f"{path}: {absent}"]
+              "not in the index (deleted, renamed, ignored, retired or unknown)")
+    head = [path + (f"  ({data['inside']} files)" if folder else "") if present else f"{path}: {absent}"]
     if any(n["state"] == "proposed" and (n["id"] == target or n["id"] != target.partition("#")[0]) for n in data["nodes"]):  # that its page has a draft says nothing of it
         head.append("Includes draft content (proposed, not accepted).")
     if data["symbols"]:
@@ -452,17 +451,23 @@ def impacted(data, start, notes):
     # Linked files first, then importers, as ``users`` comes; what is only a name goes last.
     for where, links in sorted(grouped.items(), key=lambda item: all(u["by"] == "name" for u in item[1])):
         line = min((u["line"] for u in links if u["line"]), default=None)
-        names = list(dict.fromkeys(u["uses"] or u["symbol"] for u in links if u["uses"] or u["symbol"])) or [
-            links[0]["how"]]
+        names = list(dict.fromkeys(filter(None, ((u.get("of") or "").removeprefix(path) if folder else u["uses"] or u["symbol"] for u in links)))) or [links[0]["how"]]
         by = "  (by name)" if all(u["by"] == "name" for u in links) else ""
         guessed += bool(by)
         rows.append(_join(f"  {where}{f':{line}' if line else ''}  ", names, 120) + by)
-    checks = [f"  {t['path']}" + ("  (by name)" if t["by"] == "name" else "") for t in data["tests"]]
+    checks = [f"  {t['path']}" + ("  (by name)" if t["by"] == "name" else "") for t in data["tests"]] + [f"  {path}  (through other files)" for path in data.get("tests_through", ())]
     if any("." in s["title"] for s in data["symbols"]):
         notes = [*notes, "Methods: only what the graph links is listed. atipspec search Class.name gives the rest."]
+    if folder and users and data["not_looked_for"]:
+        notes = [*notes, "There can be more users: " + data["not_looked_for"].removeprefix("not known, as ")]
     tail = [f"  · {_short(note, 160)}" for note in notes]
     full = f"atipspec impact {name} --json"
-    head += [_join(("Draft criteria" if its.get("state") == "proposed" else "Criteria") + f" in {its['path']}: ", its["criteria"], 200) for its in data.get("criteria") or [] if its["criteria"]]
+    criteria = [_join(("Draft criteria" if its.get("state") == "proposed" else "Criteria") + f" in {its['path']}: ", its["criteria"], 200) for its in data.get("criteria") or [] if its["criteria"]]
+    decisions = [f"Decided in {its['path']}: {_short(its['title'], 90)}" + ("" if its["agreed"] else "  (no yes of a person is on record)") for its in data.get("decisions", ())]
+    for what, said, unread in (("specifications", criteria, data.get("criteria_more", 0)), ("decisions", decisions, data.get("decisions_more", 0))):
+        shown = [line for line in _rows(said, 400, lambda kept: "") if line] if folder else said  # of a whole folder there can be thousands
+        left = len(said) + unread - len(shown)
+        head += shown + [f"+{left} more {what}" + (f": {full}" if not unread else "")] * bool(left)
     if why := data.get("authorized_before"):
         head.append(f"Sensitive: a person authorizes it before it changes ({', '.join(w.removeprefix('file:root:') for w in why)}). Do not ask for it yourself, nor look for how: write the draft, and AtipSpec gives you what to show, so that one yes takes both. Without a draft, edit it with your editor: AtipSpec stops you and says what to ask"
                     if why != ["authorization"] else "It says who may do what: if you change that, a person authorizes it before. Write it with your editor")
@@ -471,15 +476,15 @@ def impacted(data, start, notes):
     if unseen := data.get("never_looked"):
         head.append(_join("Accepted by a person, and nobody checked it: ", unseen, 120))
     could = _could(data["could_use"], "  ")
-    lines = [*head, f"Used by ({len(rows)} files, {guessed} only by name):" if rows else
-             "Used by: only tests" if users else
-             f"Used by: {data['not_looked_for'] or ('not known' if could else 'no mention in the indexed files')}"]
-    room = _room(LIMIT["impact"], lines, could, tail, [f"Tests ({len(checks)}):"])
+    who = "Used from outside by" if folder else "Used by"
+    lines = [*head, f"{who} ({len(rows)} files{'' if folder else f', {guessed} only by name'}):" if rows else f"{who}: only tests" if users else
+             f"{who}: {data['not_looked_for'] or ('not known' if could else 'no mention in the indexed files')}"]
+    title = f"Tests ({len(checks)}):" if checks else "Tests: none linked to it"
+    room = _room(LIMIT["impact"], lines, could, tail, [title])
     shared = room - min(room // 3, sum(len(row) + 1 for row in checks))
     used = _rows(rows, shared, lambda kept: f"  +{len(rows) - kept} more: {full}")
-    lines += [*used, *could]
-    lines.append(f"Tests ({len(checks)}):" if checks else "Tests: none linked to it")
-    lines += _rows(checks, _room(LIMIT["impact"], lines, tail), lambda kept: f"  +{len(checks) - kept} more: {full}")
+    lines += [*used, *could, title]
+    lines += _rows(checks, _room(LIMIT["impact"], lines, tail), lambda kept: f"  +{len(checks) - kept} more: {full}") if checks else []
     return "\n".join([*lines, *tail])
 
 

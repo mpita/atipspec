@@ -245,7 +245,9 @@ não se sabe: então ele guarda que arquivos poderia ser. A
   métodos de classe não são símbolos.
 - `search` e `impact` acrescentam como `by name` arquivos indexados que escrevem um
   nome, portanto um uso que nenhuma ligação tem aparece mas não está provado; um
-  arquivo com a sua própria definição do mesmo nome pode ficar de fora.
+  arquivo com a sua própria definição do mesmo nome pode ficar de fora. De um módulo de
+  JavaScript ou TypeScript não: só o usa quem toma o nome com um import, e uma palavra é
+  outra coisa.
   Não são vistos os nomes montados em execução, as trocas de nome por atribuição
   nem os arquivos não indexados ou não lidos (a referência da CLI os lista).
 

@@ -14,8 +14,8 @@ from pathlib import Path, PurePosixPath
 
 from ..errors import AtipSpecError
 from ..trust import read_regular
-from .given import accepted, telling, waiting
-from .modules import OUTSIDE, UNRESOLVED, Modules, gone, stem, told, unsure
+from .given import BINDS, accepted, telling, waiting
+from .modules import DEPENDENCIES, OUTSIDE, UNRESOLVED, Modules, gone, stem, told, unsure
 from .reader import SCRIPT
 from .store import clean_text, get
 from .workspace import local, require
@@ -82,7 +82,21 @@ class Graph:
             self.db.execute("DELETE FROM search WHERE rowid IN (SELECT rowid FROM nodes WHERE owner=?)", (owner,))
         self.db.execute("DELETE FROM nodes WHERE owner=?", (owner,))
         self.db.execute("DELETE FROM edges WHERE owner=?", (owner,))
-        self.db.execute("DELETE FROM imports WHERE owner=?", (owner,))
+        for table in ("imports", "names", "words"):
+            self.db.execute(f"DELETE FROM {table} WHERE owner=?", (owner,))
+
+    def names(self, owner, taken, given):
+        """What a file takes by its name from each of those that it imports, and what it hands on to who imports it: see extract.py."""
+        self.db.execute("INSERT OR REPLACE INTO names VALUES(?,?,?)", (owner, json.dumps(taken), json.dumps(given)))
+
+    def words(self, owner, name, raw):
+        """Each word that a file writes, once: `run`, and `.run` when it is of something, or `"run` when a text is that name or starts with it
+        (`"run.fast"`). So who looks for a name opens only who writes it."""
+        with suppress(UnicodeDecodeError):
+            if raw is not None and not name.startswith(".atipspec/") and not name.lower().endswith(PROSE):
+                said = {re.sub("['`]", '"', word) for word in set(WORD.findall(bare(name, raw.decode("utf-8")))) if not word.strip("\"'`.")[0].isdigit()}
+                said = " ".join(sorted(said.union(word.lstrip('"') for word in said)))
+                self.db.execute("INSERT OR REPLACE INTO words VALUES(?,?)", (owner, f" {said} "))
 
     @contextmanager
     def reading(self, owner):
@@ -161,14 +175,15 @@ def search(db, query, *, limit=15, history=False, request=False, kind="", scope=
 SYMBOL = "kind IN ('function','class','test','const','interface','operation')"  # nodes that define a name
 CODE = (".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts")
 PROSE = (".md", ".mdx", ".rst", ".txt", ".adoc")  # text that a rename does not break
-# What a line holds only as a comment; in doubt it stays (`# {name}` in a template, a `*` that multiplies). The group
-# is what goes back: a `/*` that neither closes nor starts its line. No pattern here reads a text twice.
-COMMENTS = {".py": re.compile(r"()^\s*+#[^{]*+$"),
-            **dict.fromkeys(CODE[1:], re.compile(r"^\s*+(?://|/\*(?!.*?\*/)).*|/\*(?:[^*]++|\*(?!/))*+\*/|(/\*.*)"))}
-# An import or export statement and the list it opens; read also without comments, whose brackets end no list.
-STATEMENT = re.compile(r"\b(?:import|exports?)\b\s*+(?:=\s*+)?+(?:(?:default|type|[\w$]++\s*+,)\s*+)*+"
-                       r"(?:\([^)]*+|\{[^}]*+)?+(?:(?!\b(?:import|exports?)\b)[^\n]|(?<=\\)\n)*+")
-NOTE = re.compile(r"//.*|#.*|/\*(?:[^*]++|\*(?!/))*+(?:\*/)?")
+TEXT = r"""(?:"(?:[^"\\\n]++|\\.)*+"|'(?:[^'\\\n]++|\\.)*+'|`(?:[^`\\]++|\\.)*+`)"""  # one of a script, between quotes
+BLOCK = r"/\*(?:[^*]++|\*(?!/))*+"
+# The comments of a file. In doubt it is none, and that is the group: `# {name}` in a template, a `/*` inside a line that nothing closes.
+COMMENTS = {".py": re.compile(r"(?m)^[^\S\n]*+#[^{\n]*+$()"),
+            **dict.fromkeys(CODE[1:], re.compile(rf"(?ms)^[^\S\n]*+(?://[^\n]*+|{BLOCK}(?:\*/|\Z))|({TEXT}|{BLOCK}\Z)|{BLOCK}\*/"))}
+WORD = re.compile(r"""["'`][\w$]++(?=["'`:.])|\.?+[\w$]++""")  # `.run` is the one of something, and `"run` a text that is a name, or starts with one
+# Tools that import by themselves what a script only names: then nothing says where it is from.
+BY_ITSELF = {"nuxt", "nuxt3", "@nuxt/kit", "unplugin-auto-import", "unplugin-vue-components"}
+OF_THE_PAGE = re.compile(r"\b(?:window|globalThis|self|global)\.([\w$]++)\s*+=(?!=)|\bObject\.assign\(\s*+(?:window|globalThis|self|global)\s*+,\s*+\{([^{}]*+)\}|\bdeclare\s++(global)\b")
 IMPORTING = re.compile(r"^\s*(?:from\s|import\b|export\s*[{*])|\brequire\(")
 NOT_A_USE = ("contains", "defines", "tested-by", "could-import")
 MAP = 1500  # characters of the map a session starts with
@@ -189,7 +204,28 @@ def _shown(ws, repo, name):
     return name if folder == "." else f"{folder}/{name}"
 
 
+def holds(key):
+    """(repository, how what is inside of it starts) of a folder, or of a whole repository, else None."""
+    kind, _, rest = key.partition(":")
+    repo, _, name = rest.partition(":")
+    return (repo, name + "/" if name else "") if kind in ("dir", "repo") else None
+
+
+def after(start):
+    """Where what starts like this ends, in the order of its text."""
+    return start[:-1] + chr(ord(start[-1]) + 1)
+
+
+def inside(db, key):
+    """The files that a folder has, with those of the folders in it. None when it is no folder."""
+    if not (folder := holds(key)):
+        return None
+    return [row[0] for row in db.execute("SELECT id FROM files WHERE repo=? AND substr(path,1,?)=? ORDER BY path", (folder[0], len(folder[1]), folder[1]))]
+
+
 def _place(db, ws, key):
+    if folder := holds(key):
+        return {"path": _shown(ws, *folder) or "./", "line": None, "end": None}
     row = db.execute("SELECT owner,payload FROM nodes WHERE id=?", (key,)).fetchone()
     where = _file(row["owner"] if row else key)
     span = (json.loads(row["payload"]) or {}) if row and "#" in key else {}
@@ -205,63 +241,111 @@ def _named(db, name, history, limit):
         f"AND (title=? OR substr(title,?)=?){state} ORDER BY kind='test',id LIMIT ?", (name, -len(name) - 1, "." + name, limit))]
 
 
+def bare(name, text):
+    """A text without its comments, each line where it was."""
+    comments = COMMENTS.get(PurePosixPath(name).suffix)
+    return comments.sub(lambda found: found[1] or "\n" * found[0].count("\n"), text) if comments else text
+
+
 class _Map:
-    """What one answer reads once, however many definitions it is about."""
+    """What one answer looks up once, however many definitions it is about. It opens only the files that write what is looked for."""
 
     def __init__(self, db, ws, history):
-        self.db = db
+        self.db, self.ws = db, ws
         self.files = {row["id"]: _shown(ws, row["repo"], row["path"])
                       for row in db.execute("SELECT id,repo,path FROM files ORDER BY repo,path")}
         self.refs = {path: ref for ref, path in self.files.items()}
+        self.state = "" if history else " AND state IN ('current','observed')"
         self.live = "" if history else (" AND NOT EXISTS (SELECT 1 FROM nodes n WHERE n.id=edges.source "
                                         "AND n.state NOT IN ('current','observed'))")
         self.near = {}  # files a link or an import ties to what was asked: a walk goes on from them
-        self.words, self.rows, self.walked, self.defined = {}, {}, {}, defaultdict(list)
-        for row in db.execute(f"SELECT title,owner,payload FROM nodes WHERE {SYMBOL}"
-                              + ("" if history else " AND state IN ('current','observed')")):
-            self.defined[row["title"]].append(row)
+        self.said, self.rows, self.walked = {}, {}, {}
+        self.whole = {}  # {what was asked: [(who takes all of a file that has it, and does not write its name, that file)]}
         # Worked out once per file or name: an answer about many definitions asks thousands of times.
-        self.root, self.text, self.split = cache(ws.repository), cache(self.text), cache(lambda r: self.text(r).split("\n"))
-        self.hands, self.elsewhere = cache(self.hands), cache(self.elsewhere)
-        self.importers, self.calls = defaultdict(set), defaultdict(set)  # who imports each file, and what is called on it
-        for row in db.execute(f"SELECT target,type,owner FROM edges WHERE target GLOB 'file:*' AND type IN ('imports','calls'){self.live}"):
-            meant, _, named = row["target"].partition("#")
-            if row["type"] == "imports":
-                self.importers[meant].add(row["owner"])
-            else:
-                self.calls[named].add((meant, row["owner"]))
+        self.root = cache(ws.repository)
+        for name in ("folder", "text", "lines", "importers", "handing", "names", "defines", "elsewhere", "by_itself", "lost"):
+            setattr(self, name, cache(getattr(self, name)))
+
+    def folder(self, repo, name):
+        """A folder of the project that no link leads to: it is looked at once, and not for each of its files."""
+        path = local(self.root(repo), name) if name else self.root(repo)
+        require(not any(part.is_symlink() for part in (path, *path.parents)), f"Symlink refused: {path}")
+        return path
+
+    def text(self, ref):
+        """The text of an indexed file, or nothing when it cannot be read now."""
+        repo, name = _file(ref)
+        folder, _, name = name.rpartition("/")
+        with suppress(AtipSpecError, OSError, ValueError):
+            source = self.folder(repo, folder) / name
+            return source.read_bytes().decode("utf-8") if not source.is_symlink() and source.stat().st_size <= 1_000_000 else ""
+        return ""
+
+    def lines(self, ref):
+        """(the lines of a file, the same without comments, the numbers of those that are of an import, that can take several)"""
+        from .extract import GIVES, TAKES
+
+        text, importing = self.text(ref), set()
+        code = bare(ref, text)
+        for clause in (one for way in (TAKES, GIVES) for one in way.finditer(code)) if ref.endswith(SCRIPT) else ():
+            if clause.re is GIVES or clause[2]:
+                first = code.count("\n", 0, clause.start()) + 1
+                importing.update(range(first, first + clause[0].count("\n") + 1))
+        return text.split("\n"), code.split("\n"), importing
+
+    def importers(self, ref):
+        return {row[0] for row in self.db.execute(f"SELECT owner FROM edges WHERE target=? AND type='imports'{self.live}", (ref,))}
+
+    def names(self, ref):
+        """([(file, its name there, its name here)] that a file takes, [(its name for others, file, its name there)] that it hands on), as
+        extract.py wrote them, or None when it neither imports nor exports: what such a script defines is of the whole page."""
+        row = self.db.execute("SELECT taken,given FROM names WHERE owner=?", (ref,)).fetchone()
+        if not row:
+            return None
+        said = self.db.execute("SELECT specs,means FROM imports WHERE owner=?", (ref,)).fetchone() or ("", "")
+        means = {spec: target.partition("\t")[0].partition("#") for spec, target in zip(*(text.split("\n") for text in said))}
+
+        def there(spec, name):
+            file, _, inner = means.get(spec, ("", "", ""))
+            return file, inner or "*" if ref.endswith(".py") else name  # in Python what it names can be the module itself: then it is all of it
+
+        taken, given = map(json.loads, row)
+        return [(*there(spec, its), name) for spec, its, name in taken], [(name, *there(spec, its)) for name, spec, its in given]
+
+    def hands(self, ref):
+        return (self.names(ref) or ((), ()))[1]
+
+    def defines(self, ref, name):
+        return bool(self.db.execute("SELECT 1 FROM nodes WHERE id=?", (f"{ref}#{name}",)).fetchone())
+
+    def top(self, ref, name):
+        """Whether what a file defines with this name is not inside of a function, or of anything else."""
+        row = self.db.execute("SELECT payload FROM nodes WHERE id=?", (f"{ref}#{name}",)).fetchone()
+        return bool(row) and not (json.loads(row[0]) or {}).get("inside")
+
+    def writing(self, names):
+        """{name: {file: (whether it writes it on its own, whether it does as `.name`)}}"""
+        if wanted := names - self.said.keys():
+            self.said.update((name, {}) for name in wanted)
+            few = sorted(wanted) if len(wanted) < 20 else []
+            where = f" WHERE {' OR '.join(['instr(said,?)'] * len(few))}" if few else ""
+            for ref, said in self.db.execute(f"SELECT owner,said FROM words{where} ORDER BY owner", [f"{name} " for name in few]):
+                words = said if few else set(said.split())
+                for name in few or wanted.intersection(word.removeprefix(".") for word in words):
+                    written = (f" {name} " in words, f" .{name} " in words) if few else (name in words, "." + name in words)
+                    if any(written):
+                        self.said[name][ref] = written
+        return {name: self.said[name] for name in names}
 
     def elsewhere(self, name):
         """Lines that define a top-level ``name``, and the files where the name means one of those definitions."""
-        top = {(row["owner"], (json.loads(row["payload"]) or {}).get("line") or 1) for row in self.defined.get(name, ())}
-        meant = {meant for meant, _ in self.calls.get(name, ())
-                 if self.db.execute("SELECT 1 FROM nodes WHERE id=?", (f"{meant}#{name}",)).fetchone()}
-        # An indented definition (a local, an `except` fallback) does not say what the rest of its file means.
-        own = {owner for owner, line in top if not "".join(self.split(owner)[line - 1:line])[:1].isspace()}
-        return top, own | {owner for found, owner in self.calls.get(name, ()) if found in meant}
-
-    def text(self, ref):
-        """The text of an indexed file that a rename could break; nothing when it cannot be read now."""
-        repo, name = _file(ref)
-        prose = name.lower().endswith(PROSE) or name.startswith(".atipspec/")
-        return "" if prose else _read(self.root(repo), name)
-
-    def mentions(self, names):
-        """{name: {file: [(number, line, imports, called)]}} of the lines that write a name as a word, comments
-        aside. A file is read once for all the names asked together."""
-        wanted = names - self.words.keys()
-        self.words.update((name, {}) for name in wanted)
-        for ref in self.files if wanted else ():
-            if len(wanted) < 20 and not any(name in self.text(ref) for name in wanted):
-                continue
-            comment = COMMENTS.get(PurePosixPath(ref).suffix)
-            for number, line in enumerate(self.split(ref), 1):
-                code = comment.sub(r"\1", line) if comment else line
-                if found := wanted.intersection(re.findall(r"[\w$]+", code)):
-                    entry = number, line, IMPORTING.search(line), set(re.findall(r"(?<![\w$])[\w$]++(?=\s*+\()", line))
-                    for name in found:
-                        self.words[name].setdefault(ref, []).append(entry)
-        return {name: self.words[name] for name in names}
+        places = json.dumps([f"{ref}#{name}" for ref in self.writing({name})[name]])
+        # CROSS JOIN: each one is looked up by its ID, and SQLite does not begin by all the symbols of the project.
+        rows = self.db.execute(f"SELECT nodes.id,owner,payload FROM json_each(?) CROSS JOIN nodes ON nodes.id=value WHERE {SYMBOL}{self.state}", (places,)).fetchall()
+        spans = {row["owner"]: json.loads(row["payload"]) or {} for row in rows}
+        users = self.db.execute(f"SELECT owner FROM json_each(?) CROSS JOIN edges ON target=value WHERE edges.type='calls'{self.live}", (json.dumps([row["id"] for row in rows]),))
+        # A definition inside of something (a local, an `except` fallback) does not say what the rest of its file means.
+        return {(owner, span.get("line") or 1) for owner, span in spans.items()}, {owner for owner, span in spans.items() if not span.get("inside")} | {row[0] for row in users}
 
     def naming(self, ref, but, whole):
         """The lines that write the name of a file: with its extension, as a page that loads it, or as a module of Python with its folders,
@@ -272,7 +356,7 @@ class _Map:
         name = PurePosixPath(path).name
         if name.lower().endswith(PROSE):
             return
-        shown, words = PurePosixPath(path).parent.name, [name]
+        shown = PurePosixPath(path).parent.name
         shown = f"{shown}/{name}" if whole and shown and sum(other.endswith(f"/{name}") for other in self.files) > 1 else name
         said = rf"(?<![\w$.-]){re.escape(shown)}(?![\w$-]|\.\w)"
         if path.endswith(".py"):
@@ -284,43 +368,86 @@ class _Map:
                 said += rf"|(?<![\w$./-]){before}{re.escape(folders[-1])}\.{re.escape(last)}(?![\w$-])"
             if f"file:{repo}:{'/'.join([*folders, '__init__.py'])}" not in self.files:
                 said += rf"""|(?<=["']){re.escape(last)}(?=["':.])|(?<![\w$./-]){re.escape(last)}(?=:\w)"""
-            words.append(last)
         said = re.compile(said)
-        for other in self.files.keys() - {ref} - but:
-            if any(word in self.text(other) for word in words):
-                comment, code = COMMENTS.get(PurePosixPath(other).suffix), other.endswith((".py", *SCRIPT))
-                for number, line in enumerate(self.split(other), 1):
-                    line = comment.sub(r"\1", line) if comment else line
-                    if found := next((f[0] for f in said.finditer(line) if f[0] == shown or not code or line[:f.start()][-1:] in ("'", '"', "`")), None):
-                        yield {"path": self.files[other], "line": number, "symbol": "", "uses": found, "how": "mentions", "by": "name"}
-                        break
+        words = {word for word in re.findall(r"[\w$]+", last if path.endswith(".py") else name) if not word[0].isdigit()}
+        others = set.intersection(*map(set, self.writing(words).values())) if words else self.files.keys()
+        if path.endswith(".py") and words:  # thousands of programs can write that word: it has to start a text there, or have its extension
+            starting = {f' "{word} ' for word in re.findall(r"[\w$]+", stem(path))} | {" .py "}
+            starting = {row[0] for row in self.db.execute(f"SELECT owner FROM words WHERE {' OR '.join(['instr(said,?)'] * len(starting))}", [*starting])}
+            others = {other for other in others if other in starting or not other.endswith((".py", *SCRIPT))}
+        for other in sorted(others - {ref} - but):
+            code = other.endswith((".py", *SCRIPT))
+            for number, line in enumerate(bare(other, self.text(other)).split("\n"), 1):
+                if found := next((f[0] for f in said.finditer(line) if f[0] == shown or not code or line[:f.start()][-1:] in ("'", '"', "`")), None):
+                    yield {"path": self.files[other], "line": number, "symbol": "", "uses": found, "how": "mentions", "by": "name"}
+                    break
 
-    def hands(self, ref):
-        """The names a file can hand on (None: all it takes) and, per name, the others it gives it."""
-        text = self.text(ref)
-        plain = re.sub("#.*", "", text) if ref.endswith(".py") else NOTE.sub("", text)
-        said = "\n".join(STATEMENT.findall(text) + STATEMENT.findall(plain))
-        words = set(re.findall(r"[\w$]+", said))
-        # A JS module that exports something may hand on any name it writes on its own, not as a member.
-        if ref.endswith(CODE[1:]) and re.search(r"\bexports?\b", text):
-            words.update(re.findall(r"(?<![\w$.])[\w$]++", text))
-        everything = re.search(r"\b(?:import|export)\s*+\*|\bexports\s*+=\s*+require\b", text)
-        return None if everything else words, re.findall(r"(?<![\w$.])([\w$]++)\s++as\s++([\w$]++)", said)
+    def by_itself(self, repo):
+        """Whether a tool of this repository imports by itself what its scripts only name."""
+        for (name,) in self.db.execute("SELECT path FROM files WHERE repo=? AND (path='package.json' OR path GLOB '*/package.json')", (repo,)):
+            with suppress(ValueError, AttributeError, TypeError):
+                said = json.loads(_read(self.root(repo), name) or "{}")
+                if any(BY_ITSELF.intersection(said.get(key, ())) for key in DEPENDENCIES):
+                    return True
+        return False
+
+    def ways(self, ref):
+        """[(file, its name there, its name here)] of all that a file takes from others, also to hand it on. * is all of the file, and its name
+        here is empty when it is not said: `import("./a")`."""
+        taken, given = self.names(ref) or ((), ())
+        return [*taken, *((file, its, other) for other, file, its in given if file and (its == "*" or its[:1] != "*"))]
+
+    def takes(self, owner, file, names):
+        """Whether a file takes one of these names from another one that it imports, or all of it."""
+        said = {its for source, its, _ in self.ways(owner) if source == file}
+        return "*" in said or not names.isdisjoint({*said, *("*" + its for its in said)}) or not said and owner.endswith(".py")
+
+    def passes(self, owner, file, names):
+        """By which names others can take from ``owner`` what has these ``names`` in a file that it imports. `*ui` is something with it inside,
+        as `ui`: all of that file, or what is made of it."""
+        found = set()
+        for other, source, name in self.hands(owner):
+            if source != file:
+                continue
+            inner = name.lstrip("*")
+            if other == "*":
+                found |= names - {"default", "*default"}
+            elif other:
+                found |= {other} if name == inner and name in names else {"*" + other} if not inner or not names.isdisjoint({inner, "*" + inner}) else set()
+            else:  # it takes all of it, and hands on what it writes and is not its own
+                found |= {name for name, written in self.writing(_words(names)).items() if written.get(owner, (False,))[0] and not self.defines(owner, name)}
+        return found
+
+    def line(self, ref, target):
+        """Where a file imports another one."""
+        # +target: of the few links of this file, and not of the thousands that can go to that one.
+        row = self.db.execute("SELECT provenance FROM edges WHERE source=? AND +target=? AND type='imports' ORDER BY length(provenance),provenance", (ref, target)).fetchone()
+        return int(row[0].rpartition(":")[2]) if row else None
+
+    def handing(self, ref):
+        """Who hands on all of a file that it imports, and has to write no name for that."""
+        return {row[0] for row in self.db.execute("""SELECT DISTINCT n.owner FROM edges CROSS JOIN names n ON n.owner=edges.owner
+            WHERE target=? AND type='imports' AND instr(n.given,'"*"]')""", (ref,))}
 
     def reach(self, home, names):
-        """The names a definition goes by, following the re-exports of its file, and the files that import it
-        or one of those."""
+        """The names a definition goes by, following the re-exports of its file; the files that import it, or take it from one of those; and
+        {file: the names by which it can be taken from there}."""
         known, every, reach, queue = {home: set(names)}, set(names), set(), [home]
         walked = self.walked.setdefault(frozenset(names), {})  # from the other definitions of these names
         circle = False  # of imports: what is walked from a file in one depends on where it starts
         while queue:
             module = queue.pop()
-            circle = circle or home in self.importers.get(module, ())
-            for owner in self.importers.get(module, set()) - {home}:
+            circle = circle or home in self.importers(module)
+            # Of a file that hands it on, only who takes it: to do so it has to write its name, when it has one, or to take all of it.
+            others = self.importers(module) - {home}
+            if module != home:
+                words = {name.lstrip("*") for name in known[module]}
+                if "default" not in words:
+                    others &= self.handing(module).union(*self.writing(words).values())
+                others = {owner for owner in others if self.takes(owner, module, known[module])}
+            for owner in others:
                 reach.add(owner)
-                words, renamed = self.hands(owner)
-                passed = known[module] if words is None else known[module] & words
-                passed = passed | {alias for name, alias in renamed if name in passed}
+                passed = self.passes(owner, module, known[module])
                 theirs, said, users = walked.get(owner, ({}, set(), {home}))
                 if owner not in known and home not in users and names <= passed:  # what was walked from there stands
                     known, every, reach = {**theirs, **known}, every | said, reach | users
@@ -330,12 +457,126 @@ class _Map:
                     queue.append(owner)
         if not circle:
             walked[home] = known, every, reach
-        return every, reach
+        return every, reach, known
+
+    def lost(self):
+        """The files with an import that names nothing that is here, nor a library: nobody knows what it is."""
+        return {row[0] for row in self.db.execute("SELECT owner FROM edges WHERE type='imports' AND target>=? AND target<? AND instr(target,'*')=0", (UNRESOLVED, after(UNRESOLVED)))}
+
+
+def _words(names):
+    """Those of the names by which something can be taken that are written where it is used."""
+    return {name for name in names if name != "default" and name[:1] != "*"}
+
+
+def _row(m, ref, name, *, but=(), member=False, by="name", straight=True):
+    """Where a file uses a name: the first line that writes it outside of an import, or None. ``member``: only as `.name`."""
+    lines, code, importing = m.lines(ref)
+    alone, first = re.compile(rf"(?<![\w$]){re.escape(name)}(?![\w$])"), None
+    for number, said in enumerate(code, 1):
+        if name in said and number not in but and (not member or "." + name in said) and alone.search(said):
+            imports = number in importing or IMPORTING.search(lines[number - 1])
+            first = first or (number, said, imports)
+            if not imports:
+                first = number, said, imports
+                break
+    if not first:
+        return None
+    number, said, imports = first
+    return {"path": m.files[ref], "line": number, "symbol": "", "uses": name, "by": by,
+            "how": "imports" if imports and straight else "calls" if re.search(rf"(?<![\w$]){re.escape(name)}\s*+\(", said) else "mentions"}
+
+
+def _is_module(m, home):
+    """Whether only who imports a script can use what it defines. Without imports nor exports, it is of the whole page that loads it; and a
+    `.d.ts` says what there is everywhere."""
+    return home in m.files and home.endswith(SCRIPT) and not re.search(r"\.d\.[cm]?ts$", home) and bool(m.names(home) or not home.endswith(CODE))
+
+
+def _handed(m, home, names, symbol=""):
+    """By which names others can take from a file what is of its own, or only this ``symbol``. With a * before, what can have it inside."""
+    if home.endswith(".py"):
+        return {*names}
+    own = [(other, its) for other, file, its in m.hands(home) if not file]
+    asked = {other for other, its in own if other and (not symbol or its == symbol)}
+    if not m.hands(home) or ("", "") in own:  # CommonJS, or a page: it does not say by what name others take it
+        asked |= {*names, "default"}
+    # `export const api = { load }` has it inside, and a default can be made of it in any way.
+    word = re.escape(symbol)
+    inside = word and re.search(rf"[{{,]\s*(?:[\w$'\"]+\s*:\s*)?{word}\s*[,}}]|\.[\w$]+\s*=\s*{word}(?![\w$(.])", bare(home, m.text(home)))
+    return asked | {"*" + other for other, _ in own if other and other not in asked and (inside or other == "default")}
+
+
+def _taken(m, home, symbol, names, linked):
+    """([who uses what a module hands on, besides ``linked``], the files that take it or import it). Only an import can take it: who
+    writes its name and has that from elsewhere, or from nowhere, is about another thing."""
+    asked = _handed(m, home, names, symbol)
+    every, reach, known = m.reach(home, asked) if asked else ((), set(), {})
+    said = names if symbol else {its for _, file, its in m.hands(home) if its and not file} or {PurePosixPath(_file(home)[1]).stem}
+    found, writing = [], m.writing(_words(every) | said)
+    for ref in sorted(reach - linked):
+        taken, handed = m.names(ref) or ((), ())
+        mine = {name: file for file, its, name in taken if name and its in known.get(file, ())}
+        mine.update((name, file) for other, file, its in handed if its[:1] != "*" and its in known.get(file, ()) for name in _words({its, other}))
+        rows = [_row(m, ref, name, by="name" if m.defines(ref, name) else "link", straight=file == home) for name, file in sorted(mine.items())]
+        rows = rows or _held(m, ref, known, {name: written[ref] for name, written in sorted(writing.items()) if ref in written}, home + f"#{symbol}" * bool(symbol))
+        found += [row for row in rows if row][: 1 if symbol else None]  # of a symbol, one row for a file, whatever names it writes
+    perhaps = _perhaps(m, home, writing, known.keys() | {home}, reach | linked)
+    return found + ([*{row["path"]: row for row in perhaps}.values()] if symbol else perhaps), reach
+
+
+def _held(m, ref, known, written, asked):
+    """Where a file uses what it takes with a whole file, or inside of something else: then it is known only by its name. ``written``: {each
+    name that it writes: how}, as in writing()."""
+    ways = [(file, its, name) for file, its, name in m.ways(ref) if file in known and (its == "*" or "*" + its in known[file])]
+    if not ways:
+        return []
+    whole, rows = any(its == "*" for _, its, _ in ways), []
+    here = {name for *_, name in ways}
+    others = {name for file, its, name in m.ways(ref) if its != "*"} - here  # by that name it has another thing
+    for name, (_, member) in written.items():
+        if name not in others if whole else name in here:
+            rows.append(_row(m, ref, name))
+        elif member or re.search(rf"\{{[^{{}};]*(?<![\w$.]){re.escape(name)}(?![\w$])[^{{}};]*\}}\s*(?:=(?![=>])|\)\s*=>)", bare(ref, m.text(ref))):  # `const { name } = api`
+            rows.append(_row(m, ref, name, member=member))
+    if "" in here and not any(rows):  # `lazy(() => import("./page"))`
+        m.whole.setdefault(asked, []).append((ref, next(file for file, _, name in ways if not name)))
+    return rows
+
+
+def _perhaps(m, home, writing, files, but):
+    """Where one of these names is written by who can take it from one of these ``files`` with nothing that says so: by an import that nobody
+    knows what it names, where a tool imports by itself, or in the settings of what runs it, as `handler: src/user.load`."""
+    libraries = {library for file in files for library in unsure(m.db, file, there=True)}  # as a tool can be told to look in any folder
+    doubt = m.lost().union(*map(m.importers, libraries))
+    found, itself, module = [], m.by_itself(_file(home)[0]), re.escape(PurePosixPath(_file(home)[1]).stem)
+    for name, written in sorted(writing.items()):
+        for ref in sorted(written.keys() - but - {home}):
+            member, word = written[ref][1], re.escape(name)
+            if not ref.endswith(SCRIPT):
+                if member and not ref.endswith(".py") and re.search(rf"(?<![\w$-]){module}\.{word}(?![\w$])", m.text(ref)):
+                    found.append(_row(m, ref, name, member=True))
+            elif ref in doubt and any((name in (its, here) or member and its in ("*", "default")) and (file in libraries or file.startswith(UNRESOLVED) and "*" not in file)
+                                      for file, its, here in m.ways(ref)):
+                found.append(_row(m, ref, name))
+            elif itself and not m.defines(ref, name) and all(name != here for *_, here in m.ways(ref)):
+                row = _row(m, ref, name)
+                found += [row] if row and (row["how"] == "calls" or re.search(rf"<{word}(?![\w$-])", m.text(ref))) else []
+    return [row for row in found if row]
+
+
+def _left(m, home, names):
+    """Those of these names that a module leaves in the page, or in what runs it, for who does not import it."""
+    found = OF_THE_PAGE.findall(m.text(home))
+    if any(every for *_, every in found):
+        return names
+    said = re.findall(r"[\w$]+", " ".join(f"{one} {several}" for one, several, _ in found))
+    return {name for name in names.intersection(said) if m.top(home, name)}
 
 
 def _uses(m, key, *, types=(), by_name=True):
-    """Who refers to a file, a symbol or an entity: what the graph links, then, only by name, every other
-    indexed file that writes the name. What is tied to it by a link or an import comes first."""
+    """Who refers to a file, a symbol or an entity: what the graph links; then who takes it by an import, or, of what can be used without one,
+    every other indexed file that writes the name. What is tied to it by a link or an import comes first."""
     db = m.db
     where = _file(key)
     symbol = key.partition("#")[2] if where else ""
@@ -353,18 +594,7 @@ def _uses(m, key, *, types=(), by_name=True):
             links += db.execute(select + "(target=? OR (target>=? AND target<?)) AND owner!=?", (*args, target, target + "#", target + "$", key))
         else:
             links += db.execute(select + "target=? AND source!=?", (*args, target, key))
-    found = []
-    for row in links:
-        source = db.execute("SELECT title FROM nodes WHERE id=?", (row["source"],)).fetchone()
-        line = row["provenance"].rpartition(":")[2]
-        found.append({
-            "path": m.files.get(row["owner"]),
-            "line": int(line) if line.isdigit() else None,
-            "symbol": "" if row["source"] == row["owner"] else source[0] if source and _file(row["owner"]) else row["source"],
-            "uses": row["target"].partition("#")[2],
-            "how": row["type"],
-            "by": "link",
-        })
+    found = [_link(m, row) for row in links]
     reach = set()
     if where and by_name:  # the search of the text: for what was asked, not for every file a walk reaches
         linked = {m.refs.get(user["path"]) for user in found}
@@ -374,70 +604,176 @@ def _uses(m, key, *, types=(), by_name=True):
             names = {row[0] for row in db.execute(
                 f"SELECT title FROM nodes WHERE owner=? AND {SYMBOL} AND kind!='test'", (key,))}
         names = {name for name in names if re.fullmatch(r"[\w$]+", name)}
-        every, reach = m.reach(home, names)
         node = db.execute("SELECT payload FROM nodes WHERE id=?", (key,)).fetchone() if symbol else None
         span = (json.loads(node[0]) or {}) if node else {}
         own = {*range(span.get("line", 1), span.get("end", 0) + 1), *span.get("also", ())}  # this definition
-        # Asked once, as there can be thousands of names; its own go first, as a file is listed by the first that it writes.
-        for name, written in sorted(m.mentions(every).items(), key=lambda item: (item[0] not in names, item[0])):
-            # A method is called on an object; a function or class of the same name elsewhere is another one.
-            defined, others = m.elsewhere(name) if "." not in symbol else ((), ())
-            todo = written.keys() - linked - (set() if symbol else {home})
-            for ref in todo if name in names else todo & reach:
-                # One row for every definition, but the one whose own lines are left out.
-                key = ref != home and (name, ref, "." in symbol, ref in reach or ref not in others)
-                if not key or key not in m.rows:
-                    lines = [x for x in written[ref] if (x[0] not in own if not key else
-                             (ref, x[0]) not in defined and (key[3] or "." + name in x[1]))]
-                    number, _, imports, called = next((x for x in lines if not x[2]), lines[0] if lines else (0,) * 4)
-                    m.rows[key] = lines and {"path": m.files[ref], "line": number, "symbol": "", "uses": name,
-                        "how": "imports" if imports else "calls" if name in called else "mentions", "by": "name"}
-                if (row := m.rows[key]) and (not types or row["how"] in types):
-                    found.append(row)
-                    if symbol:
-                        linked.add(ref)  # one row for a file, whatever names it writes
-        if not (symbol or types or names and found):  # nothing in it has a name that others write: who writes that of the file
-            found += m.naming(home, linked, bool(names))
+        module, named = _is_module(m, home), bool(names)
+        if module:
+            taken, reach = _taken(m, home, symbol, names, linked)
+            here = _row(m, home, symbol, but=own) if symbol and home not in linked else None
+            taken += [here] if here and here["how"] != "imports" else []
+            found += [row for row in taken if row and (not types or row["how"] in types)]
+            linked.update(m.refs[row["path"]] for row in taken if row)
+            names = _left(m, home, names)
+        if names or not module:
+            written, near = _written(m, home, symbol, names, own, linked, types)
+            found, reach = found + [row for row in written if not module or not row["path"].endswith(".py")], reach | near
+        if not (symbol or types or found and (module or named)):  # nothing in it has a name that others write: who writes that of the file
+            found += m.naming(home, linked, named)
     for user in found:
         ref = m.refs.get(user["path"])
         if ref and (user["by"] == "link" or ref in reach):
             m.near[ref] = None
     return sorted(found, key=lambda u: (u["by"] != "link", m.refs.get(u["path"]) not in reach, u["path"] or "",
-                                        u["line"] or 0, u["symbol"], u["how"]))
+                                        u["line"] or 0, u["symbol"], u["how"], u["uses"]))
+
+
+def _link(m, row):
+    """A link of the graph, as who uses something."""
+    source = m.db.execute("SELECT title FROM nodes WHERE id=?", (row["source"],)).fetchone()
+    line = row["provenance"].rpartition(":")[2]
+    return {
+        "path": m.files.get(row["owner"]),
+        "line": int(line) if line.isdigit() else None,
+        "symbol": "" if row["source"] == row["owner"] else source[0] if source and _file(row["owner"]) else row["source"],
+        "uses": row["target"].partition("#")[2],
+        "how": row["type"],
+        "by": "link",
+    }
+
+
+def _written(m, home, symbol, names, own, linked, types):
+    """(every other indexed file that writes one of these names, the files that take them or import it), where no import has to say it."""
+    found, (every, reach, _) = [], m.reach(home, names)
+    # Asked once, as there can be thousands of names; its own go first, as a file is listed by the first that it writes.
+    for name, written in sorted(m.writing(_words(every)).items(), key=lambda item: (item[0] not in names, item[0])):
+        # A method is called on an object; a function or class of the same name elsewhere is another one.
+        defined, others = m.elsewhere(name) if "." not in symbol else ((), ())
+        todo = written.keys() - linked - (set() if symbol else {home})
+        for ref in todo if name in names else todo & reach:
+            # One row for every definition, but the one whose own lines are left out.
+            key = ref != home and (name, ref, "." in symbol, ref in reach or ref not in others)
+            if key and not key[3] and not written[ref][1]:
+                continue  # it is its own
+            if not key or key not in m.rows:
+                m.rows[key] = _row(m, ref, name, but=own if not key else {line for owner, line in defined if owner == ref}, member=key and not key[3])
+            if (row := m.rows[key]) and (not types or row["how"] in types):
+                found.append(row)
+                if symbol:
+                    linked.add(ref)  # one row for a file, whatever names it writes
+    return found, reach
+
+
+def _from_outside(m, key, types):
+    """Who uses a folder, or something in it, from another place: by a link only, as no name says of which folder it is. One row for a file
+    and what it uses, that is ``uses`` of the file ``of``. The criteria and the decisions about it are told apart."""
+    repo, start = holds(key)
+    wanted = f"type NOT IN ({','.join('?' for _ in NOT_A_USE)})" + f" AND type IN ({','.join('?' for _ in types)})" * bool(types) + m.live
+    select, rows, own = "SELECT source,target,type,provenance,owner FROM edges WHERE ", [], f"file:{repo}:{start}"
+    for kind in ("file:", "dir:", UNRESOLVED):  # others can import what is gone from it
+        low = f"{kind}{repo}:{start}"
+        rows += m.db.execute(f"{select} target>=? AND target<? AND NOT (owner>=? AND owner<?) AND {wanted}", (low, after(low), own, after(own), *NOT_A_USE, *types))
+    for whole in (key, f"{UNRESOLVED}{repo}:{start[:-1]}"):  # a folder can be imported, also when no file stands for it
+        rows += m.db.execute(f"{select} target=? AND {wanted}", (whole, *NOT_A_USE, *types))
+    apart = {row[0] for row in m.db.execute(f"SELECT id FROM nodes WHERE kind IN ({','.join('?' for _ in BINDS)},'requirement','specification')", BINDS)}
+    found = {}
+    for row in sorted(rows, key=lambda row: (len(row["provenance"]), *row)):  # the first line of each one
+        by = row["owner"] if row["owner"] in m.files and ":.atipspec/" not in row["owner"] else row["source"]
+        if row["source"] not in apart and not row["owner"].startswith(own) and "*" not in row["target"]:  # with a *, it is one of those that could use it
+            found.setdefault((by, row["target"]), row)
+    users = [{**_link(m, row), "of": _shown(m.ws, *target.partition("#")[0].split(":", 2)[1:]) if target.count(":") > 1 else None}
+             for (_, target), row in found.items()]
+    users += _through(m, repo, own) if not types or "imports" in types else []
+    return sorted(users, key=lambda user: (user["path"] or "", user["line"] or 0, user["of"] or "", user["uses"]))
+
+
+def _through(m, repo, start):
+    """Who takes something of a folder, whose files start like this, from a file outside of it that hands it on, as an `index.ts` or an
+    `__init__.py` does. Of who takes all of that one, only its name says what it uses."""
+    homes, pending = defaultdict(set), []  # {file of the folder: what is taken of it, to hand it on}
+
+    def handing(ref):
+        for _, file, its in m.hands(ref) if not ref.endswith(".py") or _file(ref)[1].rpartition("/")[2] == "__init__.py" else ():
+            if file.startswith(start):
+                if file not in homes:
+                    pending.append(file)
+                homes[file].update([its] if its[:1] != "*" else [])
+
+    outside = m.db.execute(f"SELECT DISTINCT owner FROM edges CROSS JOIN names USING(owner) WHERE target>=? AND target<? AND type='imports' AND NOT (owner>=? AND owner<?) AND given!='[]'{m.live}", (start, after(start)) * 2)
+    for (ref,) in outside.fetchall():
+        handing(ref)
+    while pending:
+        handing(pending.pop())
+    for home in homes:
+        homes[home] |= _handed(m, home, {row[0] for row in m.db.execute(f"SELECT title FROM nodes WHERE owner=? AND {SYMBOL} AND kind!='test' AND instr(title,'.')=0", (home,))})
+    m.writing(_words(set().union(*homes.values())))  # asked once for all
+    found = []
+    for home, names in sorted(homes.items()):
+        every, reach, known = m.reach(home, names)
+        for ref in sorted(ref for ref in reach - m.importers(home) if not ref.startswith(start)):
+            for file, its in dict.fromkeys((file, its) for file, its, _ in m.ways(ref) if file in known) or [(file, "*") for file in sorted(known) if ref in m.importers(file)]:
+                sure, held = its in known[file], its == "*" or "*" + its in known[file]
+                if name := its if sure else next((name for name in sorted(_words(every)) if held and ref in m.writing({name})[name]), None):
+                    found.append({"path": m.files[ref], "line": m.line(ref, file), "symbol": "", "uses": name, "how": "imports", "by": "link" if sure else "name", "of": _shown(m.ws, repo, _file(home)[1])})
+    return found
+
+
+def _reaching(m, files):
+    """(the files that import one of these, those that get to one through them, however far)"""
+    levels, found, every = [], set(files), set()
+    while found:
+        found = {row[0] for row in m.db.execute(f"SELECT DISTINCT owner FROM json_each(?) CROSS JOIN edges ON target=value WHERE edges.type='imports'{m.live}", (json.dumps(sorted(found)),))} - every
+        levels.append(found)
+        every |= found
+    return levels[0] if levels else set(), every - (levels[0] if levels else set())
 
 
 def _could_use(m, key, users):
-    """Who imports something that could be this file, and nobody can know by reading: [{path, line, what it imports}]. If it is not there,
-    also who imports a library that nobody asks for, with its name. And if nobody uses it, who imports what has no name until it runs."""
-    where = _file(key)
-    if not where:
+    """Who imports something that could be this file, or one of this folder, and nobody can know by reading: [{path, line, what it imports}]. And
+    who takes all of a file that has this, and does not say what of it, as `lazy(() => import("./page"))`.
+    If it is not there, also who imports a library that nobody asks for, with its name. And if nobody uses it, who imports what has no name
+    until it runs."""
+    where, folder = _file(key), holds(key)
+    if not where and not folder:
         return []
-    home, linked = key.partition("#")[0], {user["path"] for user in users if user["by"] == "link"}
-    any_file = f"{UNRESOLVED}{where[0]}:*"
-    rows = m.db.execute("""SELECT c.owner,c.provenance,i.target FROM edges c JOIN edges i ON i.owner=c.owner AND i.type='imports'
-        AND i.provenance=c.provenance WHERE c.target=? AND c.type='could-import' ORDER BY c.owner,c.provenance""", (home,)).fetchall()
-    for library in unsure(m.db, home):
+    repo, name = where or folder
+    homes = [key.partition("#")[0]] if where else inside(m.db, key)
+    linked = {user["path"] for user in users if user["by"] == "link"}
+    rows = m.db.execute("""SELECT c.owner,c.provenance,i.target FROM json_each(?) CROSS JOIN edges c ON c.target=value JOIN edges i ON i.owner=c.owner AND i.type='imports'
+        AND i.provenance=c.provenance WHERE c.type='could-import' ORDER BY c.owner,c.provenance""", (json.dumps(homes),)).fetchall()
+    for library in unsure(m.db, key) if where else ():
         rows += m.db.execute("SELECT owner,provenance,target FROM edges WHERE target=? AND type='imports' ORDER BY owner", (library,))
     if not rows and not users:
-        rows = m.db.execute("SELECT owner,provenance,target FROM edges WHERE target=? AND type='imports' ORDER BY owner", (any_file,)).fetchall()
-        rows = [row for row in rows if row["owner"] != home and where[1].endswith(".py" if row["owner"].endswith(".py") else (*SCRIPT, ".json"))]
+        rows = m.db.execute("SELECT owner,provenance,target FROM edges WHERE target=? AND type='imports' ORDER BY owner", (f"{UNRESOLVED}{repo}:*",)).fetchall()
+        rows = [row for row in rows if any(home.endswith(".py" if row["owner"].endswith(".py") else (*SCRIPT, ".json")) for home in homes)]
+    rows = [row for row in rows if row["owner"] not in homes]
     found = {m.files[owner]: {"path": m.files[owner], "line": int(origin.rpartition(":")[2]), "imports": told(target)}
              for owner, origin, target in rows if owner in m.files and m.files[owner] not in linked}
+    for owner, file in m.whole.get(key, ()):
+        found.setdefault(m.files[owner], {"path": m.files[owner], "line": m.line(owner, file), "imports": m.files[file]})
     return list(found.values())
 
 
 def _not_looked_for(m, key, types):
-    """Why nothing can be said of who uses something when no use of it was found, or None: it was looked for."""
+    """What can be said of something when no use of it was found, or None: no indexed file writes its name."""
     from .quality import PROGRAM
 
-    where = _file(key)
+    where, files = _file(key), inside(m.db, key)
     if types:
         return "nothing with that relation"
+    if files:
+        read = any(file.endswith((".py", *SCRIPT)) for file in files)
+        others = sorted({PurePosixPath(file).suffix.lower() for file in files if PROGRAM.search(file) and not file.endswith((".py", *SCRIPT))})
+        if others:
+            return f"not known, as the imports of {', '.join(others)} files are not read"
+        return "no file outside of it imports it" if read else "nothing is linked to it. Who names a document is not looked for"
     if not where:
         return "nothing is linked to it" if m.db.execute("SELECT 1 FROM nodes WHERE id=?", (key,)).fetchone() else "not known, as it is not in the index"
     suffix = PurePosixPath(where[1]).suffix.lower()
     if key.partition("#")[0] not in m.files:
         return "not known, as it is not in the index"
+    if _is_module(m, key.partition("#")[0]):
+        return "no import takes it" if "#" in key else "no file imports it"
     if suffix in PROSE:
         return "nothing is linked to it. Who names a document is not looked for"
     if PROGRAM.search(where[1]) and suffix not in (".py", *SCRIPT):
@@ -486,6 +822,7 @@ def find(db, ws, query, *, limit=15, history=False):
         if hit["id"] in named:
             hit["used_by"] = _uses(m, hit["id"])
             hit["could_use"] = _could_use(m, hit["id"], hit["used_by"])
+            hit["not_looked_for"] = None if hit["used_by"] or hit["could_use"] else _not_looked_for(m, hit["id"], ())
     if m:
         vars(m).clear()  # its caches point back at it: tens of megabytes would wait for the collector
     return hits
@@ -497,40 +834,50 @@ def impact(db, ws, start, *, depth=1, relation=None, history=False):
 
     types = stored_types(relation) if relation else ()
     m = _Map(db, ws, history)
-    users, seen, frontier = {}, {start}, [start]
+    folder, held = holds(start), set(inside(db, start) or ())
+    users, seen, frontier = {}, {start, *held}, [start]
     for step in range(depth):
         for key in frontier:
-            users.update((tuple(user.values()), user) for user in _uses(m, key, types=types, by_name=not step))
+            found = _from_outside(m, key, types) if folder and not step else _uses(m, key, types=types, by_name=not step)
+            if folder:  # who uses it is who does from outside of it
+                found = [user for user in found if m.refs.get(user["path"]) not in held]
+                m.near.update((m.refs[user["path"]], None) for user in found if user["path"] in m.refs)
+            users.update((tuple(user.values()), user) for user in found)
         frontier = [key for key in m.near if key not in seen]
         seen.update(frontier)
     users = list(users.values())
     tests = {u["path"]: u["by"] for u in sorted(users, key=lambda u: u["by"], reverse=True)  # a link wins
              if u["path"] and TEST_PATH.search(u["path"])}
     where = _file(start)
-    symbols, missing = [], False
+    symbols, missing, more = [], False, {}
     if where:
         stem = PurePosixPath(where[1]).stem.lower()
         named = {f"test_{stem}", f"{stem}_test", f"{stem}.test", f"{stem}.spec", f"{stem}test"}
         for ref, path in m.files.items():
-            if PurePosixPath(path).stem.lower() in named and _file(ref)[1] != where[1]:
+            if stem in path.lower() and PurePosixPath(path).stem.lower() in named and _file(ref)[1] != where[1]:
                 tests.setdefault(path, "name")
         for row in db.execute(f"SELECT title,payload FROM nodes WHERE owner=? AND id!=owner AND {SYMBOL}", (start,)):
             span = json.loads(row["payload"]) or {}
             symbols.append({"title": row["title"], "line": span.get("line"), "end": span.get("end")})
         file = start.partition("#")[0]
         missing = file != start and file in m.files and not db.execute("SELECT 1 FROM nodes WHERE id=?", (start,)).fetchone()
+    elif folder:  # also the tests inside of it, as they are the first that a change of it can break
+        near, far = ({path for ref in refs if TEST_PATH.search(path := m.files[ref])} for refs in _reaching(m, held))
+        tests.update(dict.fromkeys(near, "link"))
+        more = {"inside": len(held), "tests_through": sorted(far - tests.keys())}
     could = _could_use(m, start, users)
-    why = None if users or could else _not_looked_for(m, start, types)
+    why = None if (users or could) and not folder else _not_looked_for(m, start, types)
+    why = why if not folder or not (users or could) or why.startswith("not known") else None  # of a folder, a part may not be known
     vars(m).clear()  # as in find()
     return {"start": start, "path": _place(db, ws, start)["path"], "symbols": sorted(symbols, key=lambda s: s["line"] or 0),
             "users": users, "could_use": could, "not_looked_for": why,
-            "tests": [{"path": path, "by": by} for path, by in sorted(tests.items())],
+            "tests": [{"path": path, "by": by} for path, by in sorted(tests.items())], **more,
             **({"missing_symbol": start.partition("#")[2]} if missing else {})}
 
 
 def resolve(db, ws, start, cwd=None):
-    """``start`` as a node ID. A plain path may be relative to the current folder, to the workspace or, when it
-    is neither, to any repository; two files are never chosen between."""
+    """``start`` as a node ID. A plain path, of a file or of a folder, may be relative to the current folder, to the workspace or, when it
+    is neither, to any repository; two are never chosen between."""
     if not Path(start).is_absolute() and (":" in start or db.execute("SELECT 1 FROM nodes WHERE id=?", (start,)).fetchone()):
         return start
     name, mark, symbol = start.partition("#")
@@ -548,15 +895,25 @@ def resolve(db, ws, start, cwd=None):
                 found.append(f"file:{repo}:{path.relative_to(roots[repo]).as_posix()}")
         return list(dict.fromkeys(found))
 
+    def folder(key):
+        repo, path = _file(key)
+        return f"repo:{repo}" if path == "." else f"dir:{repo}:{path}"
+
+    def files(keys):
+        return [k for k in keys if db.execute(known, (k,)).fetchone()]
+
+    def folders(keys):
+        return [] if mark else [k for k in map(folder, keys) if db.execute("SELECT 1 FROM nodes WHERE id=?", (k,)).fetchone()]
+
     near = candidates([Path(cwd) if cwd else ws.root, ws.root])
-    inside = candidates(roots.values())
-    for found in (
-        [k for k in near if db.execute(known, (k,)).fetchone()],
-        [k for k in inside if db.execute(known, (k,)).fetchone()],
-        # A file that is gone is still what others import.
-        [k for k in [*near, *inside] if any(db.execute(linked, (t, t + "#", t + "$")).fetchone() for t in (k, gone(k)))],
-        [k for k in near[:1] if any(db.execute(linked, (t, t, t)).fetchone() for t in unsure(db, k))],
-    ):
+    others = candidates(roots.values())
+    # What is gone is still what others import.
+    gone_file = [k for k in [*near, *others] if any(db.execute(linked, (t, t + "#", t + "$")).fetchone() for t in (k, gone(k)))]
+    gone_folder = [folder(k) for k in [*near, *others] if any(db.execute(linked, ("", t + "/", t + "0")).fetchone() for t in (k, k.replace("file:", UNRESOLVED, 1)))]
+    gone_library = [k for k in near[:1] if any(db.execute(linked, (t, t, t)).fetchone() for t in unsure(db, k))]
+    near_folder = folders(near[:1] if name.startswith(".") else near)
+    for found in (near_folder, folders(others), gone_folder, files(near), files(others), gone_file, gone_library) if name.endswith(("/", os.sep)) else (
+            files(near), near_folder, files(others), folders(others), gone_file, gone_folder, gone_library):
         found = list(dict.fromkeys(found))
         require(len(found) < 2, f"{start} is ambiguous. Name one of:\n" + "\n".join(
             f"  atipspec impact {shlex.quote(k + mark + symbol)}" for k in found))
@@ -627,7 +984,7 @@ def project_map(db, ws, room=MAP):
     for repo, names in sorted(files.items()):
         entries, commands = _declared(ws, repo, names)
         label = "" if len(ws.repos) == 1 else f"{repo} ({ws.repos[repo]['path']}) "
-        folders = Counter(name.split("/")[0] for name in names if "/" in name).most_common()
+        folders = sorted(Counter(name.split("/")[0] for name in names if "/" in name).items(), key=lambda one: (-one[1], one[0]))
         for title, values, width, rest in (
             ("folders", [f"{folder}/ ({count})" for folder, count in folders], share // 2,
              f"folders: atipspec graph repo:{repo} --relation contains"),

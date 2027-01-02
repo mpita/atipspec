@@ -43,6 +43,7 @@ NODE = frozenset("""assert async_hooks buffer child_process cluster console cons
     trace_events tty url util v8 vm wasi worker_threads zlib""".split())
 DEPENDENCIES = ("dependencies", "devDependencies", "peerDependencies", "optionalDependencies")
 ENTRIES = ("exports", "types", "module", "main")
+KINDS = ("esm", "es", "cjs", "umd", "types", "src")  # folders in the one of what is compiled
 LOOSE = re.compile(r'("(?:[^"\\]|\\.)*")|//[^\n]*|/\*.*?\*/|,(?=\s*[}\]])', re.DOTALL)  # what JSON has not and tsconfig.json has
 
 
@@ -58,12 +59,12 @@ def gone(ref):
     return f"{UNRESOLVED}{repo}:{stem(name)}"
 
 
-def unsure(db, ref):
+def unsure(db, ref, there=False):
     """How an import of this file can be stored when it is not there and nothing of its folder says where it was: as a library that has its
-    name, or the one of a folder that it was in, and that nobody asks for."""
+    name, or the one of a folder that it was in, and that nobody asks for. ``there``: also if it is, as a tool can be told to look in that folder."""
     repo, name = ref.partition("#")[0].split(":", 2)[1:]
     language = "py" if name.endswith(".py") else "js"
-    if not name.endswith((".py", *SCRIPT)) or db.execute("SELECT 1 FROM files WHERE repo=? AND path=?", (repo, name)).fetchone():
+    if not name.endswith((".py", *SCRIPT)) or not there and db.execute("SELECT 1 FROM files WHERE repo=? AND path=?", (repo, name)).fetchone():
         return []
     asked = ((get(db, "declared") or {}).get(repo) or {}).get(language, ())
     return [f"{OUTSIDE}{language}:{part}" for part in stem(name).split("/")
@@ -597,8 +598,9 @@ class Files:
         if found:
             return found, {}, stem(place)
         found, where = self.package(spec)
-        if where:
-            return found, {}, stem(where)
+        if where:  # one that does not say where its source is most times has it in src/
+            could = {} if found else {file: "" for home, said in self.packages.get(spec, ()) for file in self._file(join(home, "src"), True, main=False)}
+            return found, could, stem(where)
         if ":" in spec:
             named = SCHEME.match(spec)
             return {}, {}, f"{OUTSIDE}js:{named[0]}" if named else spec
@@ -620,7 +622,8 @@ class Files:
 
     def _entry(self, folder, said, inner):
         """The source of what a package exports, and where it would be. What it names is often compiled, and not in the repository: then
-        it is the file that its tsconfig.json compiles there, or the one in src/."""
+        it is the file that its tsconfig.json compiles there, or the one in src/, whatever its extension is and if it is for one kind of
+        import (dist/esm/)."""
         exports, wanted = said.get("exports"), "./" + inner if inner else "."
         if exports is None:
             named = [wanted] if inner else [one for one in _strings([said.get(key) for key in ENTRIES]) if _at(folder, one) != folder] or ["./index"]
@@ -635,8 +638,9 @@ class Files:
         compiled = [(config["outDir"], config.get("rootDir", join(folder, "src"))) for config in self.configs.get(folder, ()) if "outDir" in config]
         found, place = {}, None
         for name in (_at(folder, re.sub(r"\.d\.([cm]?)ts$", r".\1js", name)) for name in named):
-            first = join(folder, name.removeprefix(folder).strip("/").partition("/")[0])
-            sources = [_at(source, name.removeprefix(out + "/")) for out, source in (*compiled, (first, join(folder, "src"))) if name.startswith(out + "/")]
+            first, _, inside = name.removeprefix(folder).strip("/").partition("/")
+            outs = [join(folder, first), *(join(folder, first, kind) for kind in [inside.partition("/")[0]] if kind in KINDS)]
+            sources = [EXTENSION.sub("", _at(source, name.removeprefix(out + "/"))) for out, source in (*compiled, *((out, join(folder, "src")) for out in outs)) if name.startswith(out + "/")]
             found.update(next(filter(None, (self._file(one, main=False) for one in (name, *sources))), {}))
             place = place or (*sources, name)[0]
         return found, place

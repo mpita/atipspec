@@ -280,6 +280,7 @@ def _enter(graph, ws, owner, revision, raw, closed=None, new=False):
         graph.remove(owner)
     with graph.reading(owner):
         _place(graph, owner, repo, path, revision, access.profile(name, raw))
+        graph.words(owner, name, raw)
         return closed or extract(graph, ws, owner, path, raw, revision)
 
 
@@ -336,7 +337,9 @@ def _forget(db):
         db.execute("DELETE FROM search")
     db.execute("DROP TABLE IF EXISTS imports")  # what each file says that it imports, a line for each, and what each line means
     db.execute("CREATE TABLE imports(owner TEXT PRIMARY KEY, specs TEXT, means TEXT) WITHOUT ROWID")
-    for table in ("nodes", "edges", "files", "cache"):
+    db.execute("CREATE TABLE IF NOT EXISTS names(owner TEXT PRIMARY KEY, taken TEXT, given TEXT)")
+    db.execute("CREATE TABLE IF NOT EXISTS words(owner TEXT PRIMARY KEY, said TEXT)")
+    for table in ("nodes", "edges", "files", "cache", "names", "words"):
         db.execute(f"DELETE FROM {table}")
     put(db, "format", reads())
     put(db, "snapshot", None)

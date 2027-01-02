@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import random
+import re
 import shutil
 import tempfile
 import unittest
@@ -299,7 +300,9 @@ class NamedInScripts(Named):
             ({"exports": "./dist/index.js"}, out, "@own/kit", "src/index.ts"), ({"exports": both}, out, "@own/kit", "src/index.ts"), ({"exports": {".": both}}, out, "@own/kit", "src/index.ts"),
             ({"exports": {".": both, "./vat": "./dist/vat.js"}}, out, "@own/kit/vat", "src/vat.ts"), ({"exports": {"./*": {"default": "./dist/*.js"}}}, out, "@own/kit/vat", "src/vat.ts"),
             ({"exports": {"./x/*": "./lib/*.ts", "./*": "./dist/*.js"}}, out, "@own/kit/x/vat", "lib/vat.ts"), ({"main": "dist/index.js"}, {"outDir": "dist", "rootDir": "lib"}, "@own/kit/dist/vat", "lib/vat.ts"),
-            ({}, None, "@own/kit/src/vat", "src/vat.ts"),
+            ({}, None, "@own/kit/src/vat", "src/vat.ts"), ({"exports": {".": {"import": "./dist/index.mjs", "require": "./dist/index.cjs"}}}, None, "@own/kit", "src/index.ts"),
+            ({"exports": {"./*": {"import": "./dist/*.mjs"}}}, None, "@own/kit/vat", "src/vat.ts"), ({"main": "dist/cjs/index.js", "module": "dist/esm/index.js"}, None, "@own/kit", "src/index.ts"),
+            ({"exports": {"./vat": {"types": "./dist/types/vat.d.ts", "default": "./dist/esm/vat.js"}}}, None, "@own/kit/vat", "src/vat.ts"),
         ):
             with self.subTest(said=said, config=config, spec=spec):
                 self.assertEqual(self.meant(here(said, config), "app/a.ts", spec), ("libs/kit/" + wanted,))
@@ -307,7 +310,8 @@ class NamedInScripts(Named):
                            ({"exports": "./dist/index.js"}, "@own/kit/vat")):
             with self.subTest(said=said, spec=spec):  # it is of the project, and never a library
                 self.assertEqual(self.meant(here(said, out), "app/a.ts", spec)[0].partition(":")[0], "unresolved")
-        self.assertEqual(self.meant(here({"main": "dist/gone.js"}, out), "app/a.ts", "@own/kit"), ("unresolved:root:libs/kit/src/gone",))
+        for said, place in (({"main": "dist/gone.js"}, "libs/kit/src/gone"), ({"module": "./dist/kit.js", "main": "./dist/kit.umd.cjs"}, "libs/kit/src/kit"), ({}, "libs/kit")):  # the one in src/ is only what it could be
+            self.assertEqual(self.meant(here(said, out), "app/a.ts", "@own/kit"), (f"unresolved:root:{place}", "libs/kit/src/index.ts"))
 
     def test_two_packages_with_the_same_name(self):
         here = {"a/package.json": '{"name": "kit", "main": "x.js"}', "a/x.js": "", "b/package.json": '{"name": "kit", "main": "x.js"}', "b/x.js": "", "c/y.js": ""}
@@ -546,9 +550,9 @@ class WhatIsAnswered(Outside, Fixture):
         self.write("src/a.py", "x = 1\n")
         self.write("src/b.py", "import a\n")
         for path, said in (("main.go", "no file writes its name. Who uses it is not known: the imports of .go files are not read"), ("notes.md", "nothing is linked to it. Who names a document is not looked for"),
-                           ("src", "not known, as it is not in the index"), ("gone.py", "not known, as it is not in the index")):
+                           ("src", "no file outside of it imports it"), ("nowhere/", "not known, as it is not in the index"), ("gone.py", "not known, as it is not in the index")):
             with self.subTest(path):
-                self.assertIn(f"Used by: {said}\n", self.run_cli("impact", path))
+                self.assertRegex(self.run_cli("impact", path), rf"Used (?:from outside )?by: {re.escape(said)}\n")
         self.assertIn("Used by: nothing with that relation\n", self.run_cli("impact", "src/a.py", "--relation", "calls"))
         self.assertIn("Used by (1 files, 0 only by name):\n  src/b.py:1", self.run_cli("impact", "src/a.py"))
 
@@ -689,12 +693,27 @@ class InAConversation(Work):
                 self.assertEqual((task["provider"], task["risk"]), (client, "MODERATE"))
                 self.assertEqual([c["status"] for c in task["checks"] if c["name"] == "behavioral tests"], ["BLOCKED"])
                 self.assertIn("  backend/shop/cart.py:1  current\n", self.agent("impact", "backend/core/tenant.py", session=session, name=client)[1])
+                self.assertIn("backend/core/  (2 files)\nUsed from outside by (2 files):\n  backend/manage.py:1  __init__.py\n  backend/shop/cart.py:1  tenant.py\n",
+                              self.agent("impact", "backend/core/", session=session, name=client)[1])
+
+    def test_who_uses_what_two_files_hand_on_is_known_before_it_is_changed(self):
+        """A hook in its folder, handed on by the index.ts of each folder, as none of them writes its name."""
+        for session, client in (CLAUDE, CODEX):
+            with self.subTest(client):
+                self.setUp()
+                for name, text in {"src/hooks/use-auth.ts": "export const useAuth = () => 1\n", "src/hooks/index.ts": "export * from './use-auth'\n", "src/index.ts": "export * from './hooks'\n",
+                                   "src/Login.tsx": "import { useAuth } from '.'\n\nexport const Login = () => useAuth()\n", "tests/auth.test.ts": "import { useAuth } from '../src'\n\nuseAuth()\n"}.items():
+                    self.write(name, text)
+                self.prompt("What does useAuth change?", session, client)
+                self.assertIn("  used by:\n    src/Login.tsx:3\n    tests/auth.test.ts:3\n", self.agent("search", "useAuth", session=session, name=client)[1])
+                self.assertIn("  src/Login.tsx:3  useAuth\n  src/hooks/index.ts:1  imports\nTests (1):\n  tests/auth.test.ts\n", self.agent("impact", "src/hooks/use-auth.ts", session=session, name=client)[1])
+                self.assertIn("  src/Login.tsx:1  use-auth.ts\n", self.agent("impact", "src/hooks/", session=session, name=client)[1])
 
 
 def everything(db):
     """All that reading the files leaves, but when it was."""
     return {table: {tuple(row) for row in db.execute(f"SELECT {columns} FROM {table}")} for table, columns in
-            {"nodes": "*", "edges": "*", "imports": "*", "files": "id,repo,path,sha,issue", "search": "id,title,body"}.items()}
+            {"nodes": "*", "edges": "*", "imports": "*", "names": "*", "words": "*", "files": "id,repo,path,sha,issue", "search": "id,title,body"}.items()}
 
 
 class TwoCopies:

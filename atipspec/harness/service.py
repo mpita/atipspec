@@ -11,11 +11,11 @@ import json
 
 from ..errors import AtipSpecError
 from ..trust import canonical, digest
-from . import approvals, looked, policy, specs, tracking
+from . import approvals, given, looked, policy, specs, tracking
 from .clients import describe
 from .context import Budget, context
 from .coordinator import begin, coordinate, finish
-from .graph import find, impact, mark_drafts, resolve, walk
+from .graph import find, impact, inside, mark_drafts, resolve, walk
 from .index import complete, refresh
 from .lifecycle import cancel, checkpoint, entitle, external_changes, restore, take_back
 from .records import check_evidence, handoff, locate, project_evidence, resume, verify
@@ -40,6 +40,7 @@ ANY = ("cli", "mcp", "hook", "monitor", "dashboard")
 DECISIONS = ("approve", "reject", "changes", "redirect", "scope", "reopen")
 # Operations that accept or close work: refused while a legacy `trust: required` is present.
 ACCEPTING = ("finish", "approve")
+MOST = 100  # specifications, and decisions, that are read to say what there is about a folder
 
 # operation: (effect, allowed origins, needs a fresh projection, write transaction)
 OPERATIONS = {
@@ -246,6 +247,10 @@ def _operation(db, ws, command, args):
                     {"authorization"} if policy.unread_access(db, ws, [file]) else ()))
                 known = [(ac, looked.seen(one)) for its in looked.held(db, ws, tracking.footprint(db)).values() for ac, one in its.items() if file in one["files"]]
                 found["looked_at"], found["never_looked"] = (sorted({ac for ac, seen in known if seen is which}) for which in (True, False))
+            elif (files := inside(db, start)) is not None:
+                pages = specs.pages_naming(db, files)
+                found["criteria"], found["criteria_more"] = specs.naming_file(db, ws, *files, most=MOST), max(0, len(pages) - MOST)
+                found["decisions"], found["decisions_more"] = given.of_folder(db, ws, start, pages, MOST)
         return found
     if command == "handoff":
         state = args.pop("state")

@@ -80,7 +80,7 @@ AtipSpec asks the assistant once to check what it changed, and tells you only if
 
 Access, secret and external-input detection use short lists of signs. Broken links between specification and code are detected; wrong text is not. The line that says what a feature lacks looks for new files and new names of functions or classes: one written inside a function that was there is not noticed.
 
-Who uses a file comes from what the others import, in Python, JavaScript and TypeScript. When that cannot be known by reading, because part of the name is put together while the program runs or there are two files that it could be, it is told as something that could use it. What only a build tool, reflection or a call through the network joins is not seen. The [reference](reference/cli.md#what-an-import-names) says what is followed.
+Who uses a file comes from what the others import, in Python, JavaScript and TypeScript. When that cannot be known by reading, because part of the name is put together while the program runs or there are two files that it could be, it is told as something that could use it. What only a build tool, reflection or a call through the network joins is not seen. In JavaScript and TypeScript who gets something with no import, by a tool that AtipSpec does not know, is not named. The [reference](reference/cli.md#what-an-import-names) says what is followed.
 
 A file is read again when its size or its dates change. On Windows, a program that writes another text of the same length and puts the earlier date back is not seen.
 

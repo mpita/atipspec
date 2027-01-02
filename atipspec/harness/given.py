@@ -5,6 +5,7 @@ here, what does not fit is counted, and only what was said is taken as said."""
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 from unicodedata import combining, normalize
@@ -158,6 +159,28 @@ def decided(ws, key, state):
         return meta.get("status") not in ("rejected", "superseded") and expected == digest_without_status(path)
     except (OSError, ValueError, AttributeError, AtipSpecError):
         return False
+
+
+def of_folder(db, ws, key, pages, most):
+    """What was decided about a folder: what is linked to it, to something in it or to a folder that it is in; what names it by its path; and
+    then what affects one of ``pages``, the specifications of its code. ([{title, path, agreed}] of the first ``most``, how many more)."""
+    from .graph import after, holds
+
+    repo, start = holds(key)
+    low, above = f"file:{repo}:{start}", [f"dir:{repo}:{start[:at]}" for at, letter in enumerate(start) if letter == "/"]
+    linked = {row[0] for row in db.execute("SELECT source FROM edges WHERE target>=? AND target<? OR target IN (SELECT value FROM json_each(?))", (low, after(low), json.dumps([key, *above])))}
+    affecting = {row[0] for row in db.execute("SELECT source FROM edges WHERE type='affects' AND target IN (SELECT value FROM json_each(?))",
+                                              (json.dumps([f"legacy:{page.split(':')[1]}:specs:{Path(page).stem}" for page in pages]),))}
+    name = start[:-1]
+    said = re.compile(rf"(?<![\w./-])(?:\.\.?/)*+{re.escape(name)}" + (r"(?:/|(?![\w/-]|\.\w))" if "/" in name else "/"))  # a link says it from its page; `app` alone is any word
+    found = []
+    for row in db.execute(f"SELECT id,state,owner,title,substr(body,1,200) AS begins,CASE WHEN instr(body,?) THEN body END AS body FROM nodes WHERE kind IN ({','.join('?' for _ in BINDS)}) "
+                          "AND state IN ('current','observed') AND (id GLOB 'mem:*' OR id GLOB 'legacy:*:decisions:*') ORDER BY id", (name, *BINDS)):
+        near = row["id"] in linked or bool(name and row["body"] and said.search(row["body"]))
+        if near or row["id"] in affecting:
+            found.append((not near, row))
+    found.sort(key=lambda one: one[0])
+    return [{"title": row["begins"].partition("\n")[0] if row["id"].startswith("mem:") else row["title"], "path": row["owner"].split(":", 2)[2], "agreed": decided(ws, row["id"], row["state"])} for _, row in found[:most]], len(found[most:])
 
 
 # What is decided and binds what comes later, whoever wrote it down. A specification is given apart: it is what was asked.

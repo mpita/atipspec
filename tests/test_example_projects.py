@@ -4,19 +4,23 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
 import tomllib
 import unittest
 from collections import defaultdict
+from contextlib import contextmanager
 from functools import cache
 from pathlib import Path, PurePosixPath
 from posixpath import dirname, join, normpath
 from unittest.mock import patch
 
 from atipspec.delivery import parse_spec
-from tests.example_projects import ENOUGH, EXAMPLES, NAMES, SCRIPTS, figures, measure, pairs, python_imports, script_imports, texts, truth
+from atipspec.harness.service import execute
+from atipspec.harness.workspace import Workspace
+from tests.example_projects import ENOUGH, EXAMPLES, LEFT, NAMES, SCRIPTS, figures, measure, pairs, python_imports, script_imports, texts, truth
 
 CODE = (".py", *SCRIPTS)
 PAGES = (".atipspec/specs/", ".atipspec/drafts/")
@@ -468,6 +472,61 @@ class WhatTheIndexFinds(unittest.TestCase):
     def test_documents_alone_import_nothing(self):
         nothing = {"found": 0, "wrong": []}
         self.assertEqual(measure("pool"), {"all": 0, "stored": nothing, "asked": nothing, "libraries": {}, "unknown": {}})
+
+
+class WhatImpactSays(unittest.TestCase):
+    """Of each folder, and of each file that the truth asks about: who uses it from outside, the tests that get to it, its criteria and its decisions."""
+
+    @contextmanager
+    def asking(self, one):
+        """A copy of a project, and what `impact` says of a path of it."""
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve() / one.name
+            shutil.copytree(EXAMPLES / one.name, root, ignore=shutil.ignore_patterns(*LEFT))
+            ws = Workspace.initialize(root)
+            yield lambda path: execute(ws, "graph", start=path, direction="in")
+
+    def users(self, one, said, by=("link", "name")):
+        return sorted({user["path"] for user in said["users"] if user["path"] in one.files and user["by"] in by and not user["path"].startswith(".atipspec/")})
+
+    def test_each_folder(self):
+        seen = 0
+        for one in examples():
+            with self.asking(one) as ask:
+                for folder in sorted({f"{parent}/" for path in one.files for parent in map(str, PurePosixPath(path).parents) if parent != "." and not parent.startswith(".atipspec")}):
+                    with self.subTest(one.name, folder=folder):
+                        said, inside = ask(folder), {path for path in one.files if path.startswith(folder)}
+                        near, far = one.reaching(inside)
+                        self.assertEqual((said["path"], said["inside"]), (folder, len(inside)))
+                        self.assertEqual(self.users(one, said), sorted(near - inside))
+                        self.assertEqual([user["of"] for user in said["users"] if user["of"] not in inside], [])
+                        self.assertEqual(sorted(filter(is_test, (test["path"] for test in said["tests"]))), sorted(filter(is_test, near)))
+                        self.assertEqual(sorted(filter(is_test, said["tests_through"])), sorted(filter(is_test, far)))
+                        unknown = {row["file"] for row in one.said["unknown"] if inside & {*row["could_be"]}} - inside - near
+                        self.assertLessEqual(unknown, {user["path"] for user in said["could_use"]})
+                        criteria = {key for key, criterion in one.criteria().items() if inside & {name.partition("::")[0] for name in criterion.code + criterion.tests}}
+                        self.assertEqual({f"{its['path']} {ac}" for its in said["criteria"] for ac in its["criteria"]}, criteria)
+                        pages = {PurePosixPath(key.partition(" ")[0]).stem for key in criteria}
+                        decided = {path for path, text in one.files.items() if path.startswith(".atipspec/decisions/")
+                                   and (folder in text or pages & set(re.search(r"(?m)^affects: \[(.*)\]$", text)[1].split(", ")))}
+                        self.assertEqual({its["path"] for its in said["decisions"]}, decided)
+                        self.assertEqual({its["agreed"] for its in said["decisions"]} - {False}, set())  # a page that says that it is accepted is no yes
+                        seen += bool(near - inside) + bool(criteria) + bool(decided)
+        self.assertGreater(seen, 30)
+
+    def test_what_the_truth_asks_about(self):
+        for one in examples():
+            with self.asking(one) as ask:
+                for question in one.said["questions"]:
+                    if question["kind"] == "impact" and "#" not in question["about"]:
+                        with self.subTest(question["asks"]):
+                            said = ask(question["about"])
+                            self.assertEqual(self.users(one, said, by=("link",)), question["used_by"])
+                            self.assertEqual(set(self.users(one, said)) & {*question.get("never", ())}, set())
+                            if question["about"].endswith((".ts", ".tsx")):
+                                self.assertEqual(self.users(one, said), question["used_by"])
+                            if "tests_through" in said:
+                                self.assertEqual(said["tests_through"], question["tests_through"])
 
 
 if __name__ == "__main__":

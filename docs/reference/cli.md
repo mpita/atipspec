@@ -481,7 +481,8 @@ Find current and observed nodes. Request history explicitly for retired decision
 of a specification says is given as that, with the state `proposed`. The answer, at
 most 1500 characters, gives each definition of that exact name as `path:first-last` line with the
 files and lines that use it, then a few other matches. A use that a link of the index has is given as it is.
-Other indexed files that write the name as a word, comment lines aside, are listed as `by name`:
+In JavaScript and TypeScript an import decides, and a word is no use: [below](#who-takes-it) it says how. Of anything
+else, other indexed files that write the name as a word, comment lines aside, are listed as `by name`:
 first those that import the file or a re-export of it (under the new name too, when it is exported
 as another), then the rest. Not every one of them: for a function or class (not a method), a file that
 defines the same name at its top level, or calls another definition of it, and imports neither the
@@ -497,11 +498,12 @@ start of a text or outside of code, with its folders (`apps.users.urls`). It als
 files could not be analysed, and it counts what it leaves out.
 
 `--json` gives every hit with the earlier fields plus `path`, `line`, `end`, `also` when there is one
-and, for definitions, `used_by`, whole, and `could_use`, with the `path`, the `line` and what it `imports`
-(`*` is what is known only while it runs); `workspace search` keeps printing JSON.
+and, for definitions, `used_by`, whole, `could_use`, with the `path`, the `line` and what it `imports`
+(`*` is what is known only while it runs), and `not_looked_for`, what can be said when there is none of them;
+`workspace search` keeps printing JSON.
 
-Over MCP, `search` and `graph` cut long `used_by`, `users`, `could_use`, `tests` and `symbols` lists: `..._more`
-counts what is left and `all` is the command that prints it, with the same `--depth`, `--limit`,
+Over MCP, `search` and `graph` cut long `used_by`, `users`, `could_use`, `tests`, `tests_through`, `symbols`, `criteria`
+and `decisions` lists: `..._more` counts what is left and `all` is the command that prints it, with the same `--depth`, `--limit`,
 `--relation` and `--history`. The definitions of one `search` share 40 `used_by` entries.
 
 Known limits of these uses:
@@ -511,11 +513,33 @@ Known limits of these uses:
 - A name built at run time (`getattr`, string concatenation, reflection) is not seen.
 - A rename that happens by assignment (`alias = name`) or by JavaScript destructuring
   (`{name: other}`) is not followed: the line that does it is listed, the uses of the new name are not. A re-export is followed through
-  `import` and `export` statements (CommonJS `exports` too) and `*`; a JS/TS file that exports something is
-  also taken to pass on any name it writes on its own, not as a member.
+  `import` and `export` statements and `*`. A file with `exports` (CommonJS) that takes another one whole is
+  taken to hand on what it writes on its own and does not define.
 - Only definitions have users: functions, classes, tests, operations and JS/TS `const` declarations.
   A Python module constant or a JS class method is not one; search the text for it.
 - `by name` can be another thing that happens to share the name.
+- Each file that is listed `by name` is opened to say its line: a name that thousands of files write takes longer.
+
+#### Who takes it, in JavaScript and TypeScript { #who-takes-it }
+
+What a module defines is used only by who takes it with an import that reaches it, also through other files that hand
+it on, however many they are: `export { Card } from "./Card"`, `export *`, with another name or as `default`. It is given as sure, with the line
+where the file uses it. Who writes the same word and takes it from a library or from another file, or from nowhere, is not
+listed. If nobody takes it, it says `no import takes it` or, of a file, `no file imports it`; of that file, what writes its
+name with its extension is listed then, as the page that loads it. Who takes a whole file and does not write the name, as
+`lazy(() => import("./page"))`, is under `Could use it`.
+
+It stays as a hint, `by name`:
+
+- when the import does not say what it takes (`import * as ui`, `import()` or `require()` with no names) and the file writes the name;
+- when what the file takes has it inside, and the file writes `.name` or `const { name } = ...`: an object (`export const api = { load }`), what a
+  function returns, or `Menu.Item = Item`. Also when a default is made of it, as `connect(state)(Card)`, and the file calls it by that name;
+- when nobody can know what its import names, and it takes that name from there: a package that does not say where its source is, an alias
+  that only a build tool knows, or a file that Git ignores;
+- when the file takes it and also defines something with that name;
+- when no import has to say it: a script with no `import` nor `export`, a `.d.ts`, what a module leaves in `window`, `globalThis` or `global`, and what
+  the settings of what runs it name with its file (`handler: src/user.load`);
+- when a `package.json` asks for a tool that imports by itself (Nuxt, `unplugin-auto-import`, `unplugin-vue-components`): who calls it, or writes it as a tag.
 
 #### What an import names { #what-an-import-names }
 
@@ -525,9 +549,9 @@ imports mean something else are read again.
 
 | What it is | How it is stored | What is followed |
 |---|---|---|
-| A file of the project | `file:REPOSITORY:PATH` | In Python, first the folder where the package of who imports starts; then, from there upwards, in each folder what its `pyproject.toml` declares (`pythonpath` of pytest, `package-dir` and `packages.find.where` of setuptools) and the folder itself; and then the only package with `__init__.py` that has that name. In JavaScript and TypeScript, the relative path with its extensions, the `main` of the `package.json` of a folder or its `index`; `paths`, `baseUrl` and `extends` of the nearest `tsconfig.json` or `jsconfig.json`; and what each `package.json` of the repository exports, from `dist/` to its source. Of several with one name, the code goes before a `.vue`, and that before a `.json`. With no `paths`, `@/` and `~/` are `src/` or the folder of `package.json`, if only one of them has the file. Also `import()`, `require()` and `import_module()` with a fixed text, and the script of `.vue`, `.svelte` and `.astro`. Then the other repositories of the workspace |
+| A file of the project | `file:REPOSITORY:PATH` | In Python, first the folder where the package of who imports starts; then, from there upwards, in each folder what its `pyproject.toml` declares (`pythonpath` of pytest, `package-dir` and `packages.find.where` of setuptools) and the folder itself; and then the only package with `__init__.py` that has that name. In JavaScript and TypeScript, the relative path with its extensions, the `main` of the `package.json` of a folder or its `index`; `paths`, `baseUrl` and `extends` of the nearest `tsconfig.json` or `jsconfig.json`; and what each `package.json` of the repository exports, from `dist/` (or `dist/esm/`) to its source: if that is not found, it could be the `index` of `src/`. Of several with one name, the code goes before a `.vue`, and that before a `.json`. With no `paths`, `@/` and `~/` are `src/` or the folder of `package.json`, if only one of them has the file. Also `import()`, `require()` and `import_module()` with a fixed text, and the script of `.vue`, `.svelte` and `.astro`. Then the other repositories of the workspace |
 | A library | `external:py:NAME`, `external:js:NAME` | The language has it, or `pyproject.toml`, a `requirements.txt` or a `package.json` asks for it with that name; or no folder where it would be looked for has one, and all the repositories of the workspace are here |
-| Not known | `unresolved:REPOSITORY:PATH` | The file is not in the index, there are two that it could be (`x.ts` and `x.js`, or a package in a near folder and in one that is declared above), or part of the name is put together while it runs, as in `import.meta.glob`. In Python also a module that is found only if the program starts in its folder: one inside of the package of who imports, or one with the name of a library in a folder that nobody declares and has no `manage.py`. Those that it could be are linked as `could-import`, with the evidence `unknown`, and they count for the risk |
+| Not known | `unresolved:REPOSITORY:PATH` | The file is not in the index, there are two that it could be (`x.ts` and `x.js`, or a package in a near folder and in one that is declared above), or part of the name is put together while it runs, as in `import.meta.glob` and `require.context`. In Python also a module that is found only if the program starts in its folder: one inside of the package of who imports, or one with the name of a library in a folder that nobody declares and has no `manage.py`. Those that it could be are linked as `could-import`, with the evidence `unknown`, and they count for the risk |
 
 Not followed: other names that only the settings of a build tool give (Vite, webpack), `imports` of `package.json`,
 settings that a library has (`extends` of a package), folders added with `sys.path` or `PYTHONPATH`,
@@ -561,19 +585,33 @@ does not have; an entity that the memory or a decision has as proposed, inferred
 atipspec impact ID [--root DIR] [--depth D] [--direction in|out|both] [--limit N] [--relation TYPE] [--history] [--json]
 ```
 
-Start with incoming edges to identify affected consumers. `ID` is a node ID or a plain path,
-relative to the current folder or to the workspace (with several repositories, also to one of
-them when no other has that file); an ambiguous path lists the candidates. `graph` takes the same.
+Start with incoming edges to identify affected consumers. `ID` is a node ID or the plain path of a file or of
+a folder, relative to the current folder or to the workspace (with several repositories, also to one of
+them when no other has it); an ambiguous path lists the candidates. `graph` takes the same.
 The answer, at most 1500 characters, lists what the file defines, the files that use it with the
 names they use, and its tests (`by name` when only the test file's name links them). Besides the
-graph's links, a file that writes a name the file defines is listed `by name`, last unless it imports
-the file. Methods are listed only where the graph links them: use `search Class.name`. For a file with no names that the map
+graph's links, it lists who takes by an import a name the file defines or, when it is no JavaScript or TypeScript
+module, who writes it, `by name` and last unless it imports the file. Methods are listed only where the graph links them: use `search Class.name`. For a file with no names that the map
 reads (`.html`, `.css`), what writes the name of the file is listed, also `by name`. `--depth`
 goes on from linked and importing files, and past the first step follows the graph's links only. A file that was deleted
 is still told with who imports it. When no use is found it says why if it was not looked for: what is not in the index, a document, or a
 program in a language whose imports are not read. `--json` gives the graph record plus `start`, `path`,
 `symbols`, `users`, `could_use`, `not_looked_for` (that reason, or null), `tests` and, for a symbol the file no longer has, `missing_symbol`. With
 `--direction out` it prints the graph record. The limits of `search` apply.
+
+**Of a folder** (`atipspec impact src/prices/`, or `.`) it says who uses it from outside, and not what is used inside:
+
+- each file from outside, with the files of the folder that it uses, also when it takes them from another file outside that hands them on
+  (an `index.ts`, an `__init__.py`). Only imports and links count, and never a name alone;
+- the tests that import something of it, also those that are in it, and then those that get to it `through other files`;
+- the criteria whose `Code:` or `Test:` names a file of it;
+- what was decided about it: what is linked to it, to something in it or to a folder that it is in; what names it by its path; and what
+  `affects` one of those specifications. It says when no yes of a person is on record.
+
+The specifications and the decisions are read up to 100 of each, and the rest is counted. The folder of a registered repository is the
+whole repository, and who uses it are the others. In `--json` a folder also has `inside` (how many files it has), `tests_through`,
+`criteria`, `decisions` (`title`, `path` and `agreed`), `criteria_more`, `decisions_more` and, in each user, `of`: the file that it uses. There
+`not_looked_for` can come with users, when a part of the folder is in a language whose imports are not read.
 
 ### `atipspec approve`
 

@@ -14,7 +14,7 @@ from unittest.mock import Mock, patch
 
 from atipspec.cli import main
 from atipspec.errors import AtipSpecError
-from atipspec.harness import graph, mcp
+from atipspec.harness import graph, mcp, render
 from atipspec.harness.extract import openapi_document
 from atipspec.harness.hooks import handle_hook
 from atipspec.harness.store import connect, put, transaction
@@ -256,6 +256,16 @@ class EveryUse(Outside, Fixture):
         self.assertEqual(self.users("registered")["pkg/core.py"]["line"], 13)
         self.assertEqual(self.users("deco")["pkg/core.py"]["line"], 20)
 
+    def test_a_module_that_another_hands_on_is_all_of_it(self):
+        self.write("pkg/__init__.py")
+        self.write("pkg/core.py", "def helper():\n    return 1\n")
+        self.write("middle.py", "from pkg import core\n")
+        self.write("z_user.py", "from middle import core\n\nhold(core.helper)\n")
+        self.write("a_word.py", "helper = 1\n")
+        self.write("a_mention.py", "x.helper\n")
+        (hit,) = [hit for hit in json.loads(self.run_cli("search", "helper", "--json")) if "used_by" in hit]
+        self.assertEqual([user["path"] for user in hit["used_by"]], ["z_user.py", "a_mention.py", "a_word.py"])  # who gets to it by its imports goes first
+
     def test_a_star_reexport_and_a_submodule_named_from_its_package_are_followed(self):
         self.write("pkg/__init__.py", "from .core import *\n")
         self.write("pkg/core.py", "def helper():\n    return 1\n")
@@ -267,7 +277,7 @@ class EveryUse(Outside, Fixture):
     def test_a_javascript_require_that_takes_names_is_a_use(self):
         self.write("lib.js", "export function greet() {}\n")
         self.write("app.js", "const {greet} = require('./lib')\ngreet()\n")
-        self.assertEqual((self.users("greet")["app.js"]["line"], self.users("greet")["app.js"]["by"]), (2, "name"))
+        self.assertEqual((self.users("greet")["app.js"]["line"], self.users("greet")["app.js"]["by"]), (2, "link"))
 
     def test_importers_come_first_and_another_binding_of_the_name_is_not_mixed_in(self):
         self.write("z/core.py", "def helper():\n    return 1\n")
@@ -535,7 +545,7 @@ class EveryUse(Outside, Fixture):
             "words.js": "require('./core');\n" + fill("import ") + " run\n",
             "taken.js": "require('./core');\n" + fill("const {") + " run\n",
             "comments.js": "require('./core');\nrun; " + fill("/* ") + "\n",
-            "decls.js": "".join(f"function f{n}() {{}}\n" for n in range(30_000)) + "run\n",
+            "decls.js": "require('./core');" + "".join(f"function f{n}() {{}}\n" for n in range(30_000)) + "run\n",
             "blank.js": "".join(f"{' ' * n}function g{n}() {{\n" for n in range(600)) + "\n" * 500_000,
             "api.json": json.dumps({"openapi": "3.1.0", "info": {"title": "a", "version": "1"}, "paths": {
                 f"/r{n}": {"get": {"responses": {}}} for n in range(12_000)}}),
@@ -589,6 +599,427 @@ class EveryUse(Outside, Fixture):
         self.assertEqual(len(hits), 60)
         self.assertLessEqual(sum(len(h["used_by"]) for h in hits), mcp.MOST)
         self.assertEqual({len(h["used_by"]) + h.get("used_by_more", 0) for h in hits}, {1})
+
+
+CARD = "export function Card({ front }) {\n  return <button>{front}</button>\n}\n"
+
+
+class OnlyWhoTakesIt(Outside, Fixture):
+    maxDiff = None
+
+    """In JavaScript and TypeScript nobody uses what a module defines without an import that says so: a word is no use of it."""
+
+    run_cli = CodeMap.run_cli
+
+    def files(self, **said):
+        """``said``: {name of the file, with __ for / and its extension after _: its text}"""
+        for name, text in said.items():
+            self.write(name.replace("__", "/").rpartition("_")[0] + "." + name.rpartition("_")[2], text)
+
+    def users(self, name, path):
+        """{file: (line, how it is known)} of one definition."""
+        (hit,) = [hit for hit in json.loads(self.run_cli("search", name, "--json", "--limit", "100")) if "used_by" in hit and hit["path"] == path]
+        return {user["path"]: (user["line"], user["by"]) for user in hit["used_by"]}
+
+    def touched(self, path):
+        return {user["path"]: user["by"] for user in json.loads(self.run_cli("impact", path, "--json"))["users"]}
+
+    def test_a_word_is_not_a_use(self):
+        self.files(ui__Card_tsx=CARD, ui__List_tsx='import { Card } from "./Card"\n\nexport const List = () => <Card front="a" />\n',
+                   other__Card_tsx=CARD, other__Use_tsx='import { Card } from "./Card"\n\nexport const Use = () => <Card front="b" />\n',
+                   lib_tsx='import { Card, Progress } from "@mantine/core"\n\nexport const Week = () => <Card.Section><Card /></Card.Section>\n',
+                   own_tsx='import { List } from "./ui/List"\n\nconst Card = () => <List />\nexport const Own = () => <Card />\n',
+                   text_tsx='export const title = "Card (3)"\nexport const Title = () => <h2>Card</h2>\n', typed_ts="/**\n * What a Card shows.\n */\nexport interface Shown { Card: string }\n",
+                   words_json='{"Card": "Tarjeta"}\n', page_css=".Card { color: red }\n", server_py="class Card:\n    pass\n\n\nCard()\n", page_html="<p>Card</p>\n")
+        for path, user in (("ui/Card.tsx", "ui/List.tsx"), ("other/Card.tsx", "other/Use.tsx")):
+            self.assertEqual(self.users("Card", path), {user: (3, "link")})
+            self.assertEqual(self.touched(path), {user: "link"})
+        text = self.run_cli("impact", "ui/Card.tsx")
+        self.assertIn("Used by (1 files, 0 only by name):\n  ui/List.tsx:1", text)
+
+    def test_what_goes_through_another_file_is_followed_to_who_takes_it(self):
+        self.files(ui__Card_tsx=CARD + "export function Lid() {}\nexport default Lid\n", ui__index_ts='export * from "./Card"\nexport { default as Cover } from "./Card"\nexport { Card as Tile } from "./Card"\nexport const other = 1\n',
+                   ui__again_ts='import { Card as Inner } from "./Card"\nimport * as all from "./Card"\nexport { Inner as Box, all as boxes }\n',
+                   a_tsx='import { Card } from "./ui"\n\nexport const A = () => <Card />\n', b_tsx='import {\n  other,\n  Tile as Own,\n} from "./ui"\n\nexport const B = () => <Own />\n',
+                   c_tsx='import { Box } from "./ui/again"\n\nexport const C = () => <Box />\n', d_tsx='import { other } from "./ui"\n\nexport const Card = other\n',
+                   e_tsx='import { Cover } from "./ui"\n\nexport const E = () => <Cover />\n', f_tsx='import { boxes } from "./ui/again"\n\nexport const F = () => <boxes.Card />\n')
+        every = {"a.tsx": (3, "link"), "b.tsx": (6, "link"), "c.tsx": (3, "link"), "f.tsx": (3, "name")}
+        self.assertEqual({path: how for path, how in self.users("Card", "ui/Card.tsx").items() if "ui/" not in path}, every)
+        self.assertEqual({path: how for path, how in self.users("Lid", "ui/Card.tsx").items() if "ui/" not in path}, {"e.tsx": (3, "link")})
+        self.assertEqual({path: how for path, how in self.touched("ui/Card.tsx").items() if "ui/" not in path}, {**{path: how for path, (_, how) in every.items()}, "e.tsx": "link"})
+
+    def test_every_way_to_take_it_is_one(self):
+        ways = {
+            "import { run } from './core'\nrun()": "link", "import { type Shape, run as go } from './core'\ngo()": "link", "import def, { run } from './core.js'\nrun()": "link",
+            "import type { run } from './core'\nlet a: typeof run": "link", "import { type run } from './core'\nlet a: typeof run": "link", "export { run } from './core'": "link", "export { run as other } from './core'": "link",
+            "const { run } = require('./core')\nrun()": "link", "const { run: go } = require('./core')\ngo()": "link", "const { run } = await import('./core')\nrun()": "link",
+            "const go = require('./core').run\ngo()": "name", "import * as core from './core'\ncore.run()": "link", "const core = require('./core')\ncore.run()": "link",
+            "import * as core from './core'\nhand(core.run)": "name", "import('./core').then(({ run }) => run())": "name", "import {run}from'./core'\nrun()": "name",
+            "import type * as core from './core'\nlet a: typeof core.run": "name", "import type * as core from './core'\nconst { run } = proxy<typeof core>()": "name", "import type core = require('./core')\ncore.run()": "link",
+            "import type { Shape } from './core'\nconst Late = lazy(() => import('./core').then((m) => ({ default: m.run })))": "name", "import { Shape } from './core'\nrequire('./core').run()": "name",
+            "import { Shape } from './core'\nlet m\nm = await import('./core')\nm.run()": "name", "await vi.importActual('./core').run": "name", "function go(way: import('./core').run) {}": "name",
+            "export * from './core'": None, "import { Shape } from './core'\nconst run = 1": None, "import './core'": None, "import { run } from 'library'\nrun()": None, "run()": None, "x.run()": None,
+        }
+        self.write("core.ts", "export function run() {}\nexport interface Shape {}\n")
+        for number, text in enumerate(ways):
+            self.write(f"way{number:02}.ts", text + "\n")
+        found = self.users("run", "core.ts")
+        self.assertEqual({text: found.get(f"way{number:02}.ts", (0, None))[1] for number, text in enumerate(ways)}, ways)
+
+    def test_every_way_to_hand_it_on_is_one(self):
+        ways = {"export function run() {}": "{ run }", "export const run = () => 1": "{ run }", "const run = () => 1\nexport { run }": "{ run }", "const run = () => 1\nexport { run as go }": "{ go }",
+                "export default function run() {}": "any", "function run() {}\nexport default run": "any", "const run = () => 1\nexport default memo(run)": "any", "class run {}\nexport = run": "any",
+                "const run = () => 1\nexport { run as default }": "any", "function run() {}\nmodule.exports = { run }": "{ run }", "function run() {}\nexports.run = run": "{ run }"}
+        for number, (text, name) in enumerate(ways.items()):
+            self.write(f"{number:02}/core.ts", text + "\n")
+            self.write(f"{number:02}/relay.ts", "export { default } from './core'\n" if name == "any" else "export * from './core'\n")
+            for where in ("core", "relay"):
+                self.write(f"{number:02}/{where}_user.ts", f"import {name} from './{where}'\n\nhold({name.strip('{ }')})\n")
+        for number, text in enumerate(ways):
+            with self.subTest(text):
+                found = self.users("run", f"{number:02}/core.ts")
+                self.assertEqual({path: how for path, how in found.items() if "user" in path}, {f"{number:02}/{where}_user.ts": (3, "link") for where in ("core", "relay")})
+
+    def test_it_is_followed_however_many_files_hand_it_on(self):
+        """As in a folder of hooks, types or parts, where an index.ts hands on the one of each folder. None of them writes the name."""
+        one, of_common = "export const useAuth = () => 1\n", "const useAuth = () => 1\nmodule.exports = { useAuth }\n"
+        ways = {
+            "two": (one, {"hooks/index.ts": "export * from './it'\n", "index.ts": "export * from './hooks'\n"}, "import { useAuth } from '.'\n\nuseAuth()\n"),
+            "three": (one, {"hooks/index.ts": "export * from './it'\n", "all/index.ts": "export * from '../hooks'\n", "index.ts": "export * from './all'\n"}, "import { useAuth } from '.'\n\nuseAuth()\n"),
+            "by its name first": (one, {"hooks/index.ts": "export { useAuth } from './it'\n", "index.ts": "export * from './hooks'\n"}, "import { useAuth } from '.'\n\nuseAuth()\n"),
+            "types": ("export interface useAuth {}\n", {"hooks/index.ts": "export type * from './it'\n", "index.ts": "export type * from './hooks'\n"}, "import type { useAuth } from '.'\n\nlet a: useAuth\n"),
+            "common": (of_common, {"hooks/index.js": "module.exports = require('./it')\n", "index.js": "module.exports = { ...require('./hooks') }\n"}, "const { useAuth } = require('.')\n\nuseAuth()\n"),
+            "common, each with its name": (of_common, {"hooks/index.js": "exports.own = require('./it')\n", "index.js": "module.exports = require('./hooks')\n"}, "const { own } = require('.')\n\nown.useAuth()\n"),
+            "as a whole": (one, {"hooks/index.ts": "export * from './it'\n", "index.ts": "export * as hooks from './hooks'\n"}, "import { hooks } from '.'\n\nhooks.useAuth()\n"),
+        }
+        for folder, (text, relays, user) in ways.items():
+            for name, said in {f"hooks/it.{'js' if folder.startswith('common') else 'ts'}": text, **relays, "user.ts": user}.items():
+                self.write(f"{folder}/{name}", said)
+            with self.subTest(folder):
+                path = f"{folder}/hooks/it.{'js' if folder.startswith('common') else 'ts'}"
+                how = "name" if folder in ("as a whole", "common, each with its name") else "link"
+                self.assertEqual(self.users("useAuth", path).get(f"{folder}/user.ts"), (3, how))
+                self.assertEqual(self.touched(path).get(f"{folder}/user.ts"), how)
+
+    def test_who_imports_what_nobody_knows_is_a_hint(self):
+        """A package that says nothing of its source, a tool that looks in a folder, or a file that Git ignores: it can be from there."""
+        use = "export const Use = () => <Card front='a' />\n"
+        self.files(ui__src__index_ts="export * from './parts/card'\n", ui__src__parts__card_tsx=CARD, a_tsx="import { Card } from '@own/ui'\n\n" + use, b_tsx="import { Card } from './made/parts'\n\n" + use,
+                   c_tsx="import { Card } from 'parts'\n\n" + use, d_tsx="import * as ui from '@own/ui'\n\nexport const Use = () => <ui.Card front='a' />\n", e_tsx="import { Card } from 'library'\n\n" + use,
+                   f_tsx="import { Lid } from '@own/ui'\n\nexport const title = 'Card'\n")
+        self.write("ui/package.json", '{"name": "@own/ui", "module": "./dist/ui.js"}\n')
+        hints = dict.fromkeys(("a.tsx", "b.tsx", "c.tsx", "d.tsx"), (3, "name"))
+        self.assertEqual({path: how for path, how in self.users("Card", "ui/src/parts/card.tsx").items() if "ui/" not in path}, hints)
+        self.assertEqual({path: how for path, how in self.touched("ui/src/parts/card.tsx").items() if "ui/" not in path}, dict.fromkeys(hints, "name"))
+        self.assertIn("Used by: not known\nCould use it, by what they import:\n  a.tsx:1", self.run_cli("impact", "ui/src/index.ts"))
+        self.assertIn("  a.tsx:1", self.run_cli("impact", "ui/src/"))
+        self.write("package.json", '{"dependencies": {"parts": "1"}}\n')  # then it is a library for sure
+        self.assertNotIn("c.tsx", self.users("Card", "ui/src/parts/card.tsx"))
+
+    def test_a_default_made_of_it_is_a_hint_for_who_takes_it_by_its_name(self):
+        ways = ("function Card() {}\nexport default connect(\n  state,\n  null,\n)(Card)\n", "function Card() {}\nexport default memo(\n  Card,\n  (a, b) => a === b,\n)\n",
+                "function Card() {}\nconst Connected = connect(null)(Card)\nexport default Connected\n", "export default observer(\n  function Card() {\n    return null\n  },\n)\n", "class Card {}\nexport default on\n  ? track(Card)\n  : Card\n")
+        for number, text in enumerate(ways):
+            self.write(f"{number}/card.tsx", "import { connect, memo, observer } from 'library'\n\n" + text)
+            self.write(f"{number}/user.tsx", "import Card from './card'\n\nhold(<Card />)\n")
+            self.write(f"{number}/other.tsx", "import Thing from './card'\n\nexport const title = 'Card'\nhold(Thing)\n")
+            with self.subTest(text):
+                self.assertEqual({path: how for path, how in self.users("Card", f"{number}/card.tsx").items() if "card" not in path}, {f"{number}/user.tsx": (3, "name")})
+        self.files(ui__row_ts="export const Row = () => 1\n", ui__again_ts="import { Row } from './row'\nimport { memo } from 'library'\n\nexport default memo(Row)\n", page_ts="import Row from './ui/again'\n\nRow()\n")
+        self.assertEqual(self.users("Row", "ui/row.ts"), {"ui/again.ts": (4, "link"), "page.ts": (3, "name")})
+
+    def test_what_is_handed_on_inside_of_something_is_a_hint(self):
+        load = "const load = (id: number) => {\n  return id\n}\n"
+        ways = {load + "export const api = {\n  load,\n}\n": "import { api } from './core'\n\napi.load(1)\n", load + "export const api = { read: load, load }\n": "import { api } from './core'\n\nconst { load } = api\n",
+                load + "export default { load }\n": "import api from './core'\n\nhold('x', api.load)\n", load + "export function api() {}\napi.load = load\n": "import { api } from './core'\n\napi.load(1)\n",
+                "export function useApi() {\n" + load + "  return { load }\n}\n": "import { useApi } from './core'\n\nconst { load } = useApi()\n"}
+        for number, (text, user) in enumerate(ways.items()):
+            self.write(f"{number}/core.ts", text)
+            self.write(f"{number}/index.ts", "export * from './core'\n" if "default" not in text else "export { default } from './core'\n")
+            self.write(f"{number}/user.ts", user)
+            self.write(f"{number}/far.ts", user.replace("./core", "."))
+            self.write(f"{number}/other.ts", user.replace("./core", "library"))
+            with self.subTest(text):
+                self.assertEqual({path: how for path, how in self.users("load", f"{number}/core.ts").items() if "core" not in path}, dict.fromkeys((f"{number}/user.ts", f"{number}/far.ts"), (3, "name")))
+        self.files(ui__row_ts="export const Row = () => 1\n", ui__index_ts="import { Row } from './row'\nimport { Menu } from './menu'\n\nexport const UI = {\n  Row,\n}\nMenu.Row = Row\nexport { Menu }\n", ui__menu_ts="export function Menu() {}\n",
+                   a_ts="import { UI } from './ui'\n\nhold(UI.Row)\n", b_ts="import { Menu } from './ui'\n\nhold(Menu.Row)\n", c_ts="import { Menu } from './ui/menu'\n\nhold(Menu.Row)\n")
+        self.assertEqual(self.users("Row", "ui/row.ts"), {"ui/index.ts": (5, "link"), "a.ts": (3, "name"), "b.ts": (3, "name")})
+
+    def test_who_takes_a_whole_file_and_does_not_say_what_of_it_could_use_it(self):
+        self.files(pages__user_page_ts="export default function UserPage() {}\n", routes_ts="import './pages/user_page'\nexport const routes = [\n  { page: lazy(() => import('./pages/user_page')) },\n]\n")
+        self.assertIn("  used by: not known\n  Could use it, by what they import:\n    routes.ts:1  (pages/user_page.ts)", self.run_cli("search", "UserPage"))
+        self.write("routes.ts", "import './pages/user_page'\n")
+        self.assertIn("  used by: no import takes it", self.run_cli("search", "UserPage"))
+        for say in ("require.context('./pages', true, /\\.ts$/)", "import.meta.glob('./pages/*.ts')"):
+            self.write("routes.ts", f"export const routes = {say}\n")
+            self.assertIn("Used by: not known\nCould use it, by what they import:\n  routes.ts:1", self.run_cli("impact", "pages/user_page.ts"))
+
+    def test_what_is_used_with_no_import_is_a_hint(self):
+        self.files(src__user_ts="import { db } from './db'\n\nexport const load = () => db()\n", src__db_ts="export const db = () => 1\n", words_yml="load: user.loads\nuser: load\nother: db.load\n")
+        self.assertEqual(self.users("load", "src/user.ts"), {})
+        self.write("serverless.yml", "functions:\n  load:\n    handler: src/user.load\n")
+        self.assertEqual(self.users("load", "src/user.ts"), {"serverless.yml": (3, "name")})
+        self.assertEqual(self.touched("src/user.ts"), {"serverless.yml": "name"})
+        self.files(test__setup_js="import { draw } from 'library'\n\nfunction drawPage(it) {\n  return draw(it)\n}\n\nglobal.drawPage = drawPage\n", test__page_test_js="import { page } from './page'\n\ndrawPage(page)\n",
+                   menu_js="import { draw } from 'library'\n\nfunction openMenu() {\n  draw()\n}\nfunction closeMenu() {}\nObject.assign(window, { openMenu })\n", page_html='<a onclick="openMenu(); closeMenu()">a</a>\n')
+        self.assertEqual(self.users("drawPage", "test/setup.js"), {"test/setup.js": (7, "name"), "test/page_test.js": (3, "name")})
+        self.assertEqual(self.users("openMenu", "menu.js"), {"menu.js": (7, "name"), "page.html": (1, "name")})
+        self.assertEqual(self.users("closeMenu", "menu.js"), {})
+
+    def test_what_a_module_does_not_hand_on_is_only_its_own(self):
+        self.files(core_ts="function inner() {}\nexport function outer() {\n  return inner()\n}\n", use_ts="import { outer } from './core'\n\nconst inner = outer()\nhold(inner)\n")
+        self.assertEqual(self.users("inner", "core.ts"), {"core.ts": (3, "link")})
+
+    def test_who_also_defines_one_of_that_name_is_in_doubt(self):
+        self.files(core_ts="export function run() {}\n", use_ts="import { run } from './core'\n\nexport function go() {\n  const run = 1\n  return run\n}\nrun()\n")
+        self.assertEqual(self.users("run", "core.ts"), {"use.ts": (4, "name")})
+
+    def test_nobody_imports_it_is_said_as_that(self):
+        self.files(core_ts="import './a.css'\nexport function run() {}\n", words_ts="export const text = 'run'\n")
+        self.assertIn("  used by: no import takes it", self.run_cli("search", "run"))
+        self.assertIn("Used by: no file imports it", self.run_cli("impact", "core.ts"))
+        self.write("page.html", '<script type="module" src="/core.ts"></script>\n')
+        self.assertEqual(self.touched("core.ts"), {"page.html": "name"})  # who loads it writes the name of the file
+        self.write("2026-01 a.css", "a { color: red }\n")
+        self.write("page.html", '<link rel="stylesheet" href="2026-01 a.css">\n')
+        self.assertEqual(self.touched("2026-01 a.css"), {"page.html": "name"})
+
+    def test_what_is_of_the_page_is_used_by_its_name(self):
+        """A script that is no module, what a module leaves in the page, and what a .d.ts says that there is."""
+        self.files(old_js="function save() {}\n", mod_js="import './x.js'\nfunction send() {}\nfunction hide() {}\nwindow.send = send\n", x_js="", all_d_ts="", page_html='<a onclick="save(); send(); hide()">a</a>\n')
+        self.write("all.d.ts", "export {}\ndeclare global {\n  interface Price {}\n}\n")
+        self.write("use.ts", "import './x.js'\n\nlet price: Price\n")
+        self.assertEqual(self.users("save", "old.js"), {"page.html": (1, "name")})
+        self.assertEqual(self.users("send", "mod.js"), {"mod.js": (4, "name"), "page.html": (1, "name")})
+        self.assertEqual(self.users("hide", "mod.js"), {})
+        self.assertEqual(self.users("Price", "all.d.ts"), {"use.ts": (3, "name")})
+        self.write("drawn.d.ts", "declare module 'drawn' {\n  export interface Line {}\n}\n")
+        self.write("draws.ts", "import type { Line } from 'drawn'\n\nlet line: Line\n")
+        self.assertEqual(self.users("Line", "drawn.d.ts"), {"draws.ts": (3, "name")})
+        self.assertEqual(self.touched("mod.js"), {"page.html": "name"})
+
+    def test_where_a_tool_imports_by_itself_its_name_is_a_hint(self):
+        self.files(composables__useCart_ts="export function useCart() {}\n", composables__useCart_test_ts="import { useCart } from './useCart'\n\nuseCart()\n", components__Lid_vue="<template><b>lid</b></template>\n",
+                   pages__index_vue="<script setup>\nconst cart = useCart()\n</script>\n<template><Lid :cart='cart' /></template>\n", pages__other_vue="<script setup>\nimport { useCart } from 'library'\nconst cart = useCart()\n</script>\n",
+                   text_ts="export const text = 'useCart and Lid'\n")
+        test = {"composables/useCart_test.ts": (3, "link")}
+        self.assertEqual(self.users("useCart", "composables/useCart.ts"), test)
+        self.write("package.json", '{"devDependencies": {"nuxt": "^3.0.0"}}\n')
+        self.assertEqual(self.users("useCart", "composables/useCart.ts"), {**test, "pages/index.vue": (2, "name")})
+        self.assertEqual(self.touched("components/Lid.vue"), {"pages/index.vue": "name"})
+
+    def test_python_is_as_it_was(self):
+        self.files(core_py="def run():\n    return 1\n", use_py="def go(x):\n    return x.run\n", use_js="run()\n")
+        self.assertEqual(self.users("run", "core.py"), {"use.js": (1, "name"), "use.py": (2, "name")})
+        self.write("perhaps.py", "try:\n    from library import run\nexcept ImportError:\n    def run():\n        return 2\n\nhold(run)\n")
+        self.write("other.py", "def run():\n    return 3\n\n\nhold(run)\n")
+        self.assertEqual(self.users("run", "core.py"), {"perhaps.py": (7, "name"), "use.js": (1, "name"), "use.py": (2, "name")})
+
+
+PAGE = "# Prices\n\n## Requirements\n\n### REQ-001: The price\n\n- AC-001: given a box, it has a price\n  - Code: `app/prices/vat.py::rate`\n- AC-002: given no box, nothing is paid\n"
+
+
+class AWholeFolder(Outside, Fixture):
+    """Who uses a folder from outside, with the tests that get to it, its criteria and what was decided about it. Nothing of what is inside."""
+
+    run_cli = CodeMap.run_cli
+
+    def project(self):
+        self.write("app/__init__.py")
+        self.write("app/prices/__init__.py")
+        self.write("app/prices/vat.py", "def rate():\n    return 21\n")
+        self.write("app/prices/total.py", "from app.prices.vat import rate\n\n\ndef total():\n    return rate()\n")
+        self.write("app/prices/inner/deep.py", "def deep():\n    return 1\n")
+        self.write("app/shop.py", "from app.prices.total import total\nfrom app.prices.inner.deep import deep\n\n\ndef shop():\n    return total() + deep()\n")
+        self.write("app/words.py", "# of app/prices/\nrate = total = deep = 'app/prices/vat.py'\n")
+        self.write("tests/test_vat.py", "from app.prices.vat import rate\n\n\ndef test_rate():\n    rate()\n")
+        self.write("tests/test_shop.py", "from app.shop import shop\n\n\ndef test_shop():\n    shop()\n")
+
+    def impact(self, path, *argv):
+        return json.loads(self.run_cli("impact", path, "--json", *argv))
+
+    def test_what_it_says(self):
+        self.project()
+        self.write(".atipspec/specs/prices.md", PAGE)
+        text = self.run_cli("impact", "app/prices/")
+        self.assertEqual(text, "app/prices/  (4 files)\nCriteria in .atipspec/specs/prices.md: AC-001\nUsed from outside by (1 files):\n  app/shop.py:1  total.py, inner/deep.py\n"
+                               "Tests (2):\n  tests/test_vat.py\n  tests/test_shop.py  (through other files)\n")
+        data = self.impact("app/prices/")
+        self.assertEqual((data["start"], data["path"], data["inside"], data["tests"], data["tests_through"]),
+                         ("dir:root:app/prices", "app/prices/", 4, [{"path": "tests/test_vat.py", "by": "link"}], ["tests/test_shop.py"]))
+        self.assertEqual({(user["path"], user["by"], user["of"]) for user in data["users"]},
+                         {("app/shop.py", "link", "app/prices/total.py"), ("app/shop.py", "link", "app/prices/inner/deep.py"), ("tests/test_vat.py", "link", "app/prices/vat.py")})
+        self.assertLessEqual({"nodes", "edges", "unresolved", "cycles", "truncated", "depth", "users", "could_use", "not_looked_for", "symbols"}, set(data))
+        self.assertEqual(mcp.call(self.root, "graph", {"start": "app/prices/", "direction": "in"}), data)
+        self.assertEqual(self.run_cli("impact", "app/prices/inner").split("\n")[1:3], ["Used from outside by (1 files):", "  app/shop.py:2  deep.py"])
+        self.write("app/prices/inner/back.py", "from app.shop import shop\n\n\ndef back():\n    return shop()\n")
+        self.assertEqual({user["path"] for user in self.impact("app/prices/inner", "--depth", "2")["users"]}, {"app/shop.py", "tests/test_shop.py"})  # and not back.py
+
+    def test_the_ways_to_name_it(self):
+        self.project()
+        said = self.run_cli("impact", "app/prices/")
+        for path in ("app/prices", "./app/prices/", "dir:root:app/prices", str(self.root / "app/prices")):
+            self.assertEqual(self.run_cli("impact", path), said)
+        for cwd, path in (("app", "prices/"), ("app/prices", "."), ("tests", "../app/prices"), ("tests", "app/prices/")):
+            self.assertEqual(self.run_cli("impact", path, cwd=self.root / cwd), said)
+        self.write("app/prices.py", "x = 1\n")
+        self.assertEqual(self.impact("app/prices.py")["start"], "file:root:app/prices.py")
+        self.assertIn("  (", self.run_cli("impact", ".").split("\n")[0])
+        self.assertIn("not in the index", self.run_cli("impact", "app/nothing/"))
+        self.assertEqual(self.impact("app/shop.py/")["start"], "file:root:app/shop.py")
+
+    def test_who_takes_it_from_a_file_outside_that_hands_it_on_uses_it(self):
+        self.write("web/parts/button/button.tsx", "export function Button() {}\nexport interface Props {}\n")
+        self.write("web/parts/button/index.ts", "export * from './button'\n")
+        self.write("web/parts/index.ts", "export * from './button'\nexport * from './row'\n")
+        self.write("web/parts/row.tsx", "export function Row() {}\n")
+        self.write("web/index.ts", "export * from './parts'\nexport * as parts from './parts'\n")
+        for name, text in {"a": "import { Button } from './parts'\n", "b": "import {\n  Row,\n  Button,\n} from '.'\n", "c": "import { Row } from './parts'\n", "d": "import { parts } from '.'\n\nhold(parts.Button)\n", "a.test": "import { Props } from './parts'\n"}.items():
+            self.write(f"web/{name}.ts", text)
+        text = self.run_cli("impact", "web/parts/button/")
+        self.assertEqual(text, "web/parts/button/  (2 files)\nUsed from outside by (4 files):\n  web/a.ts:1  button.tsx\n  web/b.ts:4  button.tsx\n  web/parts/index.ts:1  index.ts\n  web/d.ts:1  button.tsx  (by name)\n"
+                               "Tests (1):\n  web/a.test.ts\n")
+        self.assertEqual({(user["path"], user["of"]) for user in self.impact("web/parts/")["users"]} - {("web/index.ts", "web/parts/index.ts")},
+                         {(f"web/{name}.ts", f"web/parts/{of}.tsx") for name, of in (("a", "button/button"), ("b", "row"), ("b", "button/button"), ("c", "row"), ("d", "button/button"), ("a.test", "button/button"))} | {(f"web/{name}.ts", "web/parts/index.ts") for name in ("a", "c", "a.test")})
+        self.project()
+        self.write("app/__init__.py", "from app.prices.total import total, ROUND\n")
+        self.write("app/menu.py", "from app.prices.vat import rate\n")  # what it takes is for itself
+        self.write("main.py", "from app import total\n\ntotal()\n")
+        self.write("other.py", "from app.menu import rate\n")
+        self.write("round.py", "from app import ROUND\n")
+        self.write("whole.py", "import app\n\napp.total()\n")
+        self.write("nothing.py", "import app\n\napp.shop()\n")
+        self.assertEqual({user["path"] for user in self.impact("app/prices/")["users"]}, {"app/__init__.py", "app/menu.py", "app/shop.py", "main.py", "round.py", "whole.py", "tests/test_vat.py"})
+
+    def test_each_repository_has_its_folders(self):
+        for name in ("api", "web"):
+            self.write(f"{name}/shared/__init__.py")
+            self.write(f"{name}/shared/util.py", "def helper():\n    return 1\n")
+            self.register(name)
+        self.write("api/only/__init__.py")
+        self.write("api/only/thing.py", "def thing():\n    return 1\n")
+        self.write("web/main.py", "from only.thing import thing\nfrom shared.util import helper\n\nthing(helper())\n")
+        text = self.run_cli("impact", "shared/", code=1)
+        self.assertIn("atipspec impact dir:api:shared", text)
+        self.assertIn("atipspec impact dir:web:shared", text)
+        self.assertIn("  web/main.py:2  util.py", self.run_cli("impact", "web/shared/"))
+        self.assertIn("Used from outside by: no file outside of it imports it", self.run_cli("impact", "api/shared/"))
+        for path in ("api/only/", "only/", "api/"):  # the last one is the whole repository
+            self.assertEqual({user["path"] for user in self.impact(path)["users"]}, {"web/main.py"}, path)
+
+    def test_one_that_is_gone_is_told_with_who_still_imports_it(self):
+        self.project()
+        self.run_cli("index")
+        for path in sorted((self.root / "app/prices").rglob("*.py")):
+            path.unlink()
+        self.write("main.py", "from app.prices import total\n\ntotal.total()\n")
+        text = self.run_cli("impact", "app/prices/")
+        self.assertIn("app/prices/: not in the index", text)
+        self.assertIn("  app/shop.py:1", text)
+        self.assertIn("  main.py:1", text)
+
+    def test_what_cannot_be_known_is_said(self):
+        self.write("svc/main.go", "package main\n")
+        self.assertIn("Used from outside by: not known, as the imports of .go files are not read", self.run_cli("impact", "svc/"))
+        self.write("svc/tool.py", "def tool():\n    return 1\n")
+        self.write("use.py", "from svc.tool import tool\n")
+        text = self.run_cli("impact", "svc/")
+        self.assertIn("  use.py:1  tool.py", text)
+        self.assertIn("There can be more users: the imports of .go files are not read", text)
+        self.write("docs/a.md", "# A\n")
+        self.assertIn("Used from outside by: nothing is linked to it. Who names a document is not looked for", self.run_cli("impact", "docs/"))
+        self.write("words/es.ts", "export const yes = 'sí'\n")
+        self.write("words/pt.ts", "export const yes = 'sim'\n")
+        self.write("page.ts", "export const said = (lang: string) => import(`./words/${lang}.ts`)\n")
+        text = self.run_cli("impact", "words/")
+        self.assertIn("Used from outside by: not known\nCould use it, by what they import:\n  page.ts:1  (words/*)", text)
+        self.write("any.ts", "export const any = (name: string) => import(name)\n")
+        self.write("alone/a.py", "x = 1\n")
+        self.write("alone/README.md", "# Alone\n")
+        self.assertIn("Used from outside by: no file outside of it imports it", self.run_cli("impact", "alone/"))  # no script imports what is in Python
+
+    def test_what_was_decided_about_it(self):
+        self.project()
+        self.entity("no-floats", "constraint", text="Money is never a float", links=[{"type": "affects", "to": "file:root:app/prices/vat.py"}])
+        self.entity("whole-app", "decision", text="One process", links=[{"type": "affects", "to": "dir:root:app"}])
+        self.entity("by-name", "decision", text="What is paid is worked out in `app/prices/total.py`")
+        self.entity("other", "decision", text="Nothing of my-app/prices/ nor of app/prices-old is kept", links=[{"type": "affects", "to": "file:root:app/shop.py"}])
+        self.entity("old", "decision", text="app/prices/ is a service", state="superseded")
+        self.entity("any-word", "decision", text="The app is in two languages")
+        self.write(".atipspec/specs/prices.md", PAGE)
+        self.write(".atipspec/decisions/cents.md", "---\ntitle: In cents\nstatus: accepted\n---\n\n# In cents\n\nSee [it](../../app/prices/total.py), and not ../../my-app/prices/.\n")
+        self.write(".atipspec/decisions/rounding.md", "---\ntitle: Rounded at the end\nstatus: accepted\naffects: [prices]\n---\n\n# Rounded at the end\n")
+        data = self.impact("app/prices/")
+        self.assertEqual([(one["title"], one["agreed"]) for one in data["decisions"]], [("In cents", False), ("What is paid is worked out in `app/prices/total.py`", True), ("Money is never a float", True), ("One process", True), ("Rounded at the end", False)])
+        text = self.run_cli("impact", "app/prices/")
+        self.assertIn("Decided in .atipspec/memory/no-floats.json: Money is never a float\n", text)
+        self.assertIn("Decided in .atipspec/decisions/rounding.md: Rounded at the end  (no yes of a person is on record)\n", text)
+        self.assertEqual({user["path"] for user in data["users"]}, {"app/shop.py", "tests/test_vat.py"})
+        self.assertEqual([Path(one["path"]).stem for one in self.impact("app/")["decisions"]], ["cents", "by-name", "no-floats", "other", "whole-app", "rounding"])
+
+    def test_a_long_answer_is_cut_and_counted(self):
+        self.write("core/__init__.py")
+        self.write("core/it.py", "def it():\n    return 1\n")
+        for n in range(130):
+            self.write(f"callers/module_{n:03}.py", "from core.it import it\n\ndef go():\n    return it()\n")
+            self.write(f".atipspec/specs/page-{n:03}.md", PAGE.replace("app/prices/vat.py::rate", "core/it.py::it"))
+            self.entity(f"rule-{n:03}", "constraint", text="Read core/it.py first")
+        text = self.run_cli("impact", "core/")
+        self.assertLessEqual(len(text), 1500)
+        for more in (r"\+\d+ more specifications\n", r"\+\d+ more decisions\n", r"\+\d+ more: atipspec impact core/ --json"):
+            self.assertRegex(text, more)
+        self.assertIn("Used from outside by (130 files):", text)
+        data = self.impact("core/")
+        self.assertEqual((len(data["users"]), len(data["criteria"]) + data["criteria_more"], len(data["decisions"]) + data["decisions_more"]), (260, 130, 130))
+        cut = mcp.call(self.root, "graph", {"start": "core/", "direction": "in"})
+        self.assertEqual((len(cut["criteria"]), cut["criteria_more"], len(cut["decisions"]), cut["decisions_more"]), (mcp.MOST, 130 - mcp.MOST) * 2)
+
+
+class TheLengthOfAnAnswer(unittest.TestCase):
+    def test_it_is_never_over_its_limit(self):
+        """With no tests, and whatever the length of each path is."""
+        for length in range(8, 60):
+            for holds in ({}, {"inside": 3}):
+                users = [{"path": f"{'x' * length}{n:03}.py", "line": 1, "symbol": "", "uses": "it", "how": "calls", "by": "link", "of": "core/it.py"} for n in range(200)]
+                text = render.impacted({"start": "core", "path": "core/", "nodes": [{"id": "core", "state": "observed"}], "symbols": [], "users": users, "could_use": [], "not_looked_for": None, "tests": [], **holds}, "core/", [])
+                self.assertLessEqual(len(text) + 1, 1500)
+                self.assertTrue(text.endswith("\nTests: none linked to it"))
+
+
+class WhatOneAnswerReads(Outside, Fixture):
+    """An answer opens who writes what was asked, and not the whole project; and two of them are the same text."""
+
+    run_cli = CodeMap.run_cli
+
+    def test_only_who_writes_it_is_opened(self):
+        self.write("core.py", "def run():\n    return 1\n\n\ndef own():\n    return 3\n")  # each part has one of its own
+        self.write("use.py", "import core\n\nhold(core.run)\n")
+        self.write("core.ts", "export function walk() {}\n")
+        self.write("use.ts", "import { walk } from './core'\n\nhold(walk)\n")
+        self.write("box.py", "def unused():\n    return 1\n")
+        self.write("names.py", "PARTS = ['box', 'box:unused']\n")
+        for n in range(40):
+            self.write(f"many/part_{n:02}.py", "# run() and walk()\nrunning = 'nothing'\nbox = 'box of nothing'\n\n\ndef own():\n    return 2\n")
+            self.write(f"many/part_{n:02}.ts", "export const walk = 2\n")
+        self.run_cli("index")
+        opened, text = set(), graph._Map.text
+        with patch.object(graph._Map, "text", lambda m, ref: opened.add(ref) or text(m, ref)):
+            for argv, files in ((("search", "run"), {"core.py", "use.py"}), (("impact", "core.py"), {"use.py"}), (("impact", "core.ts"), {"core.ts"}), (("search", "nothing_has_it"), set()),
+                                (("impact", "box.py"), {"names.py"})):
+                opened.clear()
+                self.assertIn(argv[1], self.run_cli(*argv))
+                self.assertLessEqual(opened, {f"file:root:{file}" for file in files}, argv)
+
+    def test_the_map_of_the_start_has_one_order(self):
+        names = [f"folder_{letter}" for letter in "qzmbxaktwcor"]
+        for name in names:
+            self.write(f"{name}/one.py", "x = 1\n")
+        self.write("zz_most/one.py", "x = 1\n")
+        self.write("zz_most/two.py", "x = 2\n")
+        self.run_cli("index")
+        with connect(self.ws) as db:
+            line = next(line for line in graph.project_map(db, self.ws).split("\n") if "folders: " in line)
+        self.assertEqual(line.strip(), "folders: zz_most/ (2), " + ", ".join(f"{name}/ (1)" for name in sorted(names)))
 
 
 if __name__ == "__main__":

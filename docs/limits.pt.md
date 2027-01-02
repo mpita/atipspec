@@ -80,7 +80,7 @@ O AtipSpec pede uma vez ao assistente que confira o que mudou, e só avisa você
 
 A detecção de acesso, segredos e entrada externa usa listas curtas de sinais. Detecta links quebrados entre especificação e código; não um texto errado. A linha que diz o que falta a uma funcionalidade procura arquivos novos e nomes novos de funções ou classes: não nota uma escrita dentro de uma função que já existia.
 
-Quem usa um arquivo vem do que os outros importam, em Python, JavaScript e TypeScript. Quando lendo não se pode saber, porque parte do nome é composta enquanto o programa roda ou porque há dois arquivos que poderiam ser, é contado como algo que poderia usá-lo. O que só uma ferramenta de build, a reflexão ou uma chamada pela rede une não é visto. A [referência](reference/cli.md#what-an-import-names) diz o que é seguido.
+Quem usa um arquivo vem do que os outros importam, em Python, JavaScript e TypeScript. Quando lendo não se pode saber, porque parte do nome é composta enquanto o programa roda ou porque há dois arquivos que poderiam ser, é contado como algo que poderia usá-lo. O que só uma ferramenta de build, a reflexão ou uma chamada pela rede une não é visto. Em JavaScript e TypeScript, quem recebe algo sem nenhum import, por uma ferramenta que o AtipSpec não conhece, não é nomeado. A [referência](reference/cli.md#what-an-import-names) diz o que é seguido.
 
 Um arquivo é lido de novo quando mudam o seu tamanho ou as suas datas. No Windows não se vê um programa que escreve outro texto do mesmo comprimento e volta a pôr a data anterior.
 

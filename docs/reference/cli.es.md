@@ -499,7 +499,8 @@ Busca nodos vigentes y observados. Pide el historial explícitamente para decisi
 que solo dice un borrador de una especificación se da como tal, con el estado `proposed`. La
 respuesta, de 1500 caracteres como máximo, da cada definición con ese nombre exacto como
 `ruta:primera-última` línea, con los archivos y líneas que la usan, y después algunas coincidencias
-más. Un uso que tiene un enlace del índice se da tal cual. Otros archivos indexados que escriban el nombre
+más. Un uso que tiene un enlace del índice se da tal cual. En JavaScript y TypeScript decide el import, y una palabra
+no es un uso: [más abajo](#who-takes-it) se dice cómo. De todo lo demás, otros archivos indexados que escriban el nombre
 como palabra, líneas de comentario aparte, se listan como `by name`: primero los que importan el
 archivo o una reexportación suya (también con el nombre nuevo, si se exporta como otro), luego el
 resto. No todos: para una función o clase (no un método), un archivo que define el mismo nombre en su
@@ -516,10 +517,12 @@ principio de un texto o fuera del código, con sus carpetas (`apps.users.urls`).
 coincidencias y qué archivos no se pudieron analizar, y cuenta lo que deja fuera.
 
 `--json` da cada resultado con los campos de antes más `path`, `line`, `end`, `also` cuando lo hay y,
-en las definiciones, `used_by`, completo, y `could_use`, con `path`, `line` y lo que importa en `imports`
-(`*` es lo que solo se sabe mientras se ejecuta); `workspace search` sigue imprimiendo JSON.
+en las definiciones, `used_by`, completo, `could_use`, con `path`, `line` y lo que importa en `imports`
+(`*` es lo que solo se sabe mientras se ejecuta), y `not_looked_for`, lo que se puede decir cuando no hay ninguno;
+`workspace search` sigue imprimiendo JSON.
 
-Por MCP, `search` y `graph` recortan las listas largas `used_by`, `users`, `could_use`, `tests` y `symbols`:
+Por MCP, `search` y `graph` recortan las listas largas `used_by`, `users`, `could_use`, `tests`, `tests_through`, `symbols`,
+`criteria` y `decisions`:
 `..._more` cuenta lo que queda y `all` es la orden que lo imprime,
 con los mismos `--depth`, `--limit`, `--relation` y `--history`. Las definiciones de un `search`
 se reparten 40 entradas de `used_by`.
@@ -532,12 +535,34 @@ Límites conocidos de estos usos:
 - Un nombre construido en ejecución (`getattr`, concatenación de cadenas, reflexión) no se ve.
 - Un cambio de nombre por asignación (`alias = name`) o por desestructuración de JavaScript
   (`{name: other}`) no se sigue: la línea que lo hace se lista, los usos del nombre nuevo no. Una reexportación se sigue por las
-  sentencias `import` y `export` (también `exports` de CommonJS) y por `*`; de un archivo JS/TS que exporta
-  algo se supone además que pasa cualquier nombre que escribe suelto, no como miembro.
+  sentencias `import` y `export` y por `*`. De un archivo con `exports` (CommonJS) que toma otro entero se supone que
+  pasa lo que escribe suelto y no define él.
 - Solo las definiciones tienen usuarios: funciones, clases, pruebas, operaciones y declaraciones
   `const` de JS/TS. Una constante de módulo de Python o un método de clase de JS no lo son; búscalos
   en el texto.
 - `by name` puede ser otra cosa que comparte el nombre.
+- Cada archivo que se lista `by name` se abre para decir su línea: un nombre que escriben miles de archivos tarda más.
+
+#### Quién lo toma, en JavaScript y TypeScript { #who-takes-it }
+
+Lo que define un módulo solo lo usa quien lo toma con un import que llega a él, también a través de otros archivos que lo
+pasan, sean los que sean: `export { Card } from "./Card"`, `export *`, con otro nombre o como `default`. Se da como seguro, con la línea donde
+el archivo lo usa. Quien escribe la misma palabra y la toma de una librería o de otro archivo, o de ninguna parte, no se
+lista. Si nadie lo toma, dice `no import takes it` o, de un archivo, `no file imports it`; de ese archivo se lista entonces
+quien escribe su nombre con la extensión, como la página que lo carga. Quien toma un archivo entero y no escribe el nombre, como
+`lazy(() => import("./page"))`, va en `Could use it`.
+
+Queda como pista, `by name`:
+
+- cuando el import no dice qué toma (`import * as ui`, `import()` o `require()` sin nombres) y el archivo escribe el nombre;
+- cuando lo que toma el archivo lo lleva dentro, y el archivo escribe `.nombre` o `const { nombre } = ...`: un objeto (`export const api = { load }`), lo
+  que devuelve una función, o `Menu.Item = Item`. También cuando un `default` está hecho con él, como `connect(state)(Card)`, y el archivo lo llama así;
+- cuando nadie puede saber qué nombra su import, y toma de ahí ese nombre: un paquete que no dice dónde está su código, un alias que solo
+  conoce una herramienta de construcción, o un archivo que Git ignora;
+- cuando el archivo lo toma y además define algo con ese nombre;
+- cuando ningún import tiene que decirlo: un script sin `import` ni `export`, un `.d.ts`, lo que un módulo deja en `window`, `globalThis` o `global`, y lo que
+  nombra con su archivo la configuración de lo que lo ejecuta (`handler: src/user.load`);
+- cuando un `package.json` pide una herramienta que importa por su cuenta (Nuxt, `unplugin-auto-import`, `unplugin-vue-components`): quien lo llama, o lo escribe como etiqueta.
 
 #### Qué nombra un import { #what-an-import-names }
 
@@ -547,9 +572,9 @@ archivos cuyos imports pasan a significar otra cosa.
 
 | Qué es | Cómo se guarda | Qué se sigue |
 |---|---|---|
-| Un archivo del proyecto | `file:REPOSITORIO:RUTA` | En Python, primero la carpeta donde empieza el paquete de quien importa; luego, desde ahí hacia arriba, en cada carpeta lo que declara su `pyproject.toml` (`pythonpath` de pytest, `package-dir` y `packages.find.where` de setuptools) y la propia carpeta; y después el único paquete con `__init__.py` que tiene ese nombre. En JavaScript y TypeScript, la ruta relativa con sus extensiones, el `main` del `package.json` de una carpeta o su `index`; `paths`, `baseUrl` y `extends` del `tsconfig.json` o `jsconfig.json` más cercano; y lo que exporta cada `package.json` del repositorio, de `dist/` a su fuente. De varios con el mismo nombre, el código va antes que un `.vue`, y este antes que un `.json`. Sin `paths`, `@/` y `~/` son `src/` o la carpeta de `package.json`, si solo una de ellas tiene el archivo. También `import()`, `require()` e `import_module()` con un texto fijo, y el script de `.vue`, `.svelte` y `.astro`. Después, los demás repositorios del workspace |
+| Un archivo del proyecto | `file:REPOSITORIO:RUTA` | En Python, primero la carpeta donde empieza el paquete de quien importa; luego, desde ahí hacia arriba, en cada carpeta lo que declara su `pyproject.toml` (`pythonpath` de pytest, `package-dir` y `packages.find.where` de setuptools) y la propia carpeta; y después el único paquete con `__init__.py` que tiene ese nombre. En JavaScript y TypeScript, la ruta relativa con sus extensiones, el `main` del `package.json` de una carpeta o su `index`; `paths`, `baseUrl` y `extends` del `tsconfig.json` o `jsconfig.json` más cercano; y lo que exporta cada `package.json` del repositorio, de `dist/` (o `dist/esm/`) a su fuente: si no se encuentra, podría ser el `index` de `src/`. De varios con el mismo nombre, el código va antes que un `.vue`, y este antes que un `.json`. Sin `paths`, `@/` y `~/` son `src/` o la carpeta de `package.json`, si solo una de ellas tiene el archivo. También `import()`, `require()` e `import_module()` con un texto fijo, y el script de `.vue`, `.svelte` y `.astro`. Después, los demás repositorios del workspace |
 | Una librería | `external:py:NOMBRE`, `external:js:NOMBRE` | La tiene el lenguaje, o la piden con ese nombre `pyproject.toml`, un `requirements.txt` o un `package.json`; o ninguna carpeta donde se buscaría tiene una, y están aquí todos los repositorios del workspace |
-| No se sabe | `unresolved:REPOSITORIO:RUTA` | El archivo no está en el índice, hay dos que podrían ser (`x.ts` y `x.js`, o un paquete en una carpeta cercana y en otra que se declara más arriba), o parte del nombre se compone mientras se ejecuta, como en `import.meta.glob`. En Python, también un módulo que solo se encuentra si el programa arranca en su carpeta: uno de dentro del paquete de quien importa, o uno con el nombre de una librería en una carpeta que nadie declara y que no tiene `manage.py`. Los que podría ser se enlazan como `could-import`, con la evidencia `unknown`, y cuentan para el riesgo |
+| No se sabe | `unresolved:REPOSITORIO:RUTA` | El archivo no está en el índice, hay dos que podrían ser (`x.ts` y `x.js`, o un paquete en una carpeta cercana y en otra que se declara más arriba), o parte del nombre se compone mientras se ejecuta, como en `import.meta.glob` y `require.context`. En Python, también un módulo que solo se encuentra si el programa arranca en su carpeta: uno de dentro del paquete de quien importa, o uno con el nombre de una librería en una carpeta que nadie declara y que no tiene `manage.py`. Los que podría ser se enlazan como `could-import`, con la evidencia `unknown`, y cuentan para el riesgo |
 
 No se siguen: otros nombres que solo dan los ajustes de una herramienta de construcción (Vite, webpack), `imports` de
 `package.json`, los ajustes que tiene una librería (`extends` de un paquete), las carpetas añadidas con `sys.path` o
@@ -584,18 +609,33 @@ atipspec impact ID [--root DIR] [--depth D] [--direction in|out|both] [--limit N
 ```
 
 Empieza por las aristas entrantes para identificar los consumidores afectados. `ID` es el ID de un
-nodo o una ruta normal, relativa a la carpeta actual o al workspace (con varios repositorios,
-también a uno de ellos cuando ningún otro tiene ese archivo); una ruta ambigua lista los
+nodo o la ruta normal de un archivo o de una carpeta, relativa a la carpeta actual o al workspace (con varios
+repositorios, también a uno de ellos cuando ningún otro la tiene); una ruta ambigua lista los
 candidatos. `graph` admite lo mismo. La respuesta, de 1500 caracteres como máximo, lista lo que
 define el archivo, los archivos que lo usan con los nombres que usan, y sus pruebas (`by name`
-cuando solo las une el nombre del archivo de prueba). Además de los enlaces del grafo, un archivo
-que escriba un nombre que el archivo define se lista `by name`, al final salvo que lo importe. Los
+cuando solo las une el nombre del archivo de prueba). Además de los enlaces del grafo, lista quien toma con un
+import un nombre que el archivo define o, cuando no es un módulo de JavaScript o TypeScript, quien lo escribe, `by name` y al
+final salvo que lo importe. Los
 métodos solo se listan donde el grafo los enlaza: usa `search Class.name`. De un archivo sin nombres que el mapa lea (`.html`, `.css`) se lista quien escribe el nombre del archivo, también `by name`. `--depth` solo continúa
 desde archivos enlazados o que importan, y tras el primer paso sigue solo los enlaces del grafo. De un archivo borrado se sigue
 diciendo quién lo importa. Cuando no encuentra ningún uso, dice por qué si no lo ha buscado: lo que no está en el índice, un documento, o un
 programa en un lenguaje cuyos imports no se leen. `--json` da el registro del grafo más `start`, `path`,
 `symbols`, `users`, `could_use`, `not_looked_for` (ese motivo, o null), `tests` y, para un símbolo que el archivo ya no tiene, `missing_symbol`. Con
 `--direction out` imprime el registro del grafo. Valen los límites de `search`.
+
+**De una carpeta** (`atipspec impact src/prices/`, o `.`) dice quién la usa desde fuera, y no lo que se usa dentro:
+
+- cada archivo de fuera, con los archivos de la carpeta que usa, también cuando los toma de otro archivo de fuera que los pasa (un
+  `index.ts`, un `__init__.py`). Solo cuentan los imports y los enlaces, y nunca un nombre solo;
+- las pruebas que importan algo de ella, también las que están dentro, y después las que llegan a ella a través de otros archivos (`through other files`);
+- los criterios cuyo `Code:` o `Test:` nombra un archivo suyo;
+- lo que se decidió sobre ella: lo enlazado a ella, a algo de dentro o a una carpeta en la que está; lo que la nombra por su ruta; y lo que
+  afecta (`affects`) a una de esas especificaciones. Dice cuándo no consta el sí de una persona.
+
+De las especificaciones y de las decisiones se leen hasta 100 de cada, y el resto se cuenta. La carpeta de un repositorio registrado es el
+repositorio entero, y quienes lo usan son los demás. En `--json` una carpeta tiene además `inside` (cuántos archivos tiene), `tests_through`,
+`criteria`, `decisions` (`title`, `path` y `agreed`), `criteria_more`, `decisions_more` y, en cada usuario, `of`: el archivo que usa. Ahí
+`not_looked_for` puede venir con usuarios, cuando una parte de la carpeta está en un lenguaje cuyos imports no se leen.
 
 ### `atipspec approve`
 

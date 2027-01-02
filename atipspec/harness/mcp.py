@@ -92,7 +92,7 @@ def definitions():
 
 def _cut(record, key, most, command):
     if len(record.get(key, ())) > most:
-        record[key + "_more"], record[key] = len(record[key]) - most, record[key][:most]
+        record[key + "_more"], record[key] = record.get(key + "_more", 0) + len(record[key]) - most, record[key][:most]
         record["all"] = command
 
 
@@ -110,7 +110,7 @@ def _bounded(result, args):
         for hit in defined:  # one budget for all of them
             _cut(hit, "used_by", MOST // len(defined), _whole("search", args["query"], args))
     else:
-        for key in ("users", "could_use", "tests", "symbols"):
+        for key in ("users", "could_use", "tests", "tests_through", "symbols", "criteria", "decisions"):
             _cut(result, key, MOST, _whole("impact", args["start"], args))
     return result
 
