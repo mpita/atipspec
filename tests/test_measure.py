@@ -238,13 +238,48 @@ class Limits(unittest.TestCase):
         self.was = kept("1.0.1")
         self.now = copy.deepcopy(self.was)
 
+    def row(self, what):
+        return next(its for its in measure.compare(self.was, self.now) if its["what"].startswith(what))
+
     def said(self, what):
-        return next(its["said"] for its in measure.compare(self.was, self.now) if its["what"].startswith(what))
+        return self.row(what)["said"]
+
+    def talk(self, name, client="codex"):
+        return next(talk for talk in self.now["conversations"] if (talk["name"], talk["client"]) == (name, client))
+
+    def runs(self, *more):
+        """The command with both records: what it says, and how it ends."""
+        with tempfile.TemporaryDirectory() as folder, patch.object(measure, "measure", side_effect=AssertionError("it measured")), contextlib.redirect_stdout(io.StringIO()) as out:
+            files = [Path(folder) / name for name in ("now.json", "was.json")]
+            for file, record in zip(files, (self.now, self.was)):
+                file.write_text(json.dumps(record), encoding="utf-8")
+            code = measure.main(["--record", str(files[0]), "--against", str(files[1]), *more])
+        return out.getvalue(), code
 
     def test_the_same_record_is_the_same(self):
         said = {its["what"]: its["said"] for its in measure.compare(self.was, self.now)}
         self.assertEqual({what: its for what, its in said.items() if its not in ("the same", "not measured")},
                          {"of what matters, there, %": "over the limit, as it was", "needless: nothing new": "over the limit, as it was"})
+        said, code = self.runs()
+        self.assertEqual((said.splitlines()[-3:], code), (["Over the limit, new or worse: none", "Over the limit already, and no worse: of what matters, there, %; needless: nothing new", "Questions that are gone: none"], 1))
+
+    def test_what_was_over_the_limit_says_whether_it_is_worse(self):
+        both = self.now["quality"]["languages"].values()
+        for to, said in ((.26, "over the limit, and worse"), (1.5, "over the limit, and better")):
+            for found, was in zip(both, self.was["quality"]["languages"].values()):
+                found["either"] = int(was["either"] * to)
+            self.assertEqual(self.said("of what matters"), said)
+        questions = [its for talk in self.now["conversations"] for its in talk["questions"]]
+        for its in questions:
+            its["needless"] = NOTHING
+        self.assertEqual((self.row("needless: nothing")["now"], self.said("needless: nothing")), (len(questions), "over the limit, and worse"))
+        self.assertIn("now in: new feature, claude", self.row("needless: nothing")["where"])
+        said, _ = self.runs()
+        self.assertEqual(said.splitlines()[-3:-1], ["Over the limit, new or worse: needless: nothing new", "Over the limit already, and no worse: of what matters, there, %"])
+        for its in questions[1:]:
+            its["needless"] = None
+        questions[0]["needless"] = NOTHING
+        self.assertEqual(self.said("needless: nothing"), "over the limit, and better")
 
     def test_tokens(self):
         self.now["fixed_tokens"] += 1
@@ -275,6 +310,9 @@ class Limits(unittest.TestCase):
         for found in both.values():
             found["either"] = found["matters"]
         self.assertEqual(self.said("of what matters"), "better")
+        for found in both.values():
+            found.update(arrived=0, useful=0)
+        self.assertEqual((self.row("of what arrives")["now"], self.said("of what arrives")), (None, "nothing arrives"))
 
     def test_times_need_no_kept_one(self):
         took = {"p50": .1, "p95": .6, "worst": 4.5, "hooks": 9}
@@ -284,10 +322,41 @@ class Limits(unittest.TestCase):
         self.assertEqual((self.said("95 of"), self.said("the slowest")), ("over the limit", "over the limit"))
 
     def test_one_more_question_is_not_made_up_for_by_one_less(self):
-        one, other = (next(talk for talk in self.now["conversations"] if (talk["name"], talk["client"]) == (name, "codex")) for name in ("deletion", "small_change"))
-        other["questions"].append(one["questions"].pop())
-        its = next(its for its in measure.compare(self.was, self.now) if its["what"] == "questions to the person")
-        self.assertEqual((its["was"], its["now"], its["said"], its["where"]), (33, 33, "over the limit", ["small change, codex"]))
+        self.talk("small_change")["questions"].append(self.talk("deletion")["questions"].pop())
+        its = self.row("questions to the person")
+        self.assertEqual((its["was"] - its["now"], its["said"], its["where"]),
+                         (0, "over the limit", ["more in: small change, codex", "no longer asked: deletes files or unsaved work, in deletion, codex"]))
+
+    def test_fewer_questions_are_better_only_if_they_were_needless(self):
+        self.talk("change_of_a_teammate")["questions"].pop()
+        its = self.row("questions to the person")
+        self.assertEqual((its["said"], its["where"]), ("better", [f"no longer asked: {SPECIFICATION}, in change of a teammate, codex. It was needless"]))
+        self.talk("commit_and_push")["questions"].clear()
+        its = self.row("questions to the person")
+        self.assertEqual((its["said"], its["where"][1]), ("fewer: look at which", "no longer asked: publishes or merges work, in commit and push, codex"))
+        self.talk("without_tests")["questions"].clear()
+        self.assertEqual((self.said("questions to end"), self.row("questions to end")["where"]), ("fewer: look at which", ["no longer asked: to end without tests, in without tests, codex"]))
+        self.assertEqual(self.runs()[0].splitlines()[-1], "Questions that are gone: questions to the person; questions to end without tests")
+
+    def test_the_needed_one_of_two_with_the_same_cause_is_gone(self):
+        del self.talk("change_of_a_teammate")["questions"][0]
+        self.assertEqual(self.row("questions to the person")["where"], [f"no longer asked: {SPECIFICATION}, in change of a teammate, codex"])
+
+    def test_a_question_in_the_place_of_another(self):
+        self.talk("commit_and_push")["questions"][0]["cause"] = "deletes files or unsaved work"
+        self.assertEqual(self.said("questions to the person"), "not the same: look at which")
+
+    def test_conversations_that_are_in_one_record(self):
+        gone = self.now["conversations"].pop(0)
+        its = measure.compare(self.was, self.now)[-1]
+        self.assertEqual((its["said"], its["where"], self.runs()[1]), ("over the limit", ["not in the new record: small change, claude"], 1))
+        needless = {"cause": SPECIFICATION, "how": "chat", "answer": "yes", "needless": ANSWERED}
+        self.now["conversations"] += [gone, {**copy.deepcopy(gone), "name": "a_new_one", "questions": [needless] * 5, "stuck": "It was stopped"}]
+        its = measure.compare(self.was, self.now)[-1]
+        self.assertEqual((its["said"], its["where"]), ("better", ["only in the new record: a new one, claude"]))
+        self.assertEqual((self.said("questions to the person"), self.said("conversations that did not")), ("the same", "over the limit"))
+        its = self.row("needless: already")
+        self.assertEqual((its["now"], its["said"], its["where"]), (5, "over the limit", ["now in: a new one, claude"] * 5))
 
     def test_to_end_without_tests_has_its_own_count(self):
         self.now["conversations"][0]["questions"].append({"cause": measure.ALONE, "how": "chat", "answer": "yes", "needless": None})
@@ -295,7 +364,17 @@ class Limits(unittest.TestCase):
 
     def test_an_assistant_that_cannot_go_on_is_no_better(self):
         self.now["conversations"][2].update(questions=[], stuck="It was stopped")
-        self.assertEqual((self.said("questions to the person"), self.said("conversations that did not end")), ("better", "over the limit"))
+        self.assertEqual((self.said("questions to the person"), self.said("conversations that did not end")), ("fewer: look at which", "over the limit"))
+
+    def test_two_kept_records_are_compared_and_nothing_is_measured(self):
+        self.was["real_tokens"], self.now["real_tokens"] = {"tokens": 1000, "conversations": 1}, {"tokens": 2300, "conversations": 2}
+        said, _ = self.runs()
+        self.assertRegex(said, r"used by the client, tokens +1000 +1150 +over the limit +10 % more")
+        self.assertRegex(said, r"2\. Real tokens +1150 ")
+        self.assertNotIn("Measured in", said)
+        for more in (["--sizes"], ["--keep", "x"], ["--code", "x"]):
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                measure.main(["--record", "x", *more])
 
     def test_the_command_ends_with_1_when_something_is_over(self):
         for stuck, ends in ((None, 0), ("It was stopped", 1)):

@@ -4,6 +4,7 @@
     python scripts/measure.py --code PATH              the code of another checkout
     python scripts/measure.py --against FILE           and compares it with a kept record. Ends with 1 if something is over its limit
     python scripts/measure.py --keep FILE              and keeps the record, without what depends on the machine: its times
+    python scripts/measure.py --record FILE            shows a kept record, and compares it with --against. Nothing is measured
     python scripts/measure.py --sizes                  and how long the hooks take in large projects (scripts/scale.py, minutes)
 
 Nothing here is a real project or a real client. Five measures:
@@ -157,8 +158,8 @@ def fixed(_):
 def real_tokens(told):
     """What the clients said that they used in these conversations (``measured`` of usage.py), or None. It is never worked out from a text.
 
-    The simulated clients say nothing. What reads the conversations of a trial with real ones puts its figure in ``real_tokens`` of the record,
-    as {"tokens": N, "conversations": N}, and it is compared with that of the same trial in the other record."""
+    The simulated clients say nothing. What reads the conversations of a trial with real ones puts its figure in ``real_tokens`` of a kept record,
+    as {"tokens": N, "conversations": N}. With --record and --against it is compared with that of the same trial in the other one."""
     tokens = [its["tokens"] for its in told if its["reports"]]
     return {"tokens": sum(tokens), "conversations": len(tokens)} if tokens else None
 
@@ -212,13 +213,15 @@ def sizes(code, out):
 
 
 def figures(record, names):
-    """The numbers that are compared, of the conversations called ``names``."""
-    had = [talk for talk in record["conversations"] if (talk["name"], talk["client"]) in names]
-    asked = [its for talk in had for its in talk["questions"]]
+    """The numbers that are compared. What each session costs and how many questions there are, of the conversations called ``names``. What no
+    conversation should have, of them all."""
+    talks = record["conversations"]
+    had = [talk for talk in talks if (talk["name"], talk["client"]) in names]
+    asked = [its["cause"] for talk in had for its in talk["questions"]]
     total = Counter()
     for its in record["quality"]["languages"].values():
         total.update(its)
-    why = Counter(its["needless"] for its in asked)
+    why = Counter(its["needless"] for talk in talks for its in talk["questions"])
     times = record.get("times")
     real = record.get("real_tokens")
     return {
@@ -230,69 +233,97 @@ def figures(record, names):
         "asked": round(record["quality"]["request_tokens"] / record["quality"]["requests"], 1),
         "real": real and round(real["tokens"] / real["conversations"]),
         "reached": round(100 * total["either"] / total["matters"], 1),
-        "useful": round(100 * total["useful"] / total["arrived"], 1) if total["arrived"] else 100.0,
+        "useful": round(100 * total["useful"] / total["arrived"], 1) if total["arrived"] else None,
         "p95": times and round(times["launch"] + times["all"]["p95"], 3),
         "worst": times and round(times["launch"] + times["all"]["worst"], 3),
-        "questions": sum(its["cause"] != ALONE for its in asked),
-        "alone": sum(its["cause"] == ALONE for its in asked),
+        "questions": sum(cause != ALONE for cause in asked), "alone": asked.count(ALONE),
         ANSWERED: why[ANSWERED], NOTHING: why[NOTHING], TOGETHER: why[TOGETHER],
-        "stuck": sum(bool(talk["stuck"] or talk["left_open"]) for talk in had),
+        "stuck": sum(bool(talk["stuck"] or talk["left_open"]) for talk in talks),
+        "conversations": len(talks),
     }
 
 
-def compare(was, now):
-    """Each measure of both records: {"what", "was", "now", "said", "limit", "where"}. ``said`` is better, the same, worse or over the limit.
+OVER = "over the limit"
+AS_IT_WAS = f"{OVER}, as it was"
+GONE = "look at which"  # fewer questions are better only if those that are gone were needless
 
-    The limits are those of part 6.4 of the plan. What is over one that the kept record did not meet either says so."""
+
+def compare(was, now):
+    """Each measure of both records: {"what", "was", "now", "said", "limit", "where"}. ``said`` is better, the same, worse or over the limit,
+    and ``where`` says in which conversations.
+
+    The limits are those of part 6.4 of the plan. What the kept record did not meet either says whether it is as it was, better or worse."""
     before, after = ({(talk["name"], talk["client"]): talk for talk in record["conversations"]} for record in (was, now))
     names = before.keys() & after.keys()
     if not names:
         raise SystemExit("The records have no conversation in common")
     old, new = figures(was, names), figures(now, names)
-    grown = which(names, lambda pair: after[pair]["start_characters"] > before[pair]["start_characters"] + LONGER_START)
-    rises = which(names, lambda pair: asked(after[pair]) > asked(before[pair]))
+    missing = [f"not in the new record: {talk}" for talk in titles(before.keys() - after.keys())]
+    grown = [pair for pair in names if after[pair]["start_characters"] > before[pair]["start_characters"] + LONGER_START]
+    rises = [pair for pair in names if asked(after[pair]) > asked(before[pair])]
+    gone = {alone: [its for pair in sorted(names) for its in no_longer(before[pair], after[pair]) if (its[0] == ALONE) == alone] for alone in (False, True)}
     better_context = new["reached"] > old["reached"]
     rows = []
 
-    def row(key, what, limit, inside, *, more=False, near=0.0, where=()):
-        """``inside``: whether a record is inside the limit, given its figures. ``more``: the more the better. ``near``: the share that is no change."""
+    def row(key, what, limit, inside, *, more=False, near=0.0, where=(), gone=(), none="not measured"):
+        """``inside``: whether a record is inside the limit, given its figures. ``more``: the more the better. ``near``: the share that is no change.
+        ``gone``: the questions that are no longer asked. ``none``: why there is no figure."""
         a, b = old[key], new[key]
+        way = None if a is None or b is None else "the same" if abs(b - a) <= near * abs(a) else "better" if (b > a) == more else "worse"
         if b is None:
-            said = "not measured"
+            said = none
         elif not inside(new):
-            said = "over the limit" + ", as it was" * (a is not None and not inside(old))
-        elif a is None:
-            said = "inside the limit"
+            said = OVER if a is None or inside(old) else AS_IT_WAS if way == "the same" else f"{OVER}, and {way}"
+        elif way != "worse" and any(not needless for _, _, needless in gone):
+            said = ("fewer: " if b < a else "not the same: ") + GONE
         else:
-            said = "the same" if abs(b - a) <= near * abs(a) else "better" if (b > a) == more else "worse"
-        rows.append({"what": what, "was": a, "now": b, "said": said, "limit": limit, "where": list(where)})
+            said = way or "inside the limit"
+        rows.append({"what": what, "was": a, "now": b, "said": said, "limit": limit,
+                     "where": [*where, *(f"no longer asked: {cause}, in {talk}" + ". It was needless" * needless for cause, talk, needless in gone)]})
 
     row("fixed", "text that is always there, tokens", "no more", lambda its: its["fixed"] <= old["fixed"])
-    row("start", "start of a session, characters", "3,000 more", lambda its: its is old or not grown, where=grown)
+    row("start", "start of a session, characters", "3,000 more", lambda its: its is old or not grown, where=[f"more in: {talk}" for talk in titles(grown)])
     row("start_with_records", "the same, with 48 records, characters", "3,000 more", lambda its: its["start_with_records"] <= old["start_with_records"] + LONGER_START)
     for key, what in (("session", "told in each session, tokens"), ("request", "told with each request, tokens"), ("asked", "told with each of the 72 requests, tokens")):
         row(key, what, "no more, but for a better context", lambda its, key=key: its[key] <= old[key] * NO_COST or better_context)
     row("real", "used by the client, tokens", "10 % more", lambda its: old["real"] is None or its["real"] <= old["real"] * 1.1)
     row("reached", "of what matters, there, %", "80 at least", lambda its: its["reached"] >= 80, more=True)
-    row("useful", "of what arrives, of use, %", "no less", lambda its: its["useful"] >= old["useful"], more=True)
+    row("useful", "of what arrives, of use, %", "no less", lambda its: old["useful"] is None or its["useful"] >= old["useful"], more=True, none="nothing arrives")
     row("p95", "95 of each 100 hooks, seconds", "1", lambda its: its["p95"] is None or its["p95"] <= 1, near=.2)
     row("worst", "the slowest hook, seconds", "5", lambda its: its["worst"] is None or its["worst"] <= 5, near=.2)
-    row("questions", "questions to the person", "no more in any conversation", lambda its: its is old or not rises, where=rises)
-    row(ANSWERED, f"needless: {ANSWERED}", "none", lambda its: not its[ANSWERED])
-    row(NOTHING, f"needless: {NOTHING}", "none", lambda its: not its[NOTHING])
-    row(TOGETHER, f"needless: {TOGETHER}", "", lambda its: True)
-    row("alone", f"questions {ALONE}", "", lambda its: True)
+    row("questions", "questions to the person", "no more in any conversation", lambda its: its is old or not rises, where=[f"more in: {talk}" for talk in titles(rises)], gone=gone[False])
+    for why, limit, inside in ((ANSWERED, "none", lambda its: not its[ANSWERED]), (NOTHING, "none", lambda its: not its[NOTHING]), (TOGETHER, "", lambda its: True)):
+        row(why, f"needless: {why}", limit, inside, where=[f"now in: {talk}" for talk in titles((Counter(having(now, why)) - Counter(having(was, why))).elements())])
+    row("alone", f"questions {ALONE}", "", lambda its: True, gone=gone[True])
     row("stuck", "conversations that did not end", "no more", lambda its: its["stuck"] <= old["stuck"])  # with fewer steps there are fewer questions
+    row("conversations", "conversations", "none is left out", lambda its: its is old or not missing, more=True, where=missing + [f"only in the new record: {talk}" for talk in titles(after.keys() - before.keys())])
     return rows
 
 
-def which(names, found):
-    return sorted(f"{name.replace('_', ' ')}, {client}" for name, client in names if found((name, client)))
+def titles(pairs):
+    return sorted(title(*pair) for pair in pairs)
+
+
+def title(name, client):
+    return f"{name.replace('_', ' ')}, {client}"
 
 
 def asked(talk):
     """How many questions a conversation had, but for those with a count of their own."""
     return sum(its["cause"] != ALONE for its in talk["questions"])
+
+
+def having(record, why):
+    """The conversation of each question that was needless for this reason."""
+    return [(talk["name"], talk["client"]) for talk in record["conversations"] for its in talk["questions"] if its["needless"] == why]
+
+
+def no_longer(before, after):
+    """(cause, conversation, whether it was needless) of each question that a conversation had and has no more."""
+    count = lambda talk: Counter(its["cause"] for its in talk["questions"])
+    needed = lambda talk: Counter(its["cause"] for its in talk["questions"] if not its["needless"])
+    lost = needed(before) - needed(after)
+    return [(cause, title(before["name"], before["client"]), n >= lost[cause]) for cause, many in (count(before) - count(after)).items() for n in range(many)]
 
 
 # For who reads it
@@ -322,7 +353,7 @@ def table(record):
         of = {talk["client"]: [f"{q['cause']} [{q['how']}]" + (f"  NEEDLESS: {q['needless']}" if q["needless"] else "") for q in talk["questions"]]
               + [f"IT DID NOT END: {str(talk['stuck'] or talk['left_open'])[:200]}"] * bool(talk["stuck"] or talk["left_open"]) for talk in had if talk["name"] == name}
         out.append(f"   {name.replace('_', ' ')}")
-        for client, lines in {"both": of[CLIENTS[0]]}.items() if len({str(lines) for lines in of.values()}) == 1 else of.items():
+        for client, lines in {"both": of[CLIENTS[0]]}.items() if len(of) == len(CLIENTS) and len({str(lines) for lines in of.values()}) == 1 else of.items():
             out += [f"      {client:<8}{line}" for line in lines or ["nothing"]]
     out += ["", "   by cause"] + [f"   {count:>4}  {cause}" for cause, count in Counter(q["cause"] for talk in had for q in talk["questions"]).most_common()]
     return "\n".join(out)
@@ -342,9 +373,13 @@ def changes(was, now, rows):
     out = [f"{f'{now} against {was}':<48}{'was':>9}{'now':>9}   {'':<28}limit"]
     for its in rows:
         out.append(f"   {its['what']:<45}{shown(its['was']):>9}{shown(its['now']):>9}   {its['said']:<28}{its['limit']}")
-        out += [f"      more in: {name}" for name in its["where"]]
-    over = [its["what"] for its in rows if its["said"].startswith("over")]
-    return "\n".join([*out, "", f"Over the limit: {len(over)}" + (": " + "; ".join(over) if over else "")])
+        out += [f"      {where}" for where in its["where"]]
+    out.append("")
+    for what, found in (("Over the limit, new or worse", lambda said: said in (OVER, f"{OVER}, and worse")), ("Over the limit already, and no worse", lambda said: said in (AS_IT_WAS, f"{OVER}, and better")),
+                        ("Questions that are gone", lambda said: said.endswith(GONE))):
+        those = [its["what"] for its in rows if found(its["said"])]
+        out.append(f"{what}: {'; '.join(those) or 'none'}")
+    return "\n".join(out)
 
 
 def main(argv=None):
@@ -352,17 +387,20 @@ def main(argv=None):
     parser.add_argument("--code", type=Path, default=ROOT, metavar="PATH", help="a checkout whose atipspec is measured (default: this one)")
     parser.add_argument("--against", type=Path, metavar="FILE", help="a kept record to compare with")
     parser.add_argument("--keep", type=Path, metavar="FILE", help="write the record there, without its times")
+    parser.add_argument("--record", type=Path, metavar="FILE", help="a kept record to show and compare, and nothing is measured")
     parser.add_argument("--json", action="store_true", help="print the record, and the comparison if there is one, as JSON")
     parser.add_argument("--sizes", action="store_true", help="measure large projects as well")
     parser.add_argument("--jobs", type=int, default=min(4, os.cpu_count() or 1), help="conversations at the same time (default: %(default)s)")
     options = parser.parse_args(argv)
     if not (options.code / "atipspec/__init__.py").is_file():
         parser.error(f"there is no atipspec in {options.code}")
+    if options.record and (options.keep or options.sizes or options.code != ROOT):
+        parser.error("--record measures nothing: it goes only with --against and --json")
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
-    was = json.loads(options.against.read_text(encoding="utf-8")) if options.against else None  # before the minutes that the rest takes
+    was, now = (json.loads(file.read_text(encoding="utf-8")) if file else None for file in (options.against, options.record))  # before the minutes that the rest takes
     began = time.monotonic()
-    now = measure(options.code.resolve(), options.jobs)
+    now = now or measure(options.code.resolve(), options.jobs)
     rows = compare(was, now) if was else []
     if options.keep:
         kept = {key: its for key, its in now.items() if key != "times"}
@@ -370,12 +408,12 @@ def main(argv=None):
     if options.json:
         print(json.dumps({**now, "against": rows} if was else now, indent=1))
     else:
-        print(table(now) + f"\n\nMeasured in {time.monotonic() - began:.0f} s")
+        print(table(now) + f"\n\nMeasured in {time.monotonic() - began:.0f} s" * (not options.record))
         if was:
             print("\n" + changes(was["version"], now["version"], rows))
     sys.stdout.flush()
     inside = sizes(options.code.resolve(), sys.stderr if options.json else sys.stdout) if options.sizes else True
-    return int(not inside or any(its["said"].startswith("over") for its in rows))
+    return int(not inside or any(its["said"].startswith(OVER) for its in rows))
 
 
 if __name__ == "__main__":
