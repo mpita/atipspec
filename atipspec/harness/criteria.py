@@ -31,6 +31,7 @@ from ..gitrepo import git
 from ..junit import bare, covers, declared, own, read_report, report_time
 from ..trust import digest, read_regular
 from . import drafts, specs
+from .given import waiting
 from .quality import PROGRAM, TEST_PATH, listed
 from .store import clean_text, unread
 from .workspace import local
@@ -167,7 +168,13 @@ class Files:
     """The files of each repository and what they say, looked at once for all the criteria."""
 
     def __init__(self, ws, db):
-        self.ws, self.db, self.names, self.texts, self.found = ws, db, {}, {}, {}
+        self.ws, self.db, self.names, self.said, self.found, self.there = ws, db, {}, specs.Texts(ws), {}, {}
+
+    def here(self, repo):
+        """Whether this repository is in this checkout."""
+        if repo not in self.there:
+            self.there[repo] = repo in self.ws.repos and self.ws.repository(repo).is_dir()
+        return self.there[repo]
 
     def of(self, repo, kind):
         """The names with this ending, and the same by the last part of what a runner would call each one."""
@@ -182,9 +189,7 @@ class Files:
         return self.names[repo, kind]
 
     def text(self, repo, name):
-        if (repo, name) not in self.texts:
-            self.texts[repo, name] = specs._text(self.ws, f"file:{repo}:{name}", "replace") or ""
-        return self.texts[repo, name]
+        return self.said.text(f"file:{repo}:{name}", "replace") or ""
 
     def with_name(self, repo, kind, last):
         """Those where a test can have this name: a title is written between quotes, whole."""
@@ -263,7 +268,7 @@ def of_a_work(files, repo, test, reports):
     """How each result that can be of this test ended, for the work that wrote it: [status]. Those of another file, group or
     title are left out here as well. ``reports``: [(path, cases)]."""
     ws, (repo, test) = files.ws, _split(repo, test)
-    if repo not in ws.repos or not ws.repository(repo).is_dir():
+    if not files.here(repo):
         return []
     given = [({"path": path, "repository": _repository(ws, path)}, cases) for path, cases in reports]
     return [status for status, *_ in results(files, repo, test.replace("#", "::", 1), given, anywhere=True)]
@@ -271,11 +276,11 @@ def of_a_work(files, repo, test, reports):
 
 def _state(files, repo, test, reports):
     """(state, results) of a test that a criterion names."""
-    ws, (repo, test) = files.ws, _split(repo, test)
-    if repo not in ws.repos or not ws.repository(repo).is_dir():
+    repo, test = _split(repo, test)
+    if not files.here(repo):
         return "ABSENT", []
     test = test.replace("#", "::", 1)
-    if not specs._alive(ws, specs.linked(repo, test)):
+    if not specs._alive(files.said, specs.linked(repo, test)):
         return "GONE", []
     found = results(files, repo, test, reports)
     if not found:
@@ -301,10 +306,10 @@ def _criterion(files, repo, key, its, reports):
 def evaluate(db, ws, given=()):
     """What the reports ``given`` prove of the specifications in this checkout, or None when there are none. What waits for a
     person says nothing here: it is on this machine only, and nobody accepted what it adds or takes out."""
-    refs, accepted = [], {}
+    refs, accepted, waits = [], {}, waiting(ws)
     for row in db.execute("SELECT id,repo,path,sha FROM files WHERE path GLOB '.atipspec/specs/*.md' ORDER BY repo,path"):
         ref, repo, path, sha = row
-        if (its := specs._under(ws, ref)) is not None:  # the index has what waits in its place
+        if ref in waits and (its := specs._under(ws, ref)) is not None:  # the index has what waits in its place
             if (said := drafts.agreed(ws, ref)) is None:
                 continue
             accepted[ref], sha = its, digest(said)
@@ -314,7 +319,7 @@ def evaluate(db, ws, given=()):
     reports, pages, files = read(db, ws, given), [], Files(ws, db)
     broken = {ref: why for ref, why in unread(db).items() if ref not in accepted}
     for ref, repo, path, sha in refs:
-        its = accepted[ref] if ref in accepted else specs.shape(ws, ref)
+        its = accepted[ref] if ref in accepted else specs.shape(ws, ref, files.said)
         page = {"repository": repo, "path": path, "sha256": sha, "retired": bool(its.get("retired")), "problem": None, "criteria": [], "lost_code": []}
         pages.append(page)
         if page["retired"]:
@@ -324,7 +329,7 @@ def evaluate(db, ws, given=()):
             page["problem"] = clean_text("; ".join(wrong) or broken.get(ref) or "no criterion can be read in it", 300)
         for key, one in sorted((its.get("criteria") or {}).items()):
             page["criteria"].append(_criterion(files, repo, key, one, reports))
-            page["lost_code"] += [name for name in one["code"] if not specs._alive(ws, specs.linked(repo, name))]
+            page["lost_code"] += [name for name in one["code"] if not specs._alive(files.said, specs.linked(repo, name))]
     states = Counter(one["state"] for page in pages for one in page["criteria"])
     absent = sorted(repo for repo in ws.repos if not ws.repository(repo).is_dir())
     return {
@@ -363,8 +368,9 @@ def text(found, result, failed=(), limits=()):
     was not proven or could not be looked at, that makes the result partial as well."""
     counts = found["summary"]
     failures, open_ = verdict(found)
-    failures += [item for item in failed if item not in failures]
-    unseen = [clean_text(item, 600) for item in limits if item not in open_]
+    told, known = {*failures}, {*open_}
+    failures += [item for item in failed if item not in told]
+    unseen = [clean_text(item, 600) for item in limits if item not in known]
     manual = [f"{page['path']} {one['id']}: {clean_text(one['text'], 100)}" for page in found["specifications"] for one in page["criteria"]
               if one["state"] == MANUAL]
     lost = [f"{page['path']}: {', '.join(page['lost_code'])}" for page in found["specifications"] if page["lost_code"]]

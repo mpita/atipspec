@@ -36,6 +36,8 @@ atipspec workspace restore 20270110T091500-before-update-3f2a1b.db
 
 Solo una persona repone una, en su terminal. También se copia lo que había. Para volver a una versión anterior, repón la copia e instala esa versión antes de abrir tu asistente.
 
+Una tarea que empezó con una versión 1.x puede terminar con otra, anterior o posterior. Solo se pierde un aviso cuando la 1.0 termina una tarea que empezó la 1.1: que el código de una especificación cambió y su página no. Ese aviso nunca detuvo una tarea.
+
 ## Versiones anteriores
 
 Los proyectos de la 0.3.1 funcionan: ejecuta `atipspec install --update` en uno guiado. Los proyectos de las versiones candidatas de la 0.5.0 y la 1.0.0 funcionan: ejecuta `atipspec init`. Las compilaciones de desarrollo que nunca se publicaron no se leen; si una dejó un índice, se conserva en `.atipspec/tmp/`.

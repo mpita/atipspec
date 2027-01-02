@@ -33,3 +33,7 @@ Especificações e ajustes vão para o Git; tarefas e o mapa do código ficam na
 ## Reconstruir ou apagar
 
 `index.db` só guarda o que pode ser lido de novo: o AtipSpec o atualiza sozinho, e você pode apagá-lo a qualquer momento. Apagar `state.db` ou `state/` perde as suas tarefas e aprovações. Uma atualização que muda `state.db` [faz antes uma cópia](compatibility.md#copies).
+
+## O que cada tarefa guarda
+
+Como o seu projeto estava quando ela começou, para dizer depois o que mudou: uns 120 bytes por arquivo, e uns 200 por especificação. Não copia as suas especificações, porque o commit em que ela começou as tem. Onde ainda não há nenhum commit, copia-as: faça o primeiro antes de escrever muitas.

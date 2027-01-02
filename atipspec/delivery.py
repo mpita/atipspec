@@ -392,6 +392,17 @@ PAGE = {"intent": "goal", "out_of_scope": "out of scope", "fits": "where it fits
 RETIRED = ("superseded", "retired", "rejected")
 
 
+def capability(text: str) -> str | None:
+    """The one that a living specification says that it is of, as living() has it, for who looks for it in many: its first lines say it."""
+    try:
+        if not text.startswith("---") or any(len(line) > LONGEST_LINE for line in text.splitlines()):
+            return None
+        meta, _ = frontmatter.split(text)
+    except ValueError:
+        return None
+    return None if meta.get("status") in RETIRED else Spec(meta, None, [], [], []).capability
+
+
 def living(text: str, name: str) -> dict:
     """What a living specification says: its criteria with their links, its page and everything else (`rest`), as it is
     written."""

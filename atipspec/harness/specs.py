@@ -18,10 +18,11 @@ import os
 import json
 import posixpath
 import re
+import subprocess
 import time
 from collections import Counter
 
-from ..delivery import PAGE, REQ_PATTERN, living
+from ..delivery import PAGE, REQ_PATTERN, capability, living
 from ..errors import AtipSpecError
 from ..gitrepo import blobs, history, texts
 from ..junit import bare, covers, read_report, report_time, unloadable
@@ -29,10 +30,10 @@ from ..trust import canonical, date_time, digest, read_regular, timestamp
 from ..ui import visible
 from . import access, chat, drafts, naming, tracking
 from .given import decisions as binding, waiting
-from .quality import TEST_PATH
+from .quality import TEST_PATH, listed
 from .records import started
 from .store import bounded, clean_text, emit, get, put, title
-from .workspace import local, require
+from .workspace import local, relative, require
 
 CRITERION = "criterion"  # the provenance of the links between a specification, its tests and its code
 FOLDER = ".atipspec/specs"
@@ -69,15 +70,49 @@ def linked(repo, name):
     return f"file:{other[1] if other else repo}:{path}" + (f"#{symbol.replace('::', '.')}" if symbol else "")
 
 
-def _text(ws, ref, errors="strict"):
-    _, repo, name = ref.split(":", 2)
-    try:
-        path = drafts.place(ws.repository(repo), name)
-        if path.name not in os.listdir(path.parent):
+class Texts:
+    """What the files of the project say now, for who asks for many of them and changes none meanwhile: each folder, and the drafts of each
+    repository, are looked at once, and each file is read once."""
+
+    def __init__(self, ws):
+        self.ws, self.drafts, self.folders, self.said = ws, {}, {}, {}
+
+    def _folder(self, repo, name):
+        """(Where a folder is, the names that are in it)."""
+        if (repo, name) not in self.folders:
+            try:
+                path = local(self.ws.repository(repo), name) if name else self.ws.repository(repo)
+                self.folders[repo, name] = path, {*os.listdir(path)}
+            except (OSError, ValueError, KeyError, AtipSpecError):
+                self.folders[repo, name] = None, ()
+        return self.folders[repo, name]
+
+    def _read(self, ref):
+        """(What it says, whether all of it is text), or None when it cannot be read."""
+        _, repo, name = ref.split(":", 2)
+        if name.startswith(FOLDER + "/"):
+            if repo not in self.drafts:
+                self.drafts[repo] = drafts.held(self.ws.repository(repo))
+            name = self.drafts[repo].get(name, name)
+        folder, _, last = relative(name).as_posix().rpartition("/")
+        path, there = self._folder(repo, folder)
+        if last not in there or (path / last).is_symlink():
             return None  # one with other capitals is there, on a disk that takes them for the same
-        return read_regular(path).decode("utf-8", errors)
-    except (OSError, ValueError, KeyError, AtipSpecError):
-        return None
+        raw = (path / last).read_bytes()
+        said = raw.decode("utf-8", "replace")
+        return said, "\ufffd" not in said or said.encode("utf-8") == raw
+
+    def text(self, ref, errors="strict"):
+        if ref not in self.said:
+            try:
+                self.said[ref] = self._read(ref)
+            except (OSError, ValueError, KeyError, AtipSpecError):
+                self.said[ref] = None
+        return self.said[ref][0] if self.said[ref] and (self.said[ref][1] or errors != "strict") else None
+
+
+def _text(ws, ref, errors="strict"):
+    return Texts(ws).text(ref, errors)
 
 
 def _named(ws, ref, folder=FOLDER + "/"):
@@ -85,9 +120,9 @@ def _named(ws, ref, folder=FOLDER + "/"):
     return f"{ref.split(':')[1]}:" * (len(ws.repos) > 1) + folder + ref.rpartition("/")[2]
 
 
-def shape(ws, ref):
-    """What a specification says now. Empty when there is no file."""
-    text = _text(ws, ref, "replace")
+def shape(ws, ref, texts_=None):
+    """What a specification says now. Empty when there is no file. ``texts_``: see Texts, for who reads many."""
+    text = (texts_ or Texts(ws)).text(ref, "replace")
     return {} if text is None else living(text, ref.split(":", 2)[2])
 
 
@@ -132,17 +167,51 @@ def naming_file(db, ws, file):
     return found
 
 
+def _held_by(db, first, last):
+    """What the index knows of the code that each specification names, of those from the first one to the last in the order of their
+    references: {specification: {link: digest}}. That of a name is without comments."""
+    found = {}
+    for row in db.execute(
+            "SELECT e.owner,e.target,n.payload,f.sha FROM edges e LEFT JOIN nodes n ON n.id=e.target LEFT JOIN files f ON f.id=e.target "
+            "WHERE e.owner>=? AND e.owner<=? AND e.provenance=? AND e.type='implemented-by'", (first, last, CRITERION)):
+        if held := row["sha"] or (json.loads(row["payload"] or "null") or {}).get("held"):
+            found.setdefault(row["owner"], {})[row["target"]] = held
+    return found
+
+
 def _held(db, ref):
-    """What the index knows of the code that a specification names: {link: digest}. That of a name is without comments."""
-    return {row["target"]: held for row in db.execute(
-        "SELECT e.target,n.payload,f.sha FROM edges e LEFT JOIN nodes n ON n.id=e.target LEFT JOIN files f ON f.id=e.target "
-        "WHERE e.owner=? AND e.provenance=? AND e.type='implemented-by'", (ref, CRITERION))
-        if (held := row["sha"] or (json.loads(row["payload"] or "null") or {}).get("held"))}
+    return _held_by(db, ref, ref).get(ref, {})
 
 
-def shapes(db, ws):
-    return {ref: (found := shape(ws, ref)) and {**found, "held": _held(db, ref)}
-            for (ref,) in db.execute("SELECT id FROM files WHERE path GLOB '.atipspec/specs/*.md'").fetchall()}
+def every(db):
+    """The specifications that the index has."""
+    return [ref for (ref,) in db.execute("SELECT id FROM files WHERE path GLOB '.atipspec/specs/*.md'")]
+
+
+def shapes(ws, refs):
+    """What each of these specifications says now."""
+    said = Texts(ws)
+    return {ref: shape(ws, ref, said) for ref in refs}
+
+
+MARK = 12  # characters of a digest: enough to say that something is not as it was
+
+
+def begins(db, ws):
+    """What a work that starts now keeps of the specifications, as nothing else will say it later: where Git has no commit yet, what each
+    one says; and how the code that each one names is. Where there is a commit, that has the pages: see settled()."""
+    now, held = tracking.revisions(db), {}
+    for repo in ws.repos:
+        held.update(_held_by(db, f"file:{repo}:{FOLDER}/", f"file:{repo}:{FOLDER}/\U0010ffff"))
+    alone = [ref for ref in every(db) if not tracking.commit_of(now, ref.split(":")[1])]
+    return {"specs": {ref: its and {**its, "held": held.get(ref, {})} for ref, its in shapes(ws, alone).items()},
+            "held": {ref: {link: sha[:MARK] for link, sha in its.items()} for ref, its in held.items()}}
+
+
+def _held_then(start, ref):
+    """How the code that a specification names was when the work began: {link: mark}. An earlier version kept it with what each one said."""
+    held = ((start.get("specs") or {}).get(ref) or {}).get("held") or (start.get("held") or {}).get(ref) or {}
+    return {link: sha[:MARK] for link, sha in held.items()}
 
 
 def _said(thing):
@@ -223,8 +292,9 @@ def settled(db, ws, ref, now, tasks, start=None):
     if not last and head and repo in ((start or {}).get("revisions") or {}):  # it may be written and committed in one command
         first = tracking.commit_of(start["revisions"], repo)
         last = {"spec": at(first) if first else start["specs"].get(ref) or {}, "at": "", "revision": first}
-    if not last:
-        last = noted(db, ref, at(head) if head else (start or {}).get("specs", {ref: now}).get(ref) or {})
+    if not last:  # without a commit now, what the work kept when it began or, if there was one then, what that has
+        then = tracking.commit_of((start or {}).get("revisions"), repo) if root.is_dir() else None
+        last = noted(db, ref, at(head) if head else (start or {}).get("specs", {ref: now}).get(ref) or at(then))
     mark, seen = _mark(now), {half for note in notes if note["at"] == last["at"] for half in note.get("half", ())}
     if not head or last.get("known") == [head, mark]:  # it was looked at, and nothing of it is of others
         return last, last["spec"], now
@@ -344,6 +414,22 @@ def half(db, ws, task, refs, start=None):
             found[ref] = {"old": old, "new": new, "mark": mark, "apart": APART + mark in said, "agreed": whole or mark in said,
                           "task": next((other["id"] for other in tasks[1:] if other["status"] in tracking.OPEN and ref in other["files"]), None)}
     return found
+
+
+def _to_look_at(db, ws, task):
+    """The specifications that may be half done: those that a work noted, those with something that waits and those of which Git has another
+    text, or none. Nothing is missing of any other, and nobody has to read it to know."""
+    there, tasks, actual = {*every(db)}, _ledger(db, task), tracking.revisions(db)
+    left, half_ = ({ref for other in tasks for ref in other.get(kept) or () if ref.split(":")[1] in ws.repos} for kept in ("_left", "_specs"))
+    found = {*half_, *waiting(ws)}
+    for repo in ws.repos:
+        try:
+            head, root = tracking.commit_of(actual, repo), ws.repository(repo)
+            found |= {f"file:{repo}:{name}" for asked in (("diff", "-z", "--relative", "--no-renames", "--name-only", head), ("ls-files", "-z", "-o"))
+                      for name in listed(root, *asked, "--", FOLDER)} if head else {ref for ref in there if ref.split(":")[1] == repo}
+        except (OSError, ValueError, AtipSpecError, subprocess.SubprocessError):
+            found |= {ref for ref in there if ref.split(":")[1] == repo}  # Git cannot tell: all of them are looked at
+    return left | there & found
 
 
 def changes(db, ws, task, start):
@@ -591,7 +677,10 @@ def _tests_that_go(db, ws, task, asked):
     """The tests of what a proposal no longer asks for, {page: [[file, name, what it checked]]}: a person reads their names, and that yes is
     to those too. Only one that is there once, or was when the work began, or that they let go already in it, and that no other criterion may name.
     Any other is asked at the end."""
-    pages = {**shapes(db, ws), **{ref: new for ref, (_, new) in asked.items()}}
+    kept = {c["text"] for _, new in asked.values() for c in (new or {}).get("criteria", {}).values()}
+    if all(text in kept for ref, (old, _) in asked.items() for *_, text in _tests(ref, old)):
+        return {}  # nothing goes, and no other page has to be read
+    pages = {**shapes(ws, every(db)), **{ref: new for ref, (_, new) in asked.items()}}
     now, before, found = [its for ref, spec in pages.items() for its in _tests(ref, spec)], let_go(db, ws, task), {}
     asks = {c["text"] for spec in pages.values() for c in (spec or {}).get("criteria", {}).values()}
     began = _began_with(db, ws, task, {file for ref, (old, _) in asked.items() for file, *_ in _tests(ref, old)})
@@ -614,7 +703,7 @@ def let_go(db, ws, task):
         agreed, gone = task.get("specified") or {}, [its for tests in (body.get("removes") or {}).values() for its in tests]
         if not gone or any(str(mark).partition(":")[0] != str(agreed.get(ref)).partition(":")[0] for ref, mark in pages.items()):
             return set()
-        there = shapes(db, ws)
+        there = shapes(ws, every(db))
         now, asks = [its for ref, spec in there.items() for its in _tests(ref, spec)], {c["text"] for spec in there.values() for c in (spec or {}).get("criteria", {}).values()}
         back = {(file, name) for file, name, what in gone if what in asks}
         return {(file, name) for file, name, _ in gone if (file, name) not in back and _of_nobody(ws, now, file, name)}
@@ -1242,8 +1331,9 @@ def question(db, ws, task, found, files=()):
         lacks = [label for key, label in PAGE.items() if not new.get("page", {}).get(key)]
         lacks = [] if old or not new or new["retired"] else lacks + ([] if new["criteria"] else ["criteria (`- AC-001: ...`)"])
         if not old and new.get("capability"):
+            said = Texts(ws)
             lacks += [f"a capability of its own: {new['capability']} is already in {_named(ws, other)}{_instead(ws, ref, other)}"
-                      for other, its in shapes(db, ws).items() if other != ref and its.get("capability") == new["capability"]]
+                      for other in every(db) if other != ref and capability(said.text(other, "replace") or "") == new["capability"]]
         lacks += new.get("problems", [])
         lacks += [f"a criterion that can be read in {key} (as `- AC-001: ...`)"
                   for key in new.get("unread", []) if key not in old.get("unread", [])]
@@ -1422,9 +1512,7 @@ def checks(db, ws, task, start, found, risk, changed, reports, new_tests):
     if lost or moved:
         yield "specifications", "UNKNOWN", "; ".join([*lost, *moved]) + (
             ": update it or retire it (status: retired)" if lost else ": check it"), False, None
-    there = {ref for (ref,) in db.execute("SELECT id FROM files WHERE path GLOB '.atipspec/specs/*.md'")}
-    gone = {ref for other in _ledger(db, task) for ref in other.get("_left") or () if ref.split(":")[1] in ws.repos}
-    for ref, its in half(db, ws, task, (there | gone) - _own(task)[0]).items():
+    for ref, its in half(db, ws, task, _to_look_at(db, ws, task) - _own(task)[0]).items():
         unsaid = "" if its["agreed"] else " and nobody agreed it"
         here = f": atipspec resume {its['task'][:12]}" if its["task"] else ", edit it and go on"
         yield "specifications", "UNKNOWN", f"{_named(ws, ref, '')} " + (
@@ -1434,33 +1522,33 @@ def checks(db, ws, task, start, found, risk, changed, reports, new_tests):
             if its["new"] else f"was deleted{unsaid}. Restore it or, if nobody wants it, restore it retired (status: retired)"), False, None
 
 
-def _alive(ws, ref):
-    """Whether the file of a link exists and, in Python, still writes the name it points to."""
+def _alive(said, ref):
+    """Whether the file of a link exists and, in Python, still writes the name it points to. ``said``: see Texts."""
     file, _, symbol = ref.partition("#")
-    text = _text(ws, file)
+    text = said.text(file)
     name = re.sub(r"\[.*\]$", "", symbol).rpartition(".")[2] if file.endswith(".py") else ""
-    return text is not None and (not name or bool(re.search(rf"(?<!\w){re.escape(name)}(?!\w)", text)))
+    return text is not None and (not name or name in text and bool(re.search(rf"(?<!\w){re.escape(name)}(?!\w)", text)))
 
 
-def _gone(ws, ref):
+def _gone(said, ref):
     """What the criteria of a specification name that is no longer there: what to say, and its reference."""
-    return [(f"{ac} lost {name}", link) for ac, its in shape(ws, ref).get("criteria", {}).items()
-            for name in [*its["tests"], *its["code"]] if not _alive(ws, link := linked(ref.split(":")[1], name))]
+    return [(f"{ac} lost {name}", link) for ac, its in shape(said.ws, ref, said).get("criteria", {}).items()
+            for name in [*its["tests"], *its["code"]] if not _alive(said, link := linked(ref.split(":")[1], name))]
 
 
 def _drift(db, ws, start, found, changed):
     """What this change left without its test or its code, and the code named by a specification that is another
     one while the specification stayed the same. In doubt, nothing: a false warning costs a good specification."""
-    lost, moved = [], []
+    lost, moved, texts_ = [], [], Texts(ws)
     for ref in sorted(_naming(db, changed) | set(found)):
         name = _named(ws, ref, "")
-        gone = [said for said, link in _gone(ws, ref) if ref in {*found, *changed} or link.partition("#")[0] in changed]
-        old, now = (start.get("specs") or {}).get(ref, {}).get("held") or {}, _held(db, ref)
-        other = sorted({p.partition("#")[0].split(":", 2)[2] for p in old if p in now and old[p] != now[p]})
+        gone = [said for said, link in _gone(texts_, ref) if ref in {*found, *changed} or link.partition("#")[0] in changed]
+        old, now = _held_then(start, ref), _held(db, ref)
+        other = sorted({p.partition("#")[0].split(":", 2)[2] for p in old if p in now and old[p] != now[p][:MARK]})
         if gone:
             lost.append(f"{name}: {', '.join(gone)}")
         elif other and ref not in changed:
-            of = [ac for ac, its in shape(ws, ref)["criteria"].items() if any(
+            of = [ac for ac, its in shape(ws, ref, texts_)["criteria"].items() if any(
                 linked("", code).partition("#")[0].split(":", 2)[2] in other for code in its["code"])]
             moved.append(f"{name} {', '.join(of)}: {', '.join(other[:3])} changed and it did not")
     return lost, moved
@@ -1468,12 +1556,12 @@ def _drift(db, ws, start, found, changed):
 
 def loose(db, ws):
     """The current specifications that name something, all of it gone, and what is gone of the others."""
-    found = {"specifications": [], "lost": []}
+    found, texts_ = {"specifications": [], "lost": []}, Texts(ws)
     for ref, path, repo in db.execute(
             "SELECT n.owner,f.path,f.repo FROM nodes n JOIN files f ON f.id=n.owner "
             "WHERE n.kind='specification' AND n.state='observed' ORDER BY n.owner").fetchall():
-        gone = [said for said, _ in _gone(ws, ref)]
-        if gone and len(gone) == sum(len([*c["tests"], *c["code"]]) for c in shape(ws, ref)["criteria"].values()):
+        gone = [said for said, _ in _gone(texts_, ref)]
+        if gone and len(gone) == sum(len([*c["tests"], *c["code"]]) for c in shape(ws, ref, texts_)["criteria"].values()):
             found["specifications"].append(f"{repo}:{path}")
         elif gone:
             found["lost"].append(f"{_named(ws, ref)}: {', '.join(gone)}")
