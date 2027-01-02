@@ -87,8 +87,8 @@ class Graph:
 
     def imports(self, owner, spec, origin, revision, confidence):
         """Link a file to what it imports. What it says is stored too: a file that comes or goes can change what it means."""
-        target, could = self.modules.meant(owner, spec)
         self.db.execute("INSERT OR REPLACE INTO imports VALUES(?,?,?)", (owner, spec, self.means(owner, spec)))
+        target, could = self.modules.meant(owner, spec)
         for file, relation, sure in ((target.partition("#")[0], "imports", confidence), *((file, "could-import", 0) for file in could)):
             if file != owner:
                 self.edge(owner, owner, file, relation, origin, revision, sure)

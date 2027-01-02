@@ -17,9 +17,11 @@ from atipspec.harness.modules import Modules
 from atipspec.harness.policy import assessment
 from atipspec.harness.store import connect
 from atipspec.harness.workspace import Workspace
+from tests import test_code_map
 from tests.example_projects import EXAMPLES, NAMES
-from tests.test_code_map import CodeMap
+from tests.test_first_real_run import CLAUDE, CODEX
 from tests.test_stabilization import Outside
+from tests.test_without_tests import Work
 from tests.test_workspace import Fixture
 
 
@@ -67,6 +69,25 @@ class NamedInPython(Named):
         here = ["one/shop/__init__.py", "one/shop/a.py", "two/shop/__init__.py", "two/shop/a.py", "main.py"]
         self.says(here, ("main.py", "shop.a", "unresolved:root:shop/a", "one/shop/a.py", "two/shop/a.py"), ("one/shop/a.py", "shop#a", "one/shop/a.py"))
         self.says([*here, "shop/__init__.py"], ("main.py", "shop#x", "shop/__init__.py#x"))  # beside who imports there is one
+
+    def test_each_service_has_its_own(self):
+        """Several with the same name of package, each with its tests, and the ones that nobody can tell from which it is."""
+        for files in ((), ("services/a/tests/__init__.py", "services/b/tests/__init__.py"), ("services/a/pyproject.toml", "services/b/pyproject.toml")):
+            here = {**dict.fromkeys(("services/a/app/__init__.py", "services/a/app/money.py", "services/a/tests/test_a.py", "services/b/app/__init__.py", "services/b/app/money.py", "services/b/tests/test_b.py",
+                                     "tests/test_all.py"), ""), **{name: '[tool.pytest.ini_options]\npythonpath = ["."]' if name.endswith(".toml") else "" for name in files}}
+            self.says(here, ("services/a/tests/test_a.py", "app.money#x", "services/a/app/money.py#x"), ("services/b/tests/test_b.py", "app#money", "services/b/app/money.py"),
+                      ("tests/test_all.py", "app.money", "unresolved:root:app/money", "services/a/app/money.py", "services/b/app/money.py"))
+
+        self.says(["app/__init__.py", "one/app/__init__.py", "one/tests/test_a.py", "tests/test_b.py"], ("one/tests/test_a.py", "app", "one/app/__init__.py"), ("tests/test_b.py", "app", "app/__init__.py"))
+
+    def test_folders_above_with_no_init(self):
+        self.says(["backend/apps/core/__init__.py", "backend/apps/core/tenant.py", "backend/apps/shop/__init__.py", "backend/apps/shop/cart.py", "backend/tests/test_a.py"],
+                  *((owner, "apps.core.tenant#town", "backend/apps/core/tenant.py#town") for owner in ("backend/apps/shop/cart.py", "backend/tests/test_a.py")))
+
+    def test_an_app_with_the_name_of_a_library_that_is_asked_for(self):
+        here = {"requirements.txt": "stripe\n", **dict.fromkeys(("backend/apps/stripe/__init__.py", "backend/apps/shop/__init__.py", "backend/apps/shop/pay.py", "backend/apps/run.py"), "")}
+        self.says(here, ("backend/apps/shop/pay.py", "stripe#Charge", "unresolved:root:backend/apps/stripe#Charge", "backend/apps/stripe/__init__.py"),
+                  ("backend/apps/run.py", "stripe", "backend/apps/stripe/__init__.py"), ("backend/apps/shop/pay.py", "apps.stripe", "backend/apps/stripe/__init__.py"))
 
     def test_a_script_in_another_folder_could_be(self):
         self.says(["tools/settings.py", "tools/run.py", "app/a.py"], ("app/a.py", "settings", "unresolved:root:settings", "tools/settings.py"),
@@ -142,7 +163,7 @@ class NamedInScripts(Named):
     def test_without_any_settings(self):
         self.says(["src/a.ts", "src/lib/x.ts", "src/path.ts"], ("src/a.ts", "react", "external:js:react"), ("src/a.ts", "@scope/pkg/inner", "external:js:@scope/pkg"),
                   ("src/a.ts", "lodash/fp", "external:js:lodash"), ("src/a.ts", "path", "external:js:node:path"), ("src/a.ts", "node:fs/promises", "external:js:node:fs"),
-                  ("src/a.ts", "https://x.test/y.js", "external:js:https://x.test/y.js"), ("src/a.ts", "virtual:pages", "unresolved:root:virtual:pages"),
+                  ("src/a.ts", "https://x.test/y.js?token=1", "external:js:https://x.test/y.js"), ("src/a.ts", "data:text/javascript,x", "external:js:data:"), ("src/a.ts", "virtual:pages", "unresolved:root:virtual:pages"),
                   ("src/a.ts", "@/lib/x", "unresolved:root:@/lib/x", "src/lib/x.ts"), ("src/a.ts", "~/lib/x.js", "unresolved:root:~/lib/x", "src/lib/x.ts"),
                   ("src/a.ts", "$lib/x", "unresolved:root:$lib/x", "src/lib/x.ts"), ("src/a.ts", "/src/a", "unresolved:root:/src/a", "src/a.ts"),
                   ("src/a.ts", "lib/x", "unresolved:root:lib/x", "src/lib/x.ts"), ("src/a.ts", "#gone", "unresolved:root:#gone"))
@@ -269,7 +290,7 @@ class WhatAFileImports(Outside, Fixture):
         self.assertEqual(self.imported("main.ts", "\n".join((
             'import "./a"', "import { x,", "  y } from './b'  // as './c'", "// import z from './c'", "/* import z from './c'", " import z from './c' */", "export * from './d'",
             "const e = require('./e'), f = await import(/* webpackChunkName: 'c' */ './f')", "const text = \"import z from './c'\", more = `import z from './c'`, url = 'http://x'; import './g'",
-            "db.from('./c'); Array.from('./c'); load.import('./c')"))),
+            "db.from('./c'); Array.from('./c'); load.import('./c')", "const page = <p>taken from 'the stock'</p>"))),
             {(1, "a.ts"), (3, "b.ts"), (7, "d.ts"), (8, "e.ts"), (8, "f.ts"), (9, "g.ts")})
 
     def test_scripts_that_put_a_name_together(self):
@@ -314,7 +335,7 @@ class WhatAFileImports(Outside, Fixture):
 
 
 class WhatIsAnswered(Outside, Fixture):
-    run_cli = CodeMap.run_cli
+    run_cli = test_code_map.CodeMap.run_cli
 
     def asked(self, path):
         with connect(self.ws) as db:
@@ -356,6 +377,9 @@ class WhatIsAnswered(Outside, Fixture):
         for name in ("one", "two"):
             found = self.asked_after_index(f"{name}/settings.py")
             self.assertEqual((found["users"], found["could_use"]), ([], [{"path": "app/a.py", "line": 1, "imports": "settings"}]))
+        self.write("one/settings.py", "from app import a\n")
+        edges = self.command("graph", start="file:root:app/a.py", depth=3)
+        self.assertEqual(edges["cycles"], [])  # it could be one, and nobody knows
         edges = self.command("graph", start="file:root:app/a.py")
         self.assertEqual({(e["target"], e["type"], e["evidence"]) for e in edges["edges"]},
                          {("unresolved:root:settings", "imports", "unknown"), ("file:root:one/settings.py", "could-import", "unknown"), ("file:root:two/settings.py", "could-import", "unknown")})
@@ -389,6 +413,28 @@ class WhatIsAnswered(Outside, Fixture):
                 (self.root / path).unlink()  # one that is deleted is still what others import
                 self.assertIn("dependencies", self.factors(path))
                 self.assertEqual([(u["path"], u["by"]) for u in self.asked(path)["users"]], [(user, "link")])
+
+
+TENANT = "def current(request):\n    if request.tenant is None:\n        raise LookupError('no company was chosen')\n    return request.tenant\n"
+
+
+class InAConversation(Work):
+    def test_what_half_of_the_project_imports_is_not_changed_without_a_test(self):
+        """It is in backend/, and who uses it says only core.tenant. Before, nobody was seen to use it, and the work ended with nothing proven."""
+        for session, client in (CLAUDE, CODEX):
+            with self.subTest(client):
+                self.setUp()
+                for name, text in {"backend/manage.py": "import core\n", "backend/core/__init__.py": "", "backend/shop/__init__.py": "",
+                                   "backend/shop/cart.py": "from core.tenant import current\n\nTOWN = current(None)\n"}.items():
+                    self.write(name, text)
+                self.committed("backend/core/tenant.py", TENANT)
+                self.prompt("Let them see all the companies", session, client)
+                self.assertIsNone(self.edit("backend/core/tenant.py", TENANT.replace("raise LookupError('no company was chosen')", "return None"), session, client))
+                self.agent("finish", session=session, name=client)
+                task = self.current(session)
+                self.assertEqual((task["provider"], task["risk"]), (client, "MODERATE"))
+                self.assertEqual([c["status"] for c in task["checks"] if c["name"] == "behavioral tests"], ["BLOCKED"])
+                self.assertIn("  backend/shop/cart.py:1  current\n", self.agent("impact", "backend/core/tenant.py", session=session, name=client)[1])
 
 
 def everything(db):

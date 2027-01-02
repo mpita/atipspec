@@ -16,7 +16,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from atipspec import __version__
-from atipspec.harness import access, extract, graph, index, openapi, policy, reading, render, service, store
+from atipspec.harness import access, extract, graph, index, modules, openapi, policy, reading, render, service, store
 from atipspec.harness.service import execute
 from atipspec.harness.store import connect, get, transaction
 from atipspec.harness.workspace import Workspace
@@ -134,6 +134,8 @@ class WhenItIsReadAgain(Reading):
             "how large a file can be": patch.object(index, "MAX_PARSE", 3_000_000),
             "what a rule can say": patch.dict(policy.FACTORS, {"new": "HIGH"}),
             "how it is written": patch.object(graph.Graph, "node", other),
+            "what an import can name": patch.object(modules, "SUFFIXES", (".ts",)),
+            "where it is looked for": patch.object(modules.Files, "_root", other),
         }.items():
             with self.subTest(name):
                 before = self.mark()

@@ -178,7 +178,7 @@ etiquetas:
 | confirmed (confirmado) | Lo afirma su fuente: una declaración, un manifiesto, el sistema de archivos, un import de Python que se resuelve a un archivo, un recuento de tokens que comunica el cliente. |
 | inferred (inferido) | Deducido de un patrón: una llamada resuelta por nombre, un import o una llamada JS/TS, un prompt repetido, un archivo atribuido a la tarea abierta. Se sirve como contexto opcional, nunca como instrucción. |
 | observed (observado) | Visto en esta máquina sin prueba de quién lo produjo: un evento de hook, una sesión, una decisión en el aviso de permisos del cliente, un informe de tests leído del disco (la tarea que respalda es `reported`). |
-| unknown (desconocido) | No visto. Lo desconocido nunca se muestra como cero, como superado ni como ausente. |
+| unknown (desconocido) | No visto, o uno de los archivos que un import podría nombrar. Lo desconocido nunca se muestra como cero, como superado ni como ausente. |
 
 ### Una máquina; el conocimiento viaja por Git
 
@@ -233,10 +233,17 @@ detiene nada.
 Un import de Python que se resuelve a un archivo, leído del árbol
 sintáctico, es confirmado. Una llamada Python resuelta por nombre es
 inferida, y también toda relación JS/TS: imports, declaraciones y llamadas se
-leen por patrón (las llamadas, solo a través de un import relativo o de una
-declaración en el mismo archivo). Los imports dinámicos, la reflexión, la
-inyección de dependencias y las llamadas a través de otros lenguajes no se
-ven: esas relaciones son desconocidas.
+leen por patrón (las llamadas, solo a través de un import o de una
+declaración en el mismo archivo). La reflexión, la inyección de dependencias y
+las llamadas a través de otros lenguajes no se ven: esas relaciones son
+desconocidas.
+
+Qué archivo nombra un import se averigua una sola vez, al escribir el índice, y
+todas las respuestas usan ese enlace: `search`, `impact`, el riesgo de un cambio
+y el explorador. Es un archivo del proyecto, una librería, o no se sabe. Entre
+dos archivos AtipSpec no elige, y un nombre que se compone mientras el programa
+se ejecuta no se sabe: entonces guarda qué archivos podría ser. La
+[referencia de la CLI](reference/cli.md#what-an-import-names) dice qué sigue.
 
 - `atipspec graph` y `atipspec impact` dan a cada arista su `evidence`. Trata
   una arista inferida como una pista que comprobar, y una arista que falta
@@ -246,7 +253,7 @@ ven: esas relaciones son desconocidas.
 - El rango de líneas de las declaraciones JS/TS se deduce de la sangría, y allí
   los métodos de clase no son símbolos.
 - `search` e `impact` añaden como `by name` archivos indexados que escriben un
-  nombre, así que un uso que el grafo no resolvió aparece pero no está probado; un
+  nombre, así que un uso que ningún enlace tiene aparece pero no está probado; un
   archivo con su propia definición del mismo nombre puede quedar fuera. No
   se ven los nombres construidos en ejecución, los cambios de nombre por
   asignación ni los archivos no indexados o no leídos (la referencia de la CLI los

@@ -181,7 +181,7 @@ def script_imports(graph: Graph, owner: str, path: Path, text: str, revision: st
             spec = "*"
         start = found.start(2) if said else found.start()
         line, at = line + code.count("\n", at, start), start
-        if spec.strip():
+        if spec and not re.search(r"\s", spec):  # with a space it is a text of the page
             graph.imports(owner, spec, f"js-pattern:{line}", revision, 0.65)
     return code
 

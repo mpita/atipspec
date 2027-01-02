@@ -22,11 +22,11 @@ UNRESOLVED = "unresolved:"  # then the repository and where it would be, with no
 # What a specifier can stand for: `./x`, and `./x.js` that is written x.ts.
 SUFFIXES = (".ts", ".tsx", ".js", ".jsx", ".mts", ".cts", ".mjs", ".cjs", ".json", ".d.ts")
 WRITTEN = {".js": (".js", ".ts", ".tsx", ".jsx", ".d.ts"), ".jsx": (".jsx", ".tsx"), ".mjs": (".mjs", ".mts"), ".cjs": (".cjs", ".cts")}
-PROGRAM = re.compile(r"(?:\.d)?\.[cm]?[jt]sx?$|\.py$")
+EXTENSION = re.compile(r"(?:\.d)?\.[cm]?[jt]sx?$|\.py$")
 # What is declared, in the name of a file or of its node: when one changes, an import of any other file can mean something else.
 CONFIG = re.compile(r"(?:^|[/:])(?:pyproject\.toml|package\.json|[jt]sconfig[\w.-]*\.json|requirements(?:[\w.-]*|/[\w.-]+)\.txt)$")
 PACKAGE = re.compile(r"(@[\w.~-]+/)?\w[\w.-]*")
-SCHEME = re.compile(r"(?:node|bun|npm|jsr|https?|data):")  # with any other, a tool of the project makes it
+SCHEME = re.compile(r"(?:node|bun):[^/]+|(?:npm|jsr|https?):.+|data:")  # with any other, a tool of the project makes it
 NODE = frozenset("""assert async_hooks buffer child_process cluster console constants crypto dgram diagnostics_channel dns domain events fs
     http http2 https inspector module net os path perf_hooks process punycode querystring readline repl stream string_decoder sys timers tls
     trace_events tty url util v8 vm wasi worker_threads zlib""".split())
@@ -36,7 +36,7 @@ LOOSE = re.compile(r'("(?:[^"\\]|\\.)*")|//[^\n]*|/\*.*?\*/|,(?=\s*[}\]])', re.D
 
 def stem(name):
     """The name of a file as a module: with no extension, and the folder for the file that stands for it."""
-    name = PROGRAM.sub("", name)
+    name = EXTENSION.sub("", name)
     return name.removesuffix("/__init__").removesuffix("/index")
 
 
@@ -154,13 +154,13 @@ class Files:
 
     @cached_property
     def declared(self):
-        """The folders where Python looks because the project says so."""
-        found = set()
+        """{folder of a pyproject.toml: those where Python looks because it says so}"""
+        found = {}
         for folder, _, tool in self.projects:
             own = _dict(tool.get("setuptools"))
             for said in (_dict(_dict(tool.get("pytest")).get("ini_options")).get("pythonpath"), _dict(own.get("package-dir")).get(""),
                          _dict(_dict(own.get("packages")).get("find")).get("where")):
-                found.update(_at(folder, path) for path in _strings(said))
+                found.setdefault(folder, set()).update(_at(folder, path) for path in _strings(said))
         return found
 
     @cached_property
@@ -201,7 +201,7 @@ class Files:
             if name.endswith(".py"):
                 folder, _, last = name.rpartition("/")
                 folders.setdefault(folder, set()).add(last.removesuffix(".py"))
-        roots = self.declared.union({""}, map(self._root, folders))
+        roots = {""}.union(map(self._root, folders), *self.declared.values())
         for folder, inside in folders.items():
             names = inside - {"__init__"}
             while True:
@@ -226,9 +226,17 @@ class Files:
             found.update(dict.fromkeys(inside, "") if inside else dict.fromkeys(self._module(base), name))
         return found
 
-    def _packages(self, top):
-        """The folders where a package, and not a script, starts with this name."""
-        return {folder for folder in self.tops.get(top, ()) if f"{folder}/{top}/__init__.py".lstrip("/") in self.files}
+    def _ways(self, own, top, library):
+        """The folders where a file whose package starts in ``own`` looks for a module, in groups: each one only if those before have
+        nothing."""
+        above = [own]
+        while above[-1]:
+            above.append(dirname(above[-1]))
+        yield from (self.declared[up] for up in above if up in self.declared)
+        if not library:  # a library that is asked for is not what a folder that nobody declares has with its name
+            yield from ({up} for up in above)
+            packages = {one for one in self.tops.get(top, ()) if f"{one}/{top}/__init__.py".lstrip("/") in self.files}
+            yield packages.union(*self.declared.values())
 
     def python(self, folder, spec):
         dots = len(spec) - len(spec.lstrip("."))
@@ -247,22 +255,21 @@ class Files:
         top, own = parts[0], self._root(folder)
         if "*" in top:
             return {}, {}, "*"
-        folders = self.tops.get(top, set())
-        if own in folders and (found := self._modules([own], parts, name)):
-            return found, {}, place(own)
+        folders, library = self.tops.get(top, set()), _plain(top) in self.libraries
+        if found := self._modules([own], parts, name):
+            # Of a package, it is the folder that it is in, and nobody says that Python looks there: the library can be what it means.
+            doubt = library and folder != own and own not in set().union(*self.declared.values())
+            return {} if doubt else found, found if doubt else {}, place(own)
         if own not in folders and top in sys.stdlib_module_names:
             return {}, {}, f"{OUTSIDE}py:{top}"
-        # A library that is asked for is not what a folder that nobody declares has with its name. And what is not asked for is not
-        # a script in a folder apart either: who knows how that one is run.
-        library = _plain(top) in self.libraries
-        near = folders & self.declared if library else {one for one in folders if not one or one in self.declared or f"{folder}/".startswith(one + "/")} | self._packages(top)
-        if found := self._modules(near, parts, name):
+        ways = [{own}, *self._ways(own, top, library)]
+        if found := next(filter(None, (self._modules(way, parts, name) for way in ways)), {}):
             return found, {}, place("")
         could = {}
-        if not library:
-            ends = [way for way in ([*parts, name] if name else [], parts) if len(way) > 1]  # one word alone is the name of a library
+        if not library:  # a script in a folder apart, as nobody knows how it is run, or what ends like it. One word alone is the name of a library
+            ends = [way for way in ([*parts, name] if name else [], parts) if len(way) > 1]
             could = next(filter(None, (self._modules(folders, parts, name), *(self._ending("/".join(way), True) for way in ends))), {})
-        homes = {own} & folders or near
+        homes = next(filter(None, (way & folders for way in ways)), set())  # those that have the package, and not that module
         if could or homes:
             return {}, could, place(homes.pop() if len(homes) == 1 else "")
         return {}, {}, f"{OUTSIDE}py:{top}"
@@ -367,10 +374,12 @@ class Files:
         if where:
             return found, {}, stem(where)
         if ":" in spec:
-            return {}, {}, f"{OUTSIDE}js:{re.sub(r'^(node:[^/]+).*', r'\1', spec)}" if SCHEME.match(spec) else spec
+            named = SCHEME.match(spec)
+            return {}, {}, f"{OUTSIDE}js:{named[0]}" if named else spec
         name = PACKAGE.match(spec)
-        library = name and f"{OUTSIDE}js:{'node:' * (name[0] in NODE and name[0] not in self.asked)}{name[0]}"
-        if name and (name[0] in self.asked or name[0] in NODE and not aliased):
+        own = name and name[0] in NODE and name[0] not in self.asked and not aliased
+        library = name and f"{OUTSIDE}js:{'node:' if own else ''}{name[0]}"
+        if name and (name[0] in self.asked or own):
             return {}, {}, library
         first, _, rest = spec.partition("/")
         could = self._ending(stem(rest if first[:1] in ("", *"@~#$") else spec), False) if rest else {}

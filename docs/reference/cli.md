@@ -480,7 +480,7 @@ atipspec search QUERY [--root DIR] [--limit N] [--history] [--json]
 Find current and observed nodes. Request history explicitly for retired decisions. What only a draft
 of a specification says is given as that, with the state `proposed`. The answer, at
 most 1500 characters, gives each definition of that exact name as `path:first-last` line with the
-files and lines that use it, then a few other matches. A use the graph resolved is given as it is.
+files and lines that use it, then a few other matches. A use that a link of the index has is given as it is.
 Other indexed files that write the name as a word, comment lines aside, are listed as `by name`:
 first those that import the file or a re-export of it (under the new name too, when it is exported
 as another), then the rest. Not every one of them: for a function or class (not a method), a file that
@@ -489,13 +489,16 @@ file nor a re-export of it, is listed only if it writes `.name`. A Python name t
 another way (a parameter, an assignment, a nested `def` or `class`, `global`, two different imports)
 is not taken for the import: the use is `by name`. A name defined several times keeps each definition's linked users apart.
 When a definition is repeated in a file (overloads, a property and its setter), the line range is the
-last one that runs and the others follow as `also at`. It also says when nothing matches and which
+last one that runs and the others follow as `also at`. Under `Could use it, by what they import` are the
+places whose import could be that file and nobody can know by reading. `used by: no mention in the indexed files`
+is said only when it was looked for and there is none of them. It also says when nothing matches and which
 files could not be analysed, and it counts what it leaves out.
 
 `--json` gives every hit with the earlier fields plus `path`, `line`, `end`, `also` when there is one
-and, for definitions, `used_by`, whole; `workspace search` keeps printing JSON.
+and, for definitions, `used_by`, whole, and `could_use`, with the `path`, the `line` and what it `imports`
+(`*` is what is known only while it runs); `workspace search` keeps printing JSON.
 
-Over MCP, `search` and `graph` cut long `used_by`, `users`, `tests` and `symbols` lists: `..._more`
+Over MCP, `search` and `graph` cut long `used_by`, `users`, `could_use`, `tests` and `symbols` lists: `..._more`
 counts what is left and `all` is the command that prints it, with the same `--depth`, `--limit`,
 `--relation` and `--history`. The definitions of one `search` share 40 `used_by` entries.
 
@@ -512,6 +515,23 @@ Known limits of these uses:
   A Python module constant or a JS class method is not one; search the text for it.
 - `by name` can be another thing that happens to share the name.
 
+#### What an import names { #what-an-import-names }
+
+It is worked out when the index is written. `search`, `impact`, `graph`, the risk of a change and the explorer
+use what was stored then. When a file comes or goes, or one of the settings below changes, only the files whose
+imports mean something else are read again.
+
+| What it is | How it is stored | What is followed |
+|---|---|---|
+| A file of the project | `file:REPOSITORY:PATH` | In Python, the package of who imports first, and then the only folder that has it: the root, those above, those of a package with `__init__.py`, and those that `pyproject.toml` declares (`pythonpath` of pytest, `package-dir` and `packages.find.where` of setuptools). In JavaScript and TypeScript, the relative path with its extensions and `index`, `paths`, `baseUrl` and `extends` of the nearest `tsconfig.json` or `jsconfig.json`, and what each `package.json` of the repository exports, from `dist/` to its source. Also `import()`, `require()` and `import_module()` with a fixed text, and the script of `.vue`, `.svelte` and `.astro`. Then the other repositories of the workspace |
+| A library | `external:py:NAME`, `external:js:NAME` | No file has that name, or `pyproject.toml`, a `requirements.txt` or a `package.json` asks for it |
+| Not known | `unresolved:REPOSITORY:PATH` | The file is not in the index, there are two that it could be, or part of the name is put together while it runs. Those that it could be are linked as `could-import`, with the evidence `unknown`, and they count for the risk |
+
+Not followed: names that only the settings of a build tool give (Vite, webpack), `imports` of `package.json`,
+settings that a library has (`extends` of a package), folders added with `sys.path` or `PYTHONPATH`,
+`import.meta.glob`, `require.resolve`, and a relative path that leaves its repository. When another file ends like
+the path that is written, it is given as one that it could be.
+
 ### `atipspec graph`
 
 The graph, impact report and dashboard mark draft specifications and changed requirements as `proposed`. A link describes what the page declares. It does not establish approval. `impact` names apart the criteria that only the draft has or changes. `verify` checks the accepted version.
@@ -524,11 +544,12 @@ Follow outgoing edges by default. Each edge states its vocabulary term (`relatio
 depends_on, requires, affects, consumes, provides, validates, constrained_by, supersedes,
 owned_by, related_to; `contains` and `defines` are structure), whether the stored type reads the
 other way (`inverse`), and its `evidence`: confirmed (declared, manifest, file system, resolved
-static import), inferred (a call resolved by name, a JS/TS pattern) or unknown (one end missing).
+static import), inferred (a call resolved by name, a JS/TS pattern), external (a library) or unknown (one end
+missing, or one of the files that an import could name).
 `--relation` accepts a vocabulary term or a stored type. Repositories are `owned_by` the teams
-the manifest names. JS/TS calls are recorded only through relative imports or declarations in
+the manifest names. JS/TS calls are recorded only through imports or declarations in
 the same file. Check confidence and coverage before relying on an inferred call. What a specification names as `Code:` is stored
-as `implemented-by`, from the requirement to the code, and is `implements` read the other way. `unresolved` lists what the index
+as `implemented-by`, from the requirement to the code, and is `implements` read the other way. `libraries` lists those that are reached, and `unresolved` what the index
 does not have; an entity that the memory or a decision has as proposed, inferred or retired is not in it, and its links are followed only with `--history`. Those of a draft specification are followed.
 
 ### `atipspec impact`
@@ -545,8 +566,10 @@ names they use, and its tests (`by name` when only the test file's name links th
 graph's links, a file that writes a name the file defines is listed `by name`, last unless it imports
 the file. Methods are listed only where the graph links them: use `search Class.name`. For a file with no names that the map
 reads (`.html`, `.css`), what writes the name of the file is listed, also `by name`. `--depth`
-goes on from linked and importing files, and past the first step follows the graph's links only. `--json` gives the graph record plus `start`, `path`,
-`symbols`, `users`, `tests` and, for a symbol the file no longer has, `missing_symbol`. With
+goes on from linked and importing files, and past the first step follows the graph's links only. A file that was deleted
+is still told with who imports it. When no use is found it says why if it was not looked for: what is not in the index, a document, or a
+program in a language whose imports are not read. `--json` gives the graph record plus `start`, `path`,
+`symbols`, `users`, `could_use`, `not_looked_for` (that reason, or null), `tests` and, for a symbol the file no longer has, `missing_symbol`. With
 `--direction out` it prints the graph record. The limits of `search` apply.
 
 ### `atipspec approve`

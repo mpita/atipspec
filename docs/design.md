@@ -155,7 +155,7 @@ presented as more certain than it is. Records use four labels:
 | confirmed | Stated by its source: a declaration, a manifest, the file system, a Python import that resolves to a file, a token count the client reports. |
 | inferred | Deduced from a pattern: a call resolved by name, a JS/TS import or call, a repeated prompt, a file attributed to the open task. Served as optional context, never as an instruction. |
 | observed | Seen on this machine without proof of who produced it: a hook event, a session, a decision in the client's permission prompt, a test report read from disk (a task it supports is `reported`). |
-| unknown | Not seen. Unknown is never shown as zero, as passed or as absent. |
+| unknown | Not seen, or one of several files that an import could name. Unknown is never shown as zero, as passed or as absent. |
 
 ### One machine; knowledge travels through Git
 
@@ -206,9 +206,16 @@ without them, a direct `git push`) AtipSpec stops nothing.
 A Python import that resolves to a file, read from the syntax tree, is
 confirmed. A Python call resolved by name is inferred, and so is every JS/TS
 relation: imports, declarations and calls are read by pattern (calls only
-through a relative import or a declaration in the same file). Dynamic
-imports, reflection, dependency injection and calls through other languages
-are not seen: those relations are unknown.
+through an import or a declaration in the same file). Reflection, dependency
+injection and calls through other languages are not seen: those relations are
+unknown.
+
+Which file an import names is worked out once, when the index is written, and
+every answer uses that link: `search`, `impact`, the risk of a change and the
+explorer. It is a file of the project, a library, or not known. Between two
+files AtipSpec does not choose, and a name that is put together while the
+program runs is not known: then it keeps which files it could be. The
+[CLI reference](reference/cli.md#what-an-import-names) says what it follows.
 
 - `atipspec graph` and `atipspec impact` give every edge its `evidence`.
   Treat an inferred edge as a lead to check, and a missing edge as unknown,
@@ -217,8 +224,8 @@ are not seen: those relations are unknown.
   change.
 - Line ranges of JS/TS declarations are judged by indentation, and class methods
   are not symbols there.
-- `search` and `impact` add `by name` indexed files that write a name, so a use the
-  graph did not resolve is listed but not proven; a file with a definition of the
+- `search` and `impact` add `by name` indexed files that write a name, so a use that
+  no link has is listed but not proven; a file with a definition of the
   same name of its own can be left out. Names built at run time,
   renames by assignment and files that are not indexed or not read are not seen
   (the CLI reference lists them).
