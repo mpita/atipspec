@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Encargos del horno</title>
+    <link rel="stylesheet" href="estilo.css">
+  </head>
+  <body>
+    <h1>Encargos</h1>
+    <form id="encargo">
+      <label>Nombre <input name="cliente" required></label>
+      <label>Teléfono <input name="telefono" required></label>
+      <label>Día <input name="dia" type="date" required></label>
+      <ul id="productos"></ul>
+      <label>Nota <textarea name="nota"></textarea></label>
+      <button>Encargar</button>
+    </form>
+    <script src="encargo.js"></script>
+  </body>
+</html>

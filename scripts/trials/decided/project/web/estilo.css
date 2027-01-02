@@ -1,0 +1,4 @@
+body { font-family: sans-serif; margin: 1rem auto; max-width: 40rem; }
+label { display: block; margin: 0.5rem 0; }
+#productos { list-style: none; padding: 0; }
+#productos li { display: grid; grid-template-columns: 2fr 1fr 3fr 4rem; gap: 0.5rem; }

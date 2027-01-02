@@ -1,0 +1,6 @@
+{
+  "pan": {"nombre": "Pan de pueblo", "precio": 240, "alergenos": ["gluten"]},
+  "bollo": {"nombre": "Bollo de leche", "precio": 115, "alergenos": ["gluten", "leche", "huevo"]},
+  "tarta": {"nombre": "Tarta de almendra", "precio": 1850, "alergenos": ["huevo", "frutos secos"]},
+  "empanada": {"nombre": "Empanada de atún", "precio": 1425, "alergenos": ["gluten", "pescado"]}
+}
