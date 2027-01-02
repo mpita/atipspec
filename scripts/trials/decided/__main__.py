@@ -51,8 +51,10 @@ def conversations(more=False):
 
 
 def place_of(trial, client, key):
-    """Claude Code keeps what it learns of a folder, so each conversation has its own. Codex asks to trust each folder: it has one."""
-    return trial.place / "work" / (key if client == "claude" else "codex")
+    """Claude Code keeps what it learns of a folder, so each conversation has its own. Codex asks to trust each folder: it has one.
+    The assistant sees the name of its folder, and it says nothing of the arm."""
+    number = [one[0] for one in conversations(more=True)].index(key) + 1
+    return trial.place / "work" / (f"horno-{number:02}" if client == "claude" else "horno")
 
 
 def prepare(trial, program):
@@ -69,9 +71,10 @@ def prepare(trial, program):
         file.write_text(json.dumps(settings, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
         runner.git(clean, "commit", "-qam", "What the trial adds")
         (trial.place / "work" / f"{client}.json").write_text("{}", encoding="utf-8", newline="\n")
-    shutil.copytree(trial.place / "clean/codex", trial.place / "work/codex", symlinks=True)
+    place = trial.place / "work/horno"
+    shutil.copytree(trial.place / "clean/codex", place, symlinks=True)
     trial.save({"trial": "decided", **its})
-    tell(f"Ready in {trial.place}, with AtipSpec {its['version']}.\n{runner.NO_HOOKS['codex']}\n  {runner.line(trial, trial.place / 'work/codex', trial.programs['codex'])}")
+    tell(f"Ready in {trial.place}, with AtipSpec {its['version']}.\n{runner.NO_HOOKS['codex']}\n  {runner.line(trial, place, trial.programs['codex'])}")
 
 
 def run(trial, more, go):
@@ -131,6 +134,8 @@ def result(trial):
                 lost.append(f"{client}-{case.name}")
             else:
                 pairs.append([said != BROKEN for said, _ in both])
+    if missing := [key for key, *_ in conversations() if key not in found]:
+        tell(f"\n{len(missing)} of the first {len(list(conversations()))} conversations are not held yet")
     if lost:
         tell(f"\nNot counted, as a side cannot be told: {', '.join(lost)}")
     said = compare(pairs)

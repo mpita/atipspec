@@ -166,6 +166,13 @@ class Results(unittest.TestCase):
                 self.assertEqual({how[fact] for fact in request.needs} - {None, USED if "tests" in request.needs else None}, set())
                 self.assertFalse(built and number != 4)
 
+    def test_the_same_program_in_another_style(self):
+        """A right result that is called wrong spends the conversations of a person for nothing."""
+        source = Path(__file__).with_name("trial_program.py").read_text(encoding="utf-8")
+        for number, request in enumerate(REQUESTS, 1):
+            with self.subTest(number):
+                self.assertEqual(self.left(number, source=source), (dict.fromkeys(request.needs, USED), True))
+
     def test_the_day_can_be_told_in_other_ways(self):
         source = program({n: ALL for n in range(1, 10)})
         named = source.replace("def ampliar(cosa, dia):", "def ampliar(cosa, opcion, dia):\n    assert opcion == '--hoy'")

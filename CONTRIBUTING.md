@@ -61,6 +61,7 @@ the package (`atipspec/resources/`), so both editable and regular installs work.
   `--limits` ends with 1 when one takes more than it may or is no answer, and with 2 when it was done too few times to say so. Measure before and after a change that reads or writes more.
 - `scripts/measure.py`: what this version costs and gives in the everyday conversations of `tests/everyday.py` (text told to the
   assistant, context that is of use, time, questions to the person), against a record kept in `tests/data/`.
+- `scripts/trials/`: what only the real Claude Code and Codex can say. Nothing there starts them unless it is asked with `--run`.
 
 ## Making changes
 

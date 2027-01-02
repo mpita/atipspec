@@ -183,6 +183,10 @@ class Transcripts(unittest.TestCase):
         self.file("x/sessions/2027/01/02/rollout-s-4.jsonl", codex("session_meta", id="s-4", cwd="/work/other", source="cli"))
         self.file("x/sessions/2027/01/02/rollout-s-5.jsonl", codex("session_meta", id="s-5", cwd="/work/shop", source={"subagent": {"thread_spawn": {"parent_thread_id": "s-3"}}}))
         self.assertEqual((transcripts.files("claude", "/work/shop", env), transcripts.files("codex", "/work/shop", env)), ([mine], [one]))
+        with redirect_stdout(io.StringIO()) as out:
+            transcripts.main("/work/shop", env)
+        self.assertIn("claude 2.1.358, 1 turns", out.getvalue())
+        self.assertIn(f"No conversation of codex is understood in {one}", out.getvalue())
 
     def test_another_format_is_no_empty_conversation(self):
         for client in ("claude", "codex"):

@@ -191,10 +191,11 @@ def run(trial, short, go):
         seen = set(its["sessions"])
         for step in left:
             client, letter = who(its, step)
-            for number, text in enumerate(texts(step)):
-                start = runner.then(client, its["sessions"].get(letter, f"SESSION-{letter}")) if letter in seen else runner.first(client, "A-NEW-UUID")
-                compacted = " (after compacting)" * (compacts(step) and not number)
-                tell(f"\n{name(step)}{compacted}\n{runner.line(trial, trial.place / 'project', [*trial.programs[client], *start, text])}")
+            session = its["sessions"].get(letter, f"SESSION-{letter}")
+            for text in [*["/compact"] * (compacts(step) and client == "claude"), *texts(step)]:
+                limit = "LESS-THAN-IT-HAS" if compacts(step) and client == "codex" else None
+                start = runner.then(client, session, limit) if letter in seen else runner.first(client, "A-NEW-UUID")
+                tell(f"\n{name(step)}\n{runner.line(trial, trial.place / 'project', [*trial.programs[client], *start, text])}")
                 seen.add(letter)
         tell("\nNothing was started. To do it: the same order with --run. To hold them yourself: next")
         return

@@ -5,6 +5,8 @@ it opened and changed, which commands it ran, whether the context was compacted 
 
 Written for Claude Code 2.1.358 and Codex 0.180.0. Neither format is documented, and either may change: a file where nothing is
 found says so (see ``read``) instead of looking like a conversation where nothing happened. ``show`` hides what looks like a secret.
+
+    python -m scripts.trials.transcripts FOLDER     the conversations that were held in a project
 """
 
 from __future__ import annotations
@@ -13,6 +15,7 @@ import json
 import os
 import re
 import shlex
+import sys
 from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -344,3 +347,16 @@ def show(its, width=300):
         lines.append(f"   tokens: {sum(r.entered for r in turn.requests)} in, {sum(r.written for r in turn.requests)} out, {len(turn.requests)} requests")
         lines.append(f"   answered: {clean_text(_flat(turn.answer), width)}")
     return "\n".join(lines)
+
+
+def main(folder, env=os.environ):
+    for client in ("claude", "codex"):
+        for path in files(client, folder, env):
+            try:
+                print(show(read(client, path)), end="\n\n")
+            except ValueError as error:
+                print(error, end="\n\n")
+
+
+if __name__ == "__main__":
+    main(os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else "."))
