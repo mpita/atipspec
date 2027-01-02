@@ -655,6 +655,9 @@ class OnlyWhoTakesIt(Outside, Fixture):
             "const { run } = require('./core')\nrun()": "link", "const { run: go } = require('./core')\ngo()": "link", "const { run } = await import('./core')\nrun()": "link",
             "const go = require('./core').run\ngo()": "name", "import * as core from './core'\ncore.run()": "link", "const core = require('./core')\ncore.run()": "link",
             "import * as core from './core'\nhand(core.run)": "name", "import('./core').then(({ run }) => run())": "name", "import {run}from'./core'\nrun()": "name",
+            "import type * as core from './core'\nlet a: typeof core.run": "name", "import type * as core from './core'\nconst { run } = proxy<typeof core>()": "name", "import type core = require('./core')\ncore.run()": "link",
+            "import type { Shape } from './core'\nconst Late = lazy(() => import('./core').then((m) => ({ default: m.run })))": "name", "import { Shape } from './core'\nrequire('./core').run()": "name",
+            "import { Shape } from './core'\nlet m\nm = await import('./core')\nm.run()": "name", "await vi.importActual('./core').run": "name", "function go(way: import('./core').run) {}": "name",
             "export * from './core'": None, "import { Shape } from './core'\nconst run = 1": None, "import './core'": None, "import { run } from 'library'\nrun()": None, "run()": None, "x.run()": None,
         }
         self.write("core.ts", "export function run() {}\nexport interface Shape {}\n")
@@ -676,6 +679,92 @@ class OnlyWhoTakesIt(Outside, Fixture):
             with self.subTest(text):
                 found = self.users("run", f"{number:02}/core.ts")
                 self.assertEqual({path: how for path, how in found.items() if "user" in path}, {f"{number:02}/{where}_user.ts": (3, "link") for where in ("core", "relay")})
+
+    def test_it_is_followed_however_many_files_hand_it_on(self):
+        """As in a folder of hooks, types or parts, where an index.ts hands on the one of each folder. None of them writes the name."""
+        one, of_common = "export const useAuth = () => 1\n", "const useAuth = () => 1\nmodule.exports = { useAuth }\n"
+        ways = {
+            "two": (one, {"hooks/index.ts": "export * from './it'\n", "index.ts": "export * from './hooks'\n"}, "import { useAuth } from '.'\n\nuseAuth()\n"),
+            "three": (one, {"hooks/index.ts": "export * from './it'\n", "all/index.ts": "export * from '../hooks'\n", "index.ts": "export * from './all'\n"}, "import { useAuth } from '.'\n\nuseAuth()\n"),
+            "by its name first": (one, {"hooks/index.ts": "export { useAuth } from './it'\n", "index.ts": "export * from './hooks'\n"}, "import { useAuth } from '.'\n\nuseAuth()\n"),
+            "types": ("export interface useAuth {}\n", {"hooks/index.ts": "export type * from './it'\n", "index.ts": "export type * from './hooks'\n"}, "import type { useAuth } from '.'\n\nlet a: useAuth\n"),
+            "common": (of_common, {"hooks/index.js": "module.exports = require('./it')\n", "index.js": "module.exports = { ...require('./hooks') }\n"}, "const { useAuth } = require('.')\n\nuseAuth()\n"),
+            "common, each with its name": (of_common, {"hooks/index.js": "exports.own = require('./it')\n", "index.js": "module.exports = require('./hooks')\n"}, "const { own } = require('.')\n\nown.useAuth()\n"),
+            "as a whole": (one, {"hooks/index.ts": "export * from './it'\n", "index.ts": "export * as hooks from './hooks'\n"}, "import { hooks } from '.'\n\nhooks.useAuth()\n"),
+        }
+        for folder, (text, relays, user) in ways.items():
+            for name, said in {f"hooks/it.{'js' if folder.startswith('common') else 'ts'}": text, **relays, "user.ts": user}.items():
+                self.write(f"{folder}/{name}", said)
+            with self.subTest(folder):
+                path = f"{folder}/hooks/it.{'js' if folder.startswith('common') else 'ts'}"
+                how = "name" if folder in ("as a whole", "common, each with its name") else "link"
+                self.assertEqual(self.users("useAuth", path).get(f"{folder}/user.ts"), (3, how))
+                self.assertEqual(self.touched(path).get(f"{folder}/user.ts"), how)
+
+    def test_who_imports_what_nobody_knows_is_a_hint(self):
+        """A package that says nothing of its source, a tool that looks in a folder, or a file that Git ignores: it can be from there."""
+        use = "export const Use = () => <Card front='a' />\n"
+        self.files(ui__src__index_ts="export * from './parts/card'\n", ui__src__parts__card_tsx=CARD, a_tsx="import { Card } from '@own/ui'\n\n" + use, b_tsx="import { Card } from './made/parts'\n\n" + use,
+                   c_tsx="import { Card } from 'parts'\n\n" + use, d_tsx="import * as ui from '@own/ui'\n\nexport const Use = () => <ui.Card front='a' />\n", e_tsx="import { Card } from 'library'\n\n" + use,
+                   f_tsx="import { Lid } from '@own/ui'\n\nexport const title = 'Card'\n")
+        self.write("ui/package.json", '{"name": "@own/ui", "module": "./dist/ui.js"}\n')
+        hints = dict.fromkeys(("a.tsx", "b.tsx", "c.tsx", "d.tsx"), (3, "name"))
+        self.assertEqual({path: how for path, how in self.users("Card", "ui/src/parts/card.tsx").items() if "ui/" not in path}, hints)
+        self.assertEqual({path: how for path, how in self.touched("ui/src/parts/card.tsx").items() if "ui/" not in path}, dict.fromkeys(hints, "name"))
+        self.assertIn("Used by: not known\nCould use it, by what they import:\n  a.tsx:1", self.run_cli("impact", "ui/src/index.ts"))
+        self.assertIn("  a.tsx:1", self.run_cli("impact", "ui/src/"))
+        self.write("package.json", '{"dependencies": {"parts": "1"}}\n')  # then it is a library for sure
+        self.assertNotIn("c.tsx", self.users("Card", "ui/src/parts/card.tsx"))
+
+    def test_a_default_made_of_it_is_a_hint_for_who_takes_it_by_its_name(self):
+        ways = ("function Card() {}\nexport default connect(\n  state,\n  null,\n)(Card)\n", "function Card() {}\nexport default memo(\n  Card,\n  (a, b) => a === b,\n)\n",
+                "function Card() {}\nconst Connected = connect(null)(Card)\nexport default Connected\n", "export default observer(\n  function Card() {\n    return null\n  },\n)\n", "class Card {}\nexport default on\n  ? track(Card)\n  : Card\n")
+        for number, text in enumerate(ways):
+            self.write(f"{number}/card.tsx", "import { connect, memo, observer } from 'library'\n\n" + text)
+            self.write(f"{number}/user.tsx", "import Card from './card'\n\nhold(<Card />)\n")
+            self.write(f"{number}/other.tsx", "import Thing from './card'\n\nexport const title = 'Card'\nhold(Thing)\n")
+            with self.subTest(text):
+                self.assertEqual({path: how for path, how in self.users("Card", f"{number}/card.tsx").items() if "card" not in path}, {f"{number}/user.tsx": (3, "name")})
+        self.files(ui__row_ts="export const Row = () => 1\n", ui__again_ts="import { Row } from './row'\nimport { memo } from 'library'\n\nexport default memo(Row)\n", page_ts="import Row from './ui/again'\n\nRow()\n")
+        self.assertEqual(self.users("Row", "ui/row.ts"), {"ui/again.ts": (4, "link"), "page.ts": (3, "name")})
+
+    def test_what_is_handed_on_inside_of_something_is_a_hint(self):
+        load = "const load = (id: number) => {\n  return id\n}\n"
+        ways = {load + "export const api = {\n  load,\n}\n": "import { api } from './core'\n\napi.load(1)\n", load + "export const api = { read: load, load }\n": "import { api } from './core'\n\nconst { load } = api\n",
+                load + "export default { load }\n": "import api from './core'\n\nhold('x', api.load)\n", load + "export function api() {}\napi.load = load\n": "import { api } from './core'\n\napi.load(1)\n",
+                "export function useApi() {\n" + load + "  return { load }\n}\n": "import { useApi } from './core'\n\nconst { load } = useApi()\n"}
+        for number, (text, user) in enumerate(ways.items()):
+            self.write(f"{number}/core.ts", text)
+            self.write(f"{number}/index.ts", "export * from './core'\n" if "default" not in text else "export { default } from './core'\n")
+            self.write(f"{number}/user.ts", user)
+            self.write(f"{number}/far.ts", user.replace("./core", "."))
+            self.write(f"{number}/other.ts", user.replace("./core", "library"))
+            with self.subTest(text):
+                self.assertEqual({path: how for path, how in self.users("load", f"{number}/core.ts").items() if "core" not in path}, dict.fromkeys((f"{number}/user.ts", f"{number}/far.ts"), (3, "name")))
+        self.files(ui__row_ts="export const Row = () => 1\n", ui__index_ts="import { Row } from './row'\nimport { Menu } from './menu'\n\nexport const UI = {\n  Row,\n}\nMenu.Row = Row\nexport { Menu }\n", ui__menu_ts="export function Menu() {}\n",
+                   a_ts="import { UI } from './ui'\n\nhold(UI.Row)\n", b_ts="import { Menu } from './ui'\n\nhold(Menu.Row)\n", c_ts="import { Menu } from './ui/menu'\n\nhold(Menu.Row)\n")
+        self.assertEqual(self.users("Row", "ui/row.ts"), {"ui/index.ts": (5, "link"), "a.ts": (3, "name"), "b.ts": (3, "name")})
+
+    def test_who_takes_a_whole_file_and_does_not_say_what_of_it_could_use_it(self):
+        self.files(pages__user_page_ts="export default function UserPage() {}\n", routes_ts="import './pages/user_page'\nexport const routes = [\n  { page: lazy(() => import('./pages/user_page')) },\n]\n")
+        self.assertIn("  used by: not known\n  Could use it, by what they import:\n    routes.ts:1  (pages/user_page.ts)", self.run_cli("search", "UserPage"))
+        self.write("routes.ts", "import './pages/user_page'\n")
+        self.assertIn("  used by: no import takes it", self.run_cli("search", "UserPage"))
+        for say in ("require.context('./pages', true, /\\.ts$/)", "import.meta.glob('./pages/*.ts')"):
+            self.write("routes.ts", f"export const routes = {say}\n")
+            self.assertIn("Used by: not known\nCould use it, by what they import:\n  routes.ts:1", self.run_cli("impact", "pages/user_page.ts"))
+
+    def test_what_is_used_with_no_import_is_a_hint(self):
+        self.files(src__user_ts="import { db } from './db'\n\nexport const load = () => db()\n", src__db_ts="export const db = () => 1\n", words_yml="load: user.loads\nuser: load\nother: db.load\n")
+        self.assertEqual(self.users("load", "src/user.ts"), {})
+        self.write("serverless.yml", "functions:\n  load:\n    handler: src/user.load\n")
+        self.assertEqual(self.users("load", "src/user.ts"), {"serverless.yml": (3, "name")})
+        self.assertEqual(self.touched("src/user.ts"), {"serverless.yml": "name"})
+        self.files(test__setup_js="import { draw } from 'library'\n\nfunction drawPage(it) {\n  return draw(it)\n}\n\nglobal.drawPage = drawPage\n", test__page_test_js="import { page } from './page'\n\ndrawPage(page)\n",
+                   menu_js="import { draw } from 'library'\n\nfunction openMenu() {\n  draw()\n}\nfunction closeMenu() {}\nObject.assign(window, { openMenu })\n", page_html='<a onclick="openMenu(); closeMenu()">a</a>\n')
+        self.assertEqual(self.users("drawPage", "test/setup.js"), {"test/setup.js": (7, "name"), "test/page_test.js": (3, "name")})
+        self.assertEqual(self.users("openMenu", "menu.js"), {"menu.js": (7, "name"), "page.html": (1, "name")})
+        self.assertEqual(self.users("closeMenu", "menu.js"), {})
 
     def test_what_a_module_does_not_hand_on_is_only_its_own(self):
         self.files(core_ts="function inner() {}\nexport function outer() {\n  return inner()\n}\n", use_ts="import { outer } from './core'\n\nconst inner = outer()\nhold(inner)\n")

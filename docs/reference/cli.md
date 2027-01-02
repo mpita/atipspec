@@ -523,16 +523,22 @@ Known limits of these uses:
 #### Who takes it, in JavaScript and TypeScript { #who-takes-it }
 
 What a module defines is used only by who takes it with an import that reaches it, also through other files that hand
-it on: `export { Card } from "./Card"`, `export *`, with another name or as `default`. It is given as sure, with the line
+it on, however many they are: `export { Card } from "./Card"`, `export *`, with another name or as `default`. It is given as sure, with the line
 where the file uses it. Who writes the same word and takes it from a library or from another file, or from nowhere, is not
 listed. If nobody takes it, it says `no import takes it` or, of a file, `no file imports it`; of that file, what writes its
-name with its extension is listed then, as the page that loads it.
+name with its extension is listed then, as the page that loads it. Who takes a whole file and does not write the name, as
+`lazy(() => import("./page"))`, is under `Could use it`.
 
 It stays as a hint, `by name`:
 
 - when the import does not say what it takes (`import * as ui`, `import()` or `require()` with no names) and the file writes the name;
+- when what the file takes has it inside, and the file writes `.name` or `const { name } = ...`: an object (`export const api = { load }`), what a
+  function returns, or `Menu.Item = Item`. Also when a default is made of it, as `connect(state)(Card)`, and the file calls it by that name;
+- when nobody can know what its import names, and it takes that name from there: a package that does not say where its source is, an alias
+  that only a build tool knows, or a file that Git ignores;
 - when the file takes it and also defines something with that name;
-- when no import has to say it: a script with no `import` nor `export`, a `.d.ts`, and what a module leaves in `window` or `globalThis`;
+- when no import has to say it: a script with no `import` nor `export`, a `.d.ts`, what a module leaves in `window`, `globalThis` or `global`, and what
+  the settings of what runs it name with its file (`handler: src/user.load`);
 - when a `package.json` asks for a tool that imports by itself (Nuxt, `unplugin-auto-import`, `unplugin-vue-components`): who calls it, or writes it as a tag.
 
 #### What an import names { #what-an-import-names }
@@ -545,7 +551,7 @@ imports mean something else are read again.
 |---|---|---|
 | A file of the project | `file:REPOSITORY:PATH` | In Python, first the folder where the package of who imports starts; then, from there upwards, in each folder what its `pyproject.toml` declares (`pythonpath` of pytest, `package-dir` and `packages.find.where` of setuptools) and the folder itself; and then the only package with `__init__.py` that has that name. In JavaScript and TypeScript, the relative path with its extensions, the `main` of the `package.json` of a folder or its `index`; `paths`, `baseUrl` and `extends` of the nearest `tsconfig.json` or `jsconfig.json`; and what each `package.json` of the repository exports, from `dist/` (or `dist/esm/`) to its source: if that is not found, it could be the `index` of `src/`. Of several with one name, the code goes before a `.vue`, and that before a `.json`. With no `paths`, `@/` and `~/` are `src/` or the folder of `package.json`, if only one of them has the file. Also `import()`, `require()` and `import_module()` with a fixed text, and the script of `.vue`, `.svelte` and `.astro`. Then the other repositories of the workspace |
 | A library | `external:py:NAME`, `external:js:NAME` | The language has it, or `pyproject.toml`, a `requirements.txt` or a `package.json` asks for it with that name; or no folder where it would be looked for has one, and all the repositories of the workspace are here |
-| Not known | `unresolved:REPOSITORY:PATH` | The file is not in the index, there are two that it could be (`x.ts` and `x.js`, or a package in a near folder and in one that is declared above), or part of the name is put together while it runs, as in `import.meta.glob`. In Python also a module that is found only if the program starts in its folder: one inside of the package of who imports, or one with the name of a library in a folder that nobody declares and has no `manage.py`. Those that it could be are linked as `could-import`, with the evidence `unknown`, and they count for the risk |
+| Not known | `unresolved:REPOSITORY:PATH` | The file is not in the index, there are two that it could be (`x.ts` and `x.js`, or a package in a near folder and in one that is declared above), or part of the name is put together while it runs, as in `import.meta.glob` and `require.context`. In Python also a module that is found only if the program starts in its folder: one inside of the package of who imports, or one with the name of a library in a folder that nobody declares and has no `manage.py`. Those that it could be are linked as `could-import`, with the evidence `unknown`, and they count for the risk |
 
 Not followed: other names that only the settings of a build tool give (Vite, webpack), `imports` of `package.json`,
 settings that a library has (`extends` of a package), folders added with `sys.path` or `PYTHONPATH`,

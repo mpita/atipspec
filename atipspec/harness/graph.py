@@ -183,7 +183,7 @@ COMMENTS = {".py": re.compile(r"(?m)^[^\S\n]*+#[^{\n]*+$()"),
 WORD = re.compile(r"""["'`][\w$]++(?=["'`:.])|\.?+[\w$]++""")  # `.run` is the one of something, and `"run` a text that is a name, or starts with one
 # Tools that import by themselves what a script only names: then nothing says where it is from.
 BY_ITSELF = {"nuxt", "nuxt3", "@nuxt/kit", "unplugin-auto-import", "unplugin-vue-components"}
-OF_THE_PAGE = re.compile(r"\b(?:window|globalThis|self)\.([\w$]++)\s*+=(?!=)|\bdeclare\s++(global)\b")
+OF_THE_PAGE = re.compile(r"\b(?:window|globalThis|self|global)\.([\w$]++)\s*+=(?!=)|\bObject\.assign\(\s*+(?:window|globalThis|self|global)\s*+,\s*+\{([^{}]*+)\}|\bdeclare\s++(global)\b")
 IMPORTING = re.compile(r"^\s*(?:from\s|import\b|export\s*[{*])|\brequire\(")
 NOT_A_USE = ("contains", "defines", "tested-by", "could-import")
 MAP = 1500  # characters of the map a session starts with
@@ -260,9 +260,10 @@ class _Map:
                                         "AND n.state NOT IN ('current','observed'))")
         self.near = {}  # files a link or an import ties to what was asked: a walk goes on from them
         self.said, self.rows, self.walked = {}, {}, {}
+        self.whole = {}  # {what was asked: [(who takes all of a file that has it, and does not write its name, that file)]}
         # Worked out once per file or name: an answer about many definitions asks thousands of times.
         self.root = cache(ws.repository)
-        for name in ("folder", "text", "lines", "importers", "names", "defines", "elsewhere", "by_itself"):
+        for name in ("folder", "text", "lines", "importers", "handing", "names", "defines", "elsewhere", "by_itself", "lost"):
             setattr(self, name, cache(getattr(self, name)))
 
     def folder(self, repo, name):
@@ -316,6 +317,11 @@ class _Map:
 
     def defines(self, ref, name):
         return bool(self.db.execute("SELECT 1 FROM nodes WHERE id=?", (f"{ref}#{name}",)).fetchone())
+
+    def top(self, ref, name):
+        """Whether what a file defines with this name is not inside of a function, or of anything else."""
+        row = self.db.execute("SELECT payload FROM nodes WHERE id=?", (f"{ref}#{name}",)).fetchone()
+        return bool(row) and not (json.loads(row[0]) or {}).get("inside")
 
     def writing(self, names):
         """{name: {file: (whether it writes it on its own, whether it does as `.name`)}}"""
@@ -385,25 +391,43 @@ class _Map:
                     return True
         return False
 
+    def ways(self, ref):
+        """[(file, its name there, its name here)] of all that a file takes from others, also to hand it on. * is all of the file, and its name
+        here is empty when it is not said: `import("./a")`."""
+        taken, given = self.names(ref) or ((), ())
+        return [*taken, *((file, its, other) for other, file, its in given if file and (its == "*" or its[:1] != "*"))]
+
     def takes(self, owner, file, names):
         """Whether a file takes one of these names from another one that it imports, or all of it."""
-        taken, given = self.names(owner) or ((), ())
-        said = {its for source, its, _ in taken if source == file} | {its for _, source, its in given if source == file}
-        return not said or "*" in said or not names.isdisjoint({*said, *("*" + its for its in said)})
+        said = {its for source, its, _ in self.ways(owner) if source == file}
+        return "*" in said or not names.isdisjoint({*said, *("*" + its for its in said)}) or not said and owner.endswith(".py")
 
     def passes(self, owner, file, names):
-        """By which names others can take from ``owner`` what has these ``names`` in a file that it imports. `*ui` is all of that file, in `ui`."""
+        """By which names others can take from ``owner`` what has these ``names`` in a file that it imports. `*ui` is something with it inside,
+        as `ui`: all of that file, or what is made of it."""
         found = set()
         for other, source, name in self.hands(owner):
             if source != file:
                 continue
+            inner = name.lstrip("*")
             if other == "*":
-                found |= names - {"default"}
+                found |= names - {"default", "*default"}
             elif other:
-                found |= {"*" + other} if name == "*" or "*" + name in names else {other} if name in names else set()
+                found |= {other} if name == inner and name in names else {"*" + other} if not inner or not names.isdisjoint({inner, "*" + inner}) else set()
             else:  # it takes all of it, and hands on what it writes and is not its own
                 found |= {name for name, written in self.writing(_words(names)).items() if written.get(owner, (False,))[0] and not self.defines(owner, name)}
         return found
+
+    def line(self, ref, target):
+        """Where a file imports another one."""
+        # +target: of the few links of this file, and not of the thousands that can go to that one.
+        row = self.db.execute("SELECT provenance FROM edges WHERE source=? AND +target=? AND type='imports' ORDER BY length(provenance),provenance", (ref, target)).fetchone()
+        return int(row[0].rpartition(":")[2]) if row else None
+
+    def handing(self, ref):
+        """Who hands on all of a file that it imports, and has to write no name for that."""
+        return {row[0] for row in self.db.execute("""SELECT DISTINCT n.owner FROM edges CROSS JOIN names n ON n.owner=edges.owner
+            WHERE target=? AND type='imports' AND instr(n.given,'"*"]')""", (ref,))}
 
     def reach(self, home, names):
         """The names a definition goes by, following the re-exports of its file; the files that import it, or take it from one of those; and
@@ -414,12 +438,13 @@ class _Map:
         while queue:
             module = queue.pop()
             circle = circle or home in self.importers(module)
-            # Of a file that hands it on, only who takes it: to do so it has to write its name, when it has one.
+            # Of a file that hands it on, only who takes it: to do so it has to write its name, when it has one, or to take all of it.
             others = self.importers(module) - {home}
             if module != home:
-                words = _words(known[module])
-                writing = others.intersection(set().union(*self.writing(words).values())) if words == known[module] else others
-                others = {owner for owner in writing if self.takes(owner, module, known[module])}
+                words = {name.lstrip("*") for name in known[module]}
+                if "default" not in words:
+                    others &= self.handing(module).union(*self.writing(words).values())
+                others = {owner for owner in others if self.takes(owner, module, known[module])}
             for owner in others:
                 reach.add(owner)
                 passed = self.passes(owner, module, known[module])
@@ -433,6 +458,10 @@ class _Map:
         if not circle:
             walked[home] = known, every, reach
         return every, reach, known
+
+    def lost(self):
+        """The files with an import that names nothing that is here, nor a library: nobody knows what it is."""
+        return {row[0] for row in self.db.execute("SELECT owner FROM edges WHERE type='imports' AND target>=? AND target<? AND instr(target,'*')=0", (UNRESOLVED, after(UNRESOLVED)))}
 
 
 def _words(names):
@@ -464,36 +493,85 @@ def _is_module(m, home):
     return home in m.files and home.endswith(SCRIPT) and not re.search(r"\.d\.[cm]?ts$", home) and bool(m.names(home) or not home.endswith(CODE))
 
 
+def _handed(m, home, names, symbol=""):
+    """By which names others can take from a file what is of its own, or only this ``symbol``. With a * before, what can have it inside."""
+    if home.endswith(".py"):
+        return {*names}
+    own = [(other, its) for other, file, its in m.hands(home) if not file]
+    asked = {other for other, its in own if other and (not symbol or its == symbol)}
+    if not m.hands(home) or ("", "") in own:  # CommonJS, or a page: it does not say by what name others take it
+        asked |= {*names, "default"}
+    # `export const api = { load }` has it inside, and a default can be made of it in any way.
+    word = re.escape(symbol)
+    inside = word and re.search(rf"[{{,]\s*(?:[\w$'\"]+\s*:\s*)?{word}\s*[,}}]|\.[\w$]+\s*=\s*{word}(?![\w$(.])", bare(home, m.text(home)))
+    return asked | {"*" + other for other, _ in own if other and other not in asked and (inside or other == "default")}
+
+
 def _taken(m, home, symbol, names, linked):
     """([who uses what a module hands on, besides ``linked``], the files that take it or import it). Only an import can take it: who
     writes its name and has that from elsewhere, or from nowhere, is about another thing."""
-    given = m.hands(home)
-    asked = {other for other, file, its in given if other and not file and (not symbol or its == symbol)}
-    if not given or ("", "", "") in given:  # CommonJS, or a page: it does not say by what name others take it
-        asked |= {*names, "default"}
-    if not asked:
-        return [], set()
-    found, (every, reach, known) = [], m.reach(home, asked)
+    asked = _handed(m, home, names, symbol)
+    every, reach, known = m.reach(home, asked) if asked else ((), set(), {})
+    said = names if symbol else {its for _, file, its in m.hands(home) if its and not file} or {PurePosixPath(_file(home)[1]).stem}
+    found, writing = [], m.writing(_words(every) | said)
     for ref in sorted(reach - linked):
-        taken, handed = m.names(ref) or ([], [])
+        taken, handed = m.names(ref) or ((), ())
         mine = {name: file for file, its, name in taken if name and its in known.get(file, ())}
-        mine.update((name, file) for other, file, its in handed if its in known.get(file, ()) for name in _words({its, other}))
+        mine.update((name, file) for other, file, its in handed if its[:1] != "*" and its in known.get(file, ()) for name in _words({its, other}))
         rows = [_row(m, ref, name, by="name" if m.defines(ref, name) else "link", straight=file == home) for name, file in sorted(mine.items())]
-        said = [*((file, its) for file, its, _ in taken), *((file, its) for _, file, its in handed)]
-        if not mine and any(its == "*" or "*" + its in known[file] for file, its in said if file in known):
-            # It takes the whole file, and what it uses of it is known only by its name.
-            rows = [_row(m, ref, name) for name, written in sorted(m.writing(_words(every)).items()) if ref in written]
+        rows = rows or _held(m, ref, known, {name: written[ref] for name, written in sorted(writing.items()) if ref in written}, home + f"#{symbol}" * bool(symbol))
         found += [row for row in rows if row][: 1 if symbol else None]  # of a symbol, one row for a file, whatever names it writes
-    repo, path = _file(home)
-    if m.by_itself(repo):
-        names = names or {PurePosixPath(path).stem}
-        for name, written in m.writing(names).items():
-            for ref in sorted(written.keys() - reach - linked - {home}):
-                if ref.endswith(SCRIPT) and not m.defines(ref, name) and name not in {here for _, _, here in (m.names(ref) or ([],))[0]}:
-                    row = _row(m, ref, name)
-                    if row and (row["how"] == "calls" or re.search(rf"<{re.escape(name)}(?![\w$-])", m.text(ref))):
-                        found.append(row)
-    return found, reach
+    perhaps = _perhaps(m, home, writing, known.keys() | {home}, reach | linked)
+    return found + ([*{row["path"]: row for row in perhaps}.values()] if symbol else perhaps), reach
+
+
+def _held(m, ref, known, written, asked):
+    """Where a file uses what it takes with a whole file, or inside of something else: then it is known only by its name. ``written``: {each
+    name that it writes: how}, as in writing()."""
+    ways = [(file, its, name) for file, its, name in m.ways(ref) if file in known and (its == "*" or "*" + its in known[file])]
+    if not ways:
+        return []
+    whole, rows = any(its == "*" for _, its, _ in ways), []
+    here = {name for *_, name in ways}
+    others = {name for file, its, name in m.ways(ref) if its != "*"} - here  # by that name it has another thing
+    for name, (_, member) in written.items():
+        if name not in others if whole else name in here:
+            rows.append(_row(m, ref, name))
+        elif member or re.search(rf"\{{[^{{}};]*(?<![\w$.]){re.escape(name)}(?![\w$])[^{{}};]*\}}\s*(?:=(?![=>])|\)\s*=>)", bare(ref, m.text(ref))):  # `const { name } = api`
+            rows.append(_row(m, ref, name, member=member))
+    if "" in here and not any(rows):  # `lazy(() => import("./page"))`
+        m.whole.setdefault(asked, []).append((ref, next(file for file, _, name in ways if not name)))
+    return rows
+
+
+def _perhaps(m, home, writing, files, but):
+    """Where one of these names is written by who can take it from one of these ``files`` with nothing that says so: by an import that nobody
+    knows what it names, where a tool imports by itself, or in the settings of what runs it, as `handler: src/user.load`."""
+    libraries = {library for file in files for library in unsure(m.db, file, there=True)}  # as a tool can be told to look in any folder
+    doubt = m.lost().union(*map(m.importers, libraries))
+    found, itself, module = [], m.by_itself(_file(home)[0]), re.escape(PurePosixPath(_file(home)[1]).stem)
+    for name, written in sorted(writing.items()):
+        for ref in sorted(written.keys() - but - {home}):
+            member, word = written[ref][1], re.escape(name)
+            if not ref.endswith(SCRIPT):
+                if member and not ref.endswith(".py") and re.search(rf"(?<![\w$-]){module}\.{word}(?![\w$])", m.text(ref)):
+                    found.append(_row(m, ref, name, member=True))
+            elif ref in doubt and any((name in (its, here) or member and its in ("*", "default")) and (file in libraries or file.startswith(UNRESOLVED) and "*" not in file)
+                                      for file, its, here in m.ways(ref)):
+                found.append(_row(m, ref, name))
+            elif itself and not m.defines(ref, name) and all(name != here for *_, here in m.ways(ref)):
+                row = _row(m, ref, name)
+                found += [row] if row and (row["how"] == "calls" or re.search(rf"<{word}(?![\w$-])", m.text(ref))) else []
+    return [row for row in found if row]
+
+
+def _left(m, home, names):
+    """Those of these names that a module leaves in the page, or in what runs it, for who does not import it."""
+    found = OF_THE_PAGE.findall(m.text(home))
+    if any(every for *_, every in found):
+        return names
+    said = re.findall(r"[\w$]+", " ".join(f"{one} {several}" for one, several, _ in found))
+    return {name for name in names.intersection(said) if m.top(home, name)}
 
 
 def _uses(m, key, *, types=(), by_name=True):
@@ -536,11 +614,10 @@ def _uses(m, key, *, types=(), by_name=True):
             taken += [here] if here and here["how"] != "imports" else []
             found += [row for row in taken if row and (not types or row["how"] in types)]
             linked.update(m.refs[row["path"]] for row in taken if row)
-            left = OF_THE_PAGE.findall(m.text(home))  # what it leaves in the page, for who does not import it
-            names = names if any(every for _, every in left) else names & {name for name, _ in left}
+            names = _left(m, home, names)
         if names or not module:
             written, near = _written(m, home, symbol, names, own, linked, types)
-            found, reach = found + written, reach | near
+            found, reach = found + [row for row in written if not module or not row["path"].endswith(".py")], reach | near
         if not (symbol or types or found and (module or named)):  # nothing in it has a name that others write: who writes that of the file
             found += m.naming(home, linked, named)
     for user in found:
@@ -620,7 +697,8 @@ def _reaching(m, files):
 
 
 def _could_use(m, key, users):
-    """Who imports something that could be this file, or one of this folder, and nobody can know by reading: [{path, line, what it imports}].
+    """Who imports something that could be this file, or one of this folder, and nobody can know by reading: [{path, line, what it imports}]. And
+    who takes all of a file that has this, and does not say what of it, as `lazy(() => import("./page"))`.
     If it is not there, also who imports a library that nobody asks for, with its name. And if nobody uses it, who imports what has no name
     until it runs."""
     where, folder = _file(key), holds(key)
@@ -639,6 +717,8 @@ def _could_use(m, key, users):
     rows = [row for row in rows if row["owner"] not in homes]
     found = {m.files[owner]: {"path": m.files[owner], "line": int(origin.rpartition(":")[2]), "imports": told(target)}
              for owner, origin, target in rows if owner in m.files and m.files[owner] not in linked}
+    for owner, file in m.whole.get(key, ()):
+        found.setdefault(m.files[owner], {"path": m.files[owner], "line": m.line(owner, file), "imports": m.files[file]})
     return list(found.values())
 
 

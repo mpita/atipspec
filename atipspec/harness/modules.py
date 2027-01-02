@@ -59,12 +59,12 @@ def gone(ref):
     return f"{UNRESOLVED}{repo}:{stem(name)}"
 
 
-def unsure(db, ref):
+def unsure(db, ref, there=False):
     """How an import of this file can be stored when it is not there and nothing of its folder says where it was: as a library that has its
-    name, or the one of a folder that it was in, and that nobody asks for."""
+    name, or the one of a folder that it was in, and that nobody asks for. ``there``: also if it is, as a tool can be told to look in that folder."""
     repo, name = ref.partition("#")[0].split(":", 2)[1:]
     language = "py" if name.endswith(".py") else "js"
-    if not name.endswith((".py", *SCRIPT)) or db.execute("SELECT 1 FROM files WHERE repo=? AND path=?", (repo, name)).fetchone():
+    if not name.endswith((".py", *SCRIPT)) or not there and db.execute("SELECT 1 FROM files WHERE repo=? AND path=?", (repo, name)).fetchone():
         return []
     asked = ((get(db, "declared") or {}).get(repo) or {}).get(language, ())
     return [f"{OUTSIDE}{language}:{part}" for part in stem(name).split("/")

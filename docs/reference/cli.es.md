@@ -546,16 +546,22 @@ Límites conocidos de estos usos:
 #### Quién lo toma, en JavaScript y TypeScript { #who-takes-it }
 
 Lo que define un módulo solo lo usa quien lo toma con un import que llega a él, también a través de otros archivos que lo
-pasan: `export { Card } from "./Card"`, `export *`, con otro nombre o como `default`. Se da como seguro, con la línea donde
+pasan, sean los que sean: `export { Card } from "./Card"`, `export *`, con otro nombre o como `default`. Se da como seguro, con la línea donde
 el archivo lo usa. Quien escribe la misma palabra y la toma de una librería o de otro archivo, o de ninguna parte, no se
 lista. Si nadie lo toma, dice `no import takes it` o, de un archivo, `no file imports it`; de ese archivo se lista entonces
-quien escribe su nombre con la extensión, como la página que lo carga.
+quien escribe su nombre con la extensión, como la página que lo carga. Quien toma un archivo entero y no escribe el nombre, como
+`lazy(() => import("./page"))`, va en `Could use it`.
 
 Queda como pista, `by name`:
 
 - cuando el import no dice qué toma (`import * as ui`, `import()` o `require()` sin nombres) y el archivo escribe el nombre;
+- cuando lo que toma el archivo lo lleva dentro, y el archivo escribe `.nombre` o `const { nombre } = ...`: un objeto (`export const api = { load }`), lo
+  que devuelve una función, o `Menu.Item = Item`. También cuando un `default` está hecho con él, como `connect(state)(Card)`, y el archivo lo llama así;
+- cuando nadie puede saber qué nombra su import, y toma de ahí ese nombre: un paquete que no dice dónde está su código, un alias que solo
+  conoce una herramienta de construcción, o un archivo que Git ignora;
 - cuando el archivo lo toma y además define algo con ese nombre;
-- cuando ningún import tiene que decirlo: un script sin `import` ni `export`, un `.d.ts`, y lo que un módulo deja en `window` o `globalThis`;
+- cuando ningún import tiene que decirlo: un script sin `import` ni `export`, un `.d.ts`, lo que un módulo deja en `window`, `globalThis` o `global`, y lo que
+  nombra con su archivo la configuración de lo que lo ejecuta (`handler: src/user.load`);
 - cuando un `package.json` pide una herramienta que importa por su cuenta (Nuxt, `unplugin-auto-import`, `unplugin-vue-components`): quien lo llama, o lo escribe como etiqueta.
 
 #### Qué nombra un import { #what-an-import-names }
@@ -568,7 +574,7 @@ archivos cuyos imports pasan a significar otra cosa.
 |---|---|---|
 | Un archivo del proyecto | `file:REPOSITORIO:RUTA` | En Python, primero la carpeta donde empieza el paquete de quien importa; luego, desde ahí hacia arriba, en cada carpeta lo que declara su `pyproject.toml` (`pythonpath` de pytest, `package-dir` y `packages.find.where` de setuptools) y la propia carpeta; y después el único paquete con `__init__.py` que tiene ese nombre. En JavaScript y TypeScript, la ruta relativa con sus extensiones, el `main` del `package.json` de una carpeta o su `index`; `paths`, `baseUrl` y `extends` del `tsconfig.json` o `jsconfig.json` más cercano; y lo que exporta cada `package.json` del repositorio, de `dist/` (o `dist/esm/`) a su fuente: si no se encuentra, podría ser el `index` de `src/`. De varios con el mismo nombre, el código va antes que un `.vue`, y este antes que un `.json`. Sin `paths`, `@/` y `~/` son `src/` o la carpeta de `package.json`, si solo una de ellas tiene el archivo. También `import()`, `require()` e `import_module()` con un texto fijo, y el script de `.vue`, `.svelte` y `.astro`. Después, los demás repositorios del workspace |
 | Una librería | `external:py:NOMBRE`, `external:js:NOMBRE` | La tiene el lenguaje, o la piden con ese nombre `pyproject.toml`, un `requirements.txt` o un `package.json`; o ninguna carpeta donde se buscaría tiene una, y están aquí todos los repositorios del workspace |
-| No se sabe | `unresolved:REPOSITORIO:RUTA` | El archivo no está en el índice, hay dos que podrían ser (`x.ts` y `x.js`, o un paquete en una carpeta cercana y en otra que se declara más arriba), o parte del nombre se compone mientras se ejecuta, como en `import.meta.glob`. En Python, también un módulo que solo se encuentra si el programa arranca en su carpeta: uno de dentro del paquete de quien importa, o uno con el nombre de una librería en una carpeta que nadie declara y que no tiene `manage.py`. Los que podría ser se enlazan como `could-import`, con la evidencia `unknown`, y cuentan para el riesgo |
+| No se sabe | `unresolved:REPOSITORIO:RUTA` | El archivo no está en el índice, hay dos que podrían ser (`x.ts` y `x.js`, o un paquete en una carpeta cercana y en otra que se declara más arriba), o parte del nombre se compone mientras se ejecuta, como en `import.meta.glob` y `require.context`. En Python, también un módulo que solo se encuentra si el programa arranca en su carpeta: uno de dentro del paquete de quien importa, o uno con el nombre de una librería en una carpeta que nadie declara y que no tiene `manage.py`. Los que podría ser se enlazan como `could-import`, con la evidencia `unknown`, y cuentan para el riesgo |
 
 No se siguen: otros nombres que solo dan los ajustes de una herramienta de construcción (Vite, webpack), `imports` de
 `package.json`, los ajustes que tiene una librería (`extends` de un paquete), las carpetas añadidas con `sys.path` o

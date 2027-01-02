@@ -171,17 +171,21 @@ COMMENT = re.compile(rf"{TEXT}|{PATTERN}|//[^\n]*+|/\*(?:[^*]++|\*(?!/))*+(?:\*/
 # `import ... from`, `export ... from` and `import`, or a call, and then what it imports. Three dots before it are no member of anything.
 IMPORT = re.compile(
     r"""(?<![\w$])(?<!(?<!\.\.)\.)(?:(?:import|export)\b(?P<clause>(?:[\s{},*]++|(?!(?:import|export)\b)[\w$]++)*+)(?=["'])"""
-    r"""|(?:import|require|(?P<glob>import\.meta\.glob(?:Eager)?)(?:<[^'"`;]{0,200}?>(?=\s*+\())?)\s*+(?P<call>\()\s*+)"""
+    r"""|(?:import|require|(?:vi|jest)\.(?:import|require)Actual|(?P<glob>import\.meta\.glob(?:Eager)?|require\.context)(?:<[^'"`;]{0,200}?>(?=\s*+\())?)\s*+(?P<call>\()\s*+)"""
     rf"(?P<said>{TEXT})?+|{TEXT}", re.DOTALL)
 
 
 # What a script takes from each file, and what it hands on. What one of these begins to read, it reads once, whatever comes after.
 TAKES = re.compile(r"""import\s((?:[^;'"\s]++|\s++(?!from\b\s*+['"]))*+)(?:\s++from\s++['"](\.[^'"\n]+|[^'"\s]+)['"])?+""")
-REQUIRES = re.compile(r"""(?:const|let|var|import)\s+(\{[^{}]*+\}|[\w$]+)\s*=\s*(?:await\s+)?(?:require|import)\(\s*['"](\.[^'"\n]+|[^'"\s]+)['"]\s*\)(?:\.([\w$]+))?""")
+REQUIRES = re.compile(r"""(?:const|let|var|import(?:\s+type)?)\s+(\{[^{}]*+\}|[\w$]+)\s*=\s*(?:await\s+)?(?:require|import)\(\s*['"](\.[^'"\n]+|[^'"\s]+)['"]\s*\)(?:\.([\w$]+))?""")
 GIVES = re.compile(r"""export\b\s*+(?:type\s*+(?=[{*]))?+(?:\{([^{}]*+)\}|(\*)(?:\s*+as\s++([\w$]++))?+)(?:\s*+from\s*+['"](\.[^'"\n]++|[^'"\s]++)['"])?+""")
 DEFINES = re.compile(r"""export\s++(default\s++)?+(?:(?:declare|abstract|async)\s++)*+(?:(?:const\s++enum|const|let|var|class|interface|type|enum|namespace|module|function)\b
                      \s*+\*?\s*+([\w$]++|\{[^{}]*+\}|\[[^\[\]]*+\])|([^\n;{]*+))""", re.VERBOSE)
-WHOLE = re.compile(r"""\bexports\s*+=\s*+require\(\s*+['"](\.[^'"\n]++|[^'"\s]++)""")
+WHOLE = re.compile(r"""(?:\bexports(?:\.([\w$]++))?+\s*+=\s*+|\.\.\.)require\(\s*+['"](\.[^'"\n]++|[^'"\s]++)""")
+# `const ui = { Card }`, `export default memo(Card)` or `Menu.Item = Item`, up to the next line that starts with a letter: what is handed on can
+# have inside what comes from another file. A function has nothing inside: what it writes, it uses.
+MAKES = re.compile(r"""(?m)^(?:export\s++default\b|(?:export\s++)?+(?:const|let|var)\s++([\w$]++)[^=\n]*+=(?!>)|([\w$]++)(?:\.[\w$]++)++\s*+=(?!=))
+                   (?!.*(?:=>|\b(?:function|class)\b))(.*+(?:\n(?![\w$]).*+)*+)""", re.VERBOSE)
 
 
 def _pieces(said):
@@ -196,28 +200,46 @@ def _pieces(said):
 
 def _names(code, specs):
     """([what a script takes: (from where, its name there, its name here)], [what it hands on: (its name for others, from where, its name there)]).
-    * is all of it. From where is empty for what is of the script itself, and its name for others when nobody can tell which ones they are."""
-    taken, given = [], []
-    for clause, spec in TAKES.findall(code):
-        outside, _, inside = clause.partition("{")
-        names = [name.split() for name in outside.split(",")] if spec else []
-        taken += [(spec, "*" if name[0] == "*" else "default", name[-1]) for name in names if name and not (name == ["type"] and inside)]
-        taken += [(spec, *pair) for pair in _pieces(inside)] if spec else []
-    for what, spec, member in REQUIRES.findall(code) if "require(" in code or "import(" in code else ():
+    * is all of it, and *Card something with Card inside. From where is empty for what is of the script itself, and its name for others when nobody
+    can tell which ones they are. ``specs``: {where it is written: what is imported}"""
+    taken, own, given, read = [], [], [], set()  # own: (its name for others, its name here)
+    for found in TAKES.finditer(code):
+        clause, spec = found.groups()
+        if spec:
+            read.add(found.start(2))
+            outside, _, inside = re.sub(r"^type\b\s*+(?=[\w$*{])", "", clause).partition("{")
+            taken += [(spec, "*" if name[0][0] == "*" else "default", name[-1]) for name in map(str.split, outside.split(",")) if name]
+            taken += [(spec, *pair) for pair in _pieces(inside)]
+    for found in REQUIRES.finditer(code) if "require(" in code or "import(" in code else ():
+        what, spec, member = found.groups()
+        read.add(found.start(2))
         taken += [(spec, *pair) for pair in _pieces(what)] if what[0] == "{" else [(spec, member or "*", what)]
     here = {name: (spec, its) for spec, its, name in taken}
-    for inside, star, name, spec in GIVES.findall(code):
-        given += [(name or "*", spec, "*")] if star else [(other, *((spec, its) if spec else here.get(its, ("", its)))) for its, other in _pieces(inside)]
+    for found in GIVES.finditer(code):
+        inside, star, name, spec = found.groups()
+        read.add(found.start(4))
+        if star or spec:
+            given += [(name or "*", spec, "*")] if star else [(other, spec, its) for its, other in _pieces(inside)]
+        else:
+            own += [(other, its) for its, other in _pieces(inside)]
     for default, name, said in DEFINES.findall(code):
         words = re.findall(r"[\w$]+", name or said)
         if default or said[:1] == "=":  # `memo(Card)` is still what this file calls Card; what it makes of something of another file is another thing
-            given += [("default", *here.get(word, ("", word))) for word in words if len(words) == 1 or word not in here] or [("default", "", "")]
+            alone = (name or said).strip("= \t\r")
+            own += [("default", word) for word in words if word == alone or word not in here] or [("default", "")]
         elif name:
-            given += [(word, "", word) for word in words]
-    if not given and re.search(r"exports\b", code):
-        given = [("", "", ""), *(("" if its == "*" else name, spec, its) for spec, its, name in taken), *(("*", spec, "*") for spec in WHOLE.findall(code))]
-    told = {spec for spec, *_ in taken} | {spec for _, spec, _ in given}
-    return taken + [(spec, "*", "") for spec in specs if spec not in told], given
+            own += [(word, word) for word in words]
+    makes = {}
+    for const, whole, said in MAKES.findall(code) if own and here else ():
+        makes.setdefault(const or whole or "default", set()).update(here.keys() & re.findall(r"[\w$]++", said))
+    for other, its in own:
+        given += [(other, *here.get(its, ("", its))), *((other, here[name][0], "*" + here[name][1].strip("*")) for name in sorted({*makes.get(its, ()), *makes.get(other, ())} - {its}))]
+    common = not given and re.search(r"exports\b", code)
+    if common:
+        given = [("", "", ""), *((found[1] or "*", found[2], "*") for found in WHOLE.finditer(code))]
+        read.update(found.start(2) for found in WHOLE.finditer(code))
+    taken += dict.fromkeys((spec, "*", "") for at, spec in specs.items() if spec and at not in read)
+    return taken, given + [("" if its == "*" else name, spec, its) for spec, its, name in taken if common]
 
 
 def script_imports(graph: Graph, owner: str, path: Path, text: str, revision: str):
@@ -243,13 +265,15 @@ def script_imports(graph: Graph, owner: str, path: Path, text: str, revision: st
             spec = "*"
         if glob and spec[:1] != ".":  # from the root of the project, or several at once
             spec = "*"
+        elif glob == "require.context":  # a folder, with what is in it
+            spec = spec.rstrip("/") + "/**/*"
         start = found.start("said") if said else found.start()
         line, at = line + code.count("\n", at, start), start
         if spec and "\n" not in spec and (spec[0] == "." or spec.split() == [spec]):  # with a space it is a text of the page
             graph.imports(owner, spec, f"js-pattern:{line}", revision, 0.65)
-            specs[spec] = None
+            specs[start + 1] = spec if called or clause else ""  # `import './a'` takes nothing
     taken, given = _names(code, specs)
-    if taken or given:
+    if specs or given:
         graph.names(owner, taken, given)
     return code, taken
 
