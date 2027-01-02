@@ -562,6 +562,19 @@ def _refresh(db, ws, rebuild, asked, done):
             )
         }
 
+    def reached(owners):
+        """These, and all that depends on them, however far. Code that uses something of a file also imports that file."""
+        named, found, every = {}, set(owners), set(owners)
+        for repo in roots:  # what the pages and the records name
+            for row in db.execute("SELECT DISTINCT e.owner,n.owner FROM edges e JOIN nodes n ON n.id=e.target WHERE e.owner>=? AND e.owner<? AND e.type!='contains'",
+                                  (f"file:{repo}:.atipspec/", f"file:{repo}:.atipspec0")):
+                named.setdefault(row[1], set()).add(row[0])
+        while found:
+            importers = db.execute("SELECT DISTINCT owner FROM edges WHERE target IN (SELECT value FROM json_each(?)) AND type IN ('imports','could-import')", (json.dumps([*found]),))
+            found = {row[0] for row in importers}.union(*(named.get(owner, ()) for owner in found)) - every
+            every |= found
+        return every
+
     def generation(renames):
         return {
             **{key: get(db, key) for key in ("snapshot", "coverage", "limits", "issues")},
@@ -679,10 +692,15 @@ def _refresh(db, ws, rebuild, asked, done):
         former_dependents.update(dependents(owner))
         graph.remove(owner)
         db.execute("DELETE FROM files WHERE id=?", (owner,))
-    if not indexed or added or removed or any(map(CONFIG.search, changed)):
+    settings = not indexed or any(map(CONFIG.search, [*changed, *added, *removed]))
+    if settings or added or removed:
         # What is written in a file that did not change can mean another one now. Also in a first reading, that is done in turns: who
-        # imports a file can be read before that one was there.
-        for owner in sorted({owner for owner, spec, means in db.execute("SELECT owner,spec,target FROM imports") if graph.means(owner, spec) != means}):
+        # imports a file can be read before that one was there. When only files came or went, most imports cannot be about them.
+        query, words = "SELECT owner,spec,target FROM imports", None if settings else graph.modules.about([*added, *removed])
+        if words is not None:
+            query += " WHERE instr(spec,'*') OR substr(spec,1,1)!='.' AND owner NOT GLOB '*.py'" + " OR instr(spec,?)" * len(words)
+        rows = db.execute(query, [*(words or ())])
+        for owner in sorted({owner for owner, spec, means in rows if graph.modules.meant(owner, spec)[2] != means}):
             _, repo, name = owner.split(":", 2)
             source = Path(graph.modules.repos[repo].files[name])
             sha, raw, closed, stamp = _content(source, os.lstat(source))
@@ -744,13 +762,8 @@ def _refresh(db, ws, rebuild, asked, done):
         # Invalidate reverse dependencies transitively. Imports point to stable IDs even across deletions.
         visited = set(added) | set(changed) | set(removed)
         invalidated.update(former_dependents - visited)
-        queue = list(visited | invalidated) if seen - visited else []
-        visited.update(invalidated)
-        while queue:
-            found = dependents(queue.pop()) - visited
-            invalidated |= found
-            visited |= found
-            queue.extend(found)
+        if seen - visited:
+            invalidated.update(reached(visited | invalidated) - visited)
         purged = invalidate(
             db,
             touched | invalidated | {"@evidence"},

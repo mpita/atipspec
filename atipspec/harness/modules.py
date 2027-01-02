@@ -10,7 +10,7 @@ import json
 import re
 import sys
 import tomllib
-from functools import cached_property
+from functools import cache, cached_property
 from pathlib import Path
 from posixpath import dirname, join, normpath, splitext
 
@@ -61,6 +61,7 @@ def _at(folder, path):
     return "" if found == "." else found
 
 
+@cache
 def _plain(name):
     """The name of a distribution of Python, that can be written in several ways."""
     return re.sub(r"[-_.]+", "-", re.match(r"[\w.-]*", name.strip())[0]).lower()
@@ -73,13 +74,31 @@ class Modules:
         self.repos, self.known = {repo: Files(files) for repo, files in (repos or {}).items()}, {}
 
     def meant(self, owner, spec):
-        """(what ``spec`` names in the file ``owner``, the files that it could be when that is not known). In Python ``spec`` is
-        `module`, or `module#name` for a name that is taken from it. In both languages * is what is only known while it runs."""
-        _, repo, path = owner.split(":", 2)
-        key = repo, dirname(path), spec, path.endswith(".py")
+        """(what ``spec`` names in the file ``owner``, the files that it could be when that is not known, both as they are stored). In
+        Python ``spec`` is `module`, or `module#name` for a name that is taken from it. In both languages * is what is only known while
+        it runs."""
+        folder, _, name = owner.rpartition("/")
+        key = folder or owner.rpartition(":")[0], spec, name.endswith(".py")
         if key not in self.known:
-            self.known[key] = self._meant(*key)
+            _, repo, path = owner.split(":", 2)
+            target, could = self._meant(repo, dirname(path), *key[1:])
+            self.known[key] = target, could, json.dumps([target, *could])
         return self.known[key]
+
+    def about(self, touched):
+        """A word for each of these files, that came or went. An import that has none of them in it means what it meant, unless it has a *
+        or, in a script, it is the name of a package or an alias. None: any import can mean something else."""
+        words = {}
+        for owner in touched if len(touched) < 50 else ():
+            _, repo, path = owner.split(":", 2)
+            folder, _, name = path.rpartition("/")
+            words.setdefault((repo, folder), set()).add(name.partition(".")[0])
+            if repo not in self.repos or words[repo, folder] & {"__init__", "index"}:
+                return None
+        for (repo, folder), names in words.items():  # the first module of a folder, or the last, says where others are looked for
+            if not self.repos[repo].python_folders.get(folder, names) - names and any(owner.endswith(".py") for owner in touched):
+                return None
+        return set().union(*words.values()) if words else None
 
     def _meant(self, repo, folder, spec, python):
         own = self.repos.get(repo) or Files({})
@@ -187,22 +206,36 @@ class Files:
                     continue
         return {_plain(name) for name in found} - self.distributions - {""}
 
-    def _root(self, folder):
-        """The folder where the package of a file starts: whoever runs it has that one in its path."""
-        while folder and folder + "/__init__.py" in self.files:
-            folder = dirname(folder)
-        return folder
+    @cached_property
+    def python_folders(self):
+        """{folder: the modules in it}"""
+        found = {}
+        for name in self.files:
+            if name.endswith(".py"):
+                folder, _, last = name.rpartition("/")
+                found.setdefault(folder, set()).add(last.removesuffix(".py"))
+        return found
+
+    @cached_property
+    def roots(self):
+        """{folder: the one where the package that it is in starts}: whoever runs it has that one in its path."""
+        found = {}
+        for folder in self.python_folders:
+            found[folder] = folder
+            while found[folder] and found[folder] + "/__init__.py" in self.files:
+                found[folder] = dirname(found[folder])
+        return found
+
+    @cached_property
+    def words(self):
+        """What the name of a module of the project can start with, wherever it is looked for. With any other it is a library."""
+        return set().union(*self.python_folders.values(), *(folder.split("/") for folder in self.python_folders))
 
     @cached_property
     def tops(self):
         """{first name of a module: the folders that have it}, of those declared and those where a package or a script starts."""
-        folders, found = {}, {}
-        for name in self.files:
-            if name.endswith(".py"):
-                folder, _, last = name.rpartition("/")
-                folders.setdefault(folder, set()).add(last.removesuffix(".py"))
-        roots = {""}.union(map(self._root, folders), *self.declared.values())
-        for folder, inside in folders.items():
+        found, roots = {}, {""}.union(self.roots.values(), *self.declared.values())
+        for folder, inside in self.python_folders.items():
             names = inside - {"__init__"}
             while True:
                 if folder in roots:
@@ -252,16 +285,16 @@ class Files:
                 return {}, {}, spec
             home = "/".join(above[: len(above) + 1 - dots])
             return self._modules([home], parts, name), {}, place(home)
-        top, own = parts[0], self._root(folder)
-        if "*" in top:
-            return {}, {}, "*"
-        folders, library = self.tops.get(top, set()), _plain(top) in self.libraries
+        top, outside = parts[0], f"{OUTSIDE}py:{parts[0]}"
+        if "*" in top or top not in self.words:
+            return {}, {}, "*" if "*" in top else outside
+        own, folders, library = self.roots[folder], self.tops.get(top, set()), _plain(top) in self.libraries
         if found := self._modules([own], parts, name):
             # Of a package, it is the folder that it is in, and nobody says that Python looks there: the library can be what it means.
             doubt = library and folder != own and own not in set().union(*self.declared.values())
             return {} if doubt else found, found if doubt else {}, place(own)
         if own not in folders and top in sys.stdlib_module_names:
-            return {}, {}, f"{OUTSIDE}py:{top}"
+            return {}, {}, outside
         ways = [{own}, *self._ways(own, top, library)]
         if found := next(filter(None, (self._modules(way, parts, name) for way in ways)), {}):
             return found, {}, place("")
@@ -272,7 +305,7 @@ class Files:
         homes = next(filter(None, (way & folders for way in ways)), set())  # those that have the package, and not that module
         if could or homes:
             return {}, could, place(homes.pop() if len(homes) == 1 else "")
-        return {}, {}, f"{OUTSIDE}py:{top}"
+        return {}, {}, outside
 
     def python_from_outside(self, spec, libraries):
         """What another repository can take from this one: what is in a folder for sure, and a script that is alone perhaps."""

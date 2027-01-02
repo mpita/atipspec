@@ -38,7 +38,7 @@ class Named(unittest.TestCase):
                     path.parent.mkdir(parents=True, exist_ok=True)
                     path.write_bytes(said if isinstance(said, bytes) else said.encode())
             modules = Modules({repo: {name: str(folder / repo / name) for name in files} for repo, files in repos.items()})
-            target, could = modules.meant(f"file:root:{owner}", spec)
+            target, could, _ = modules.meant(f"file:root:{owner}", spec)
         return (target.removeprefix("file:root:"), *(one.removeprefix("file:root:") for one in could))
 
     def says(self, here, *rows):
