@@ -512,7 +512,8 @@ definição. Quando uma definição se repete num arquivo (sobrecargas, uma prop
 o intervalo é o da última que roda e as outras vêm como `also at`. Sob `Could use it, by what they import` vêm os
 lugares cujo import poderia ser esse arquivo, sem que ninguém possa saber lendo. `used by: no mention in the indexed files`
 só é dito quando foi procurado: nenhum import é esse arquivo nem poderia ser, e nenhum outro arquivo indexado escreve um
-nome que ele define nem o seu, com a extensão ou, se é um módulo de Python, com as suas pastas (`apps.users.urls`). Também diz quando nada
+nome que ele define nem o seu: com a extensão (e a pasta, quando vários têm esse nome) ou, se é um módulo de Python, no
+começo de um texto ou fora do código, com as suas pastas (`apps.users.urls`). Também diz quando nada
 corresponde e que arquivos não puderam ser analisados, e conta o que deixa de fora.
 
 `--json` dá cada resultado com os campos anteriores mais `path`, `line`, `end`, `also` quando existe
