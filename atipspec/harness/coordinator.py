@@ -519,7 +519,7 @@ def _finish(db, ws, start, task, reports, untested=None, checked=None, evidence=
     beside = deciding.apart(task, changed)
     relevant = sorted(set(changed) & (set(task["files"]) | set(unexplained)) - beside)
     declared = task.get("factors", start["task"]["factors"])
-    risk = assessment(db, ws, {**start["task"], "files": task["files"],
+    risk = assessment(db, ws, {**start["task"], "files": [ref for ref in task["files"] if ref not in beside],
                                "factors": sorted(set(declared) | tracking.counted(task, changed))}, start, final=True)
     for path in unexplained:
         external = assessment(db, ws, {"goal": task["goal"], "action": "edit", "files": [path], "factors": []}, start,

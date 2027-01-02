@@ -10,7 +10,7 @@ import subprocess
 import time
 import unittest
 
-from atipspec.harness import approvals, chat, decisions, drafts, given, lifecycle, specs
+from atipspec.harness import approvals, chat, decisions, drafts, given, hooks, specs
 from atipspec.harness.store import connect
 from tests.test_chat_decisions import ASK, LOOK, PROPOSAL, SPANISH, Chat
 from tests.test_copies_of_pages import MORE, page, place
@@ -354,6 +354,23 @@ class WithASmallChange(Decisions):
         self.assertEqual((self.there(PRICES), set(self.status())), (VAT, {"completed"}))
 
     @in_both
+    def test_a_work_that_ends_while_the_session_has_another_one(self, at):
+        self.small()
+        self.assertIn("aún no está comprobado", self.ends("El título está en mayúscula."))
+        self.assertEqual(self.ends("El título está en mayúscula.", again=True), "")
+        first = self.tasks(at[0])[0]["id"]
+        self.says("Ahora quiero otra cosa: añade un aviso en la cola")
+        self.assertIsNone(self.edit("notice.txt", "x\n", *at))
+        self.assertEqual(len(self.tasks(at[0])), 2)
+        code, text = self.agent("finish", first[:12], session=at[0], name=at[1])
+        self.assertEqual(code, 0, text)
+        self.assertIn(YES, text)
+        self.assertEqual(sorted(self.status()), ["completed", "in_progress"])
+        self.assertEqual(self.ends(shown(SAID), again=True), "")
+        self.says("sí")
+        self.assertEqual(self.there(PRICES), VAT)
+
+    @in_both
     def test_nobody_insists_when_they_do_not_answer(self, at):
         self.small()
         self.agent("finish", session=at[0], name=at[1])
@@ -476,8 +493,17 @@ class WhatIsInForce(Decisions):
     def test_to_delete_its_file_is_asked_before(self, at):
         self.decided_before()
         self.says("Lo del IVA ya no vale")
-        self.assertIsNotNone(self.do(f"rm {PRICES}", at=self.at))
+        line = f"rm {PRICES}"
+        self.assertIsNotNone(self.do(line, at=at))
         self.assertEqual(self.there(PRICES), VAT)
+        if at is CODEX:  # there only their terminal takes it, as with any file that is not of the program
+            self.assertEqual(self.cli_as(["approve", self.key(at[0])], person=True)[0], 0)
+        self.do(line, (self.root / PRICES).unlink, at=at, yes=at is CLAUDE)
+        self.assertNotIn(YES, self.ends("Borrado."))  # nobody is asked again about what they let go
+        self.assertIsNone(self.edit("web/index.html", "<p>A\n", *at))
+        code, text = self.agent("finish", session=at[0], name=at[1])
+        self.assertEqual(code, 0, text)
+        self.assertEqual((self.there(PRICES), self.there(DRAFT_P), len(self.decided())), (None, None, 1))
 
     @in_both
     def test_one_that_a_program_takes_away_is_in_force_until_their_yes(self, at):
@@ -671,6 +697,32 @@ class AConflictOfGit(Decisions):
         self.assertEqual(self.git("show", f"HEAD:{PRICES}"), self.BOTH)
 
 
+class ALineOfAShell(Decisions):
+    """What a line does with what was decided is judged as with a specification; in a guided project, as it always was."""
+
+    LINES = ("cat P", "git diff P", "git add P", "git checkout HEAD -- P", "git rm P", "git rm --cached P", "rm P", "rm -rf F", "mv P F/other.md", "mv D P", "cp D P", "cp P D", "mkdir -p F",
+             "mkdir -p T", "touch P", "echo x > P", "cat > D <<'E'\nx\nE", "python3 - <<'E'\nopen('P','w').write('x')\nE", "python3 - <<'E'\nimport os\nos.remove('P')\nE", "sed -i '' 's/a/b/' P",
+             "rm D", "mv D T/q.md", "ln -s a.txt P", "chmod +x P", "git show HEAD:P > D", "ls F", "find F -delete")
+
+    def judged(self, line, folder, waits):
+        names = {"P": f"{folder}/p.md", "D": f"{waits}/p.md", "F": folder, "T": waits}
+        action, _, factors, effect = hooks._action(self.ws, "claude", "Bash", {"command": re.sub(r"\b[PDFT]\b", lambda name: names[name[0]], line)}, self.root, "claude-1")
+        return action, sorted(factors), effect.effect
+
+    def test_it_is_judged_as_one_that_touches_a_specification(self):
+        self.begin()
+        for folder in (".atipspec/specs", DECIDED, ".atipspec/drafts", ".atipspec/drafts/decisions"):
+            self.write(f"{folder}/p.md", "# One\n")
+        specified = (".atipspec/specs", ".atipspec/drafts")
+        for line in self.LINES:
+            with self.subTest(line):
+                self.assertEqual(self.judged(line, DECIDED, ".atipspec/drafts/decisions"), self.judged(line, *specified))
+        self.write(".atipspec/config.yaml", "schema: 1\nname: shop\n")
+        for line in ("echo x > P", "cp D P", "rm P", "echo x > D", "mkdir -p T"):
+            with self.subTest(line, guided=True):
+                self.assertIn("irreversible", self.judged(line, DECIDED, ".atipspec/drafts/decisions")[1])
+
+
 class InAGuidedProject(Decisions):
     """There a decision has another form, and is accepted with the contract."""
 
@@ -695,26 +747,46 @@ class InAGuidedProject(Decisions):
 
 
 class ManyThatWait(Decisions):
-    def test_sixty_drafts_of_each_kind_take_no_time(self):
-        """What a client waits for is thirty seconds: an event takes less than three, whatever waits."""
+    """What a client waits for is thirty seconds: an event takes less than three, whatever waits."""
+
+    def takes(self, **events):
+        took = {}
+        for what, act in events.items():
+            began = time.perf_counter()
+            act()
+            took[what] = time.perf_counter() - began
+        self.assertLess(max(took.values()), 6, took)  # each one is two events, before and after
+
+    def page(self, number, more=""):
+        return f"# What the area {number} does is decided\n\nWhy: it is {more}number {number}.\n"
+
+    def test_sixty_of_each_kind_that_other_works_proposed(self):
         for number in range(60):
             self.write(place(number), page(number))
-            self.write(f"{DECIDED}/d{number}.md", f"# What the area {number} does is decided\n\nWhy: it is number {number}.\n")
+            self.write(f"{DECIDED}/d{number}.md", self.page(number))
         self.git("add", ".atipspec/specs", DECIDED)
         self.git("commit", "-qm", "pages")
         for number in range(60):
             self.write(place(number, "drafts"), page(number, MORE))
-            self.write(f".atipspec/drafts/decisions/d{number}.md", f"# What the area {number} does is decided\n\nWhy: it is the number {number}.\n")
+            self.write(f".atipspec/drafts/decisions/d{number}.md", self.page(number, "the "))
         self.command("index")
         self.says(LEFT)
-        took = {}
-        for what, act in {"a draft": lambda: self.writes(DRAFT_P, VAT), "a file": lambda: self.writes("web/index.html", "<p>A\n"), "a line": lambda: self.do("python3 look.py"),
-                          "the end": lambda: self.agent("finish"), "the question": lambda: self.ends(shown(SAID)), "the yes": lambda: self.says("sí")}.items():
-            began = time.perf_counter()
-            act()
-            took[what] = (time.perf_counter() - began) / 2
-        self.assertEqual(self.there(PRICES), VAT)
-        self.assertLess(max(took.values()), 3, took)
+        self.takes(draft=lambda: self.writes(DRAFT_P, VAT), file=lambda: self.writes("web/index.html", "<p>A\n"), line=lambda: self.do("python3 look.py"),
+                   end=lambda: self.agent("finish"), question=lambda: self.ends(shown(SAID)), yes=lambda: self.says("sí"))
+        self.assertEqual((self.there(PRICES), self.there(f"{DECIDED}/d7.md")), (VAT, self.page(7)))
+
+    def test_sixty_of_its_own(self):
+        self.says("Apunta todo esto")
+
+        def writes():
+            for number in range(60):
+                self.write(f".atipspec/drafts/decisions/d{number}.md", self.page(number))
+        self.takes(draft=lambda: self.do("python3 write.py", writes), file=lambda: self.writes("web/index.html", "<p>A\n"), line=lambda: self.do("python3 look.py"),
+                   end=lambda: self.agent("finish"), question=lambda: self.ends("Hecho."))
+        self.assertEqual(len(self.tasks()[0]["changed"]), 60)
+        lines = [line for number in range(60) for line in (f"Decisión: What the area {number} does is decided", f"Why: it is number {number}.")]
+        self.takes(question=lambda: self.assertEqual(self.ends(shown(lines)), ""), yes=lambda: self.says("sí"))
+        self.assertEqual(len([*(self.root / DECIDED).glob("*.md")]), 60)
 
 
 class WhatAPageSays(unittest.TestCase):

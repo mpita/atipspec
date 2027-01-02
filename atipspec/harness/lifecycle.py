@@ -822,8 +822,8 @@ def _which(db, ws, task, files, extra):
     """Whether the assistant has to say first of which work this change is: they asked for something with this one half done, and
     it touches nothing that this one has or names. Once for each thing that they ask."""
     names = {*files, *(extra.get("mentions") or () if extra.get("rewrites") and not files else ())}
-    if not task.get("_which") or not names or not task.get("specs") and not task.get("specified") or deciding.only_decides(task):
-        return False
+    if not task.get("_which") or not names or all(map(specs.is_decision, {**(task.get("specs") or {}), **(task.get("specified") or {})})):
+        return False  # it has no specification: what it only decides waits by itself
     known = {*task["files"], *(ref for page in (task.get("specs") or {}) for ref in specs.named_in(db, page))}
     task.pop("_which")
     return not names & known and not any(specs.is_page(ws, ref) for ref in names)
@@ -1414,7 +1414,8 @@ def _hint(db, ws, provider, session, goal, asked=None, room=given.ROOM - 500):
     fresh, text = _fresh(db, provider, session, packet, sections=("direct", "expandable"),
                          task={"goal": asked, "files": []}, most=HINTED, width=500, room=room)
     parts, state = [text] if text else [], {s["id"]: s["state"] for s in packet["sources"] if s["kind"] == "decision"}
-    decisions, yes = [key for key in fresh if key in state and not key.startswith("draft:")], given.yeses(db)
+    decisions = [key for key in fresh if key in state and not key.startswith("draft:")]
+    yes = given.yeses(db) if any(key.startswith("legacy:") for key in decisions) else ()
     agreed = [key for key in decisions if given.decided(ws, key, state[key], yes)]
     if written := [key for key in decisions if key not in agreed]:
         parts.insert(0, f"\nWritten in this project as decided, and no yes of a person to it is on record: {', '.join(written)}. If the request goes against "

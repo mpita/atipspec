@@ -32,12 +32,30 @@ def apart(task, changed):
     return set() if not waits or task.get("beside") or specs.holding(task) or not {*changed} & {*task["files"]} - waits else waits
 
 
+def _takes(db, ws, task, refs, start, current):
+    """This work answers for these pages from now on. Returns those that it could take."""
+    taken = [ref for ref in refs if not tracking.LocalReservations(db).claim(task["id"], {ref: current.get(ref)})]
+    if taken:
+        files = sorted({*task["files"], *taken})
+        task.update(files=files, changed=sorted({*(task.get("changed") or ()), *taken}), **tracking.metadata(db, files))
+        task.setdefault("_observed", {}).update({ref: current.get(ref) for ref in taken})
+        specs.follow(db, ws, task, start, current)
+    return taken
+
+
 def goes_on(db, ws, task, refs):
-    """A work ended, and what it proposes to decide still waits for a person: it has a work of its own from now on, of the same session.
-    Returns it, with the question that it asks."""
+    """A work ended, and what it proposes to decide still waits for a person: it is of the work that its session has open or, without one, it
+    has one of its own from now on. Returns it, with the question that it asks."""
     from .coordinator import begin
     from .lifecycle import _speaks
 
+    here = tracking.session_task(db, task["provider"], task["session"])
+    if here and here["id"] != task["id"] and here.get("execution") and here["status"] not in ("interrupted", "implemented"):
+        with tracking.scope(here):
+            start, current = started(ws, here, db), tracking.footprint(db)
+            _takes(db, ws, here, sorted(refs), start, current)
+            tracking.persist(db, here)
+            return here, specs.question(db, ws, here, specs.follow(db, ws, here, start, current))
     known = {its: task.get(its) for its in ("_shown", "_proposed", "_listed")}  # what they were shown already is not insisted on
     client = task["provider"] if task["provider"] in CLIENTS else None
     packet = begin(db, ws, goal=task["goal"], files=sorted(refs), client=client, session=task["session"], automatic=True, factors=[], depth=1)
@@ -69,15 +87,8 @@ def gathered(db, ws, task, start, current):
         other["approval"] = None
         with tracking.scope(other):
             tracking.set_status(db, other, "cancelled", reason=f"what it proposes goes on in task {task['id'][:12]}", topic="task.cancelled")
-        if not tracking.LocalReservations(db).claim(task["id"], {ref: current.get(ref) for ref in refs}):
-            taken += refs
-    if not taken:
-        return False
-    files = sorted({*task["files"], *taken})
-    task.update(files=files, changed=sorted({*(task.get("changed") or ()), *taken}), **tracking.metadata(db, files))
-    task.setdefault("_observed", {}).update({ref: current.get(ref) for ref in taken})
-    specs.follow(db, ws, task, start, current)
-    return True
+        taken += _takes(db, ws, task, refs, start, current)
+    return bool(taken)
 
 
 def ended(db, ws, task):
