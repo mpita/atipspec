@@ -314,7 +314,7 @@ UNKNOWN never count as passed.
 Begin records a scoped edit baseline. Finish checks the indexed delta, scope, dependencies,
 contracts, test strength per test, report freshness and current policy. From MODERATE on, changed code or
 dependencies require a JUnit report newer than the last change, and so do named criteria: see [when a test is
-needed](../quality/tests.md#needed). With risk, the report comes first and then the person decides, once. Without one, only a
+needed](../quality/tests.md#needed) and [what a change alters](#what-a-change-alters). With risk, the report comes first and then the person decides, once. Without one, only a
 person can accept that it ends, with [`approve --no-tests`](#atipspec-approve). A command with uncertain effects
 counts when it ends: if it changed files that a program runs, the change is MODERATE while they
 stay changed; if it changed nothing, or only text, it adds nothing. A report with failed tests
@@ -531,6 +531,35 @@ Not followed: other names that only the settings of a build tool give (Vite, web
 settings that a library has (`extends` of a package), folders added with `sys.path` or `PYTHONPATH`,
 `import.meta.glob`, `require.resolve`, and a relative path that leaves its repository. When another file ends like
 the path that is written, it is given as one that it could be.
+
+#### What a change alters { #what-a-change-alters }
+
+How many files use another one raises no risk: it only orders and explains. Each file that a work changed is compared
+with what it gave when the work started, and a test is asked for when something that another file already used is not
+what it was. `finish` says it in one line, and so does the question about ending without tests, in your language:
+
+```text
+Alters      current (app/company.py), used by 21 files: app/bills.py, app/orders.py and 19 more
+```
+
+| It asks for a test | It asks for nothing |
+|---|---|
+| A function, a class or a value that another file takes, or what it uses inside of its file | A comment, what documents the code, and how it is written |
+| What a file does when it is loaded, for all those that load it | Something new that nobody uses yet: a function, a value, a class, or a method of a class that is made of no other |
+| What is gone or has another name, also when the work changed who used it | What no other file uses |
+| A file that was deleted and that others still name | A type of TypeScript: it is gone when the program runs |
+| What a test uses | What only tests are made of (`conftest.py`, a helper in `tests/` or `e2e/`) |
+
+In a doubt the whole file counts as altered, and a test is asked for as long as somebody uses it: in a language that is
+not read this way (`.vue`, `.svelte`, `.astro`, Go), when a file cannot be read, when neither a commit nor the work has
+what it held, when a module is given to something else as a value, and when which file is imported, or which of its
+names, is only known while it runs.
+
+Python is read by its own grammar. JavaScript and TypeScript are read by their words and brackets, and what is not
+understood there belongs to the whole file. A change of more than 20 files needs its tests whatever it alters.
+
+What no import shows is not seen: a page or a route that a framework finds by its folder, a command that is called by
+its name, and a call through the network. The code that only new code uses is not asked for by itself either.
 
 ### `atipspec graph`
 

@@ -9,10 +9,12 @@ What is checked depends on what changes. Who decides depends on the risk. More r
 | What changes | What has to be proven | Who decides |
 |---|---|---|
 | Text and style | nothing | nobody |
-| Code that nothing else uses, without other risk | nothing; the end says that no test was run | nobody |
-| Other code, and dependencies | a report of tests that passed | a person, if the risk is high |
+| A comment, how the code is written, something new that nobody uses yet, and code that nothing else uses | nothing; the end says that no test was run | nobody |
+| A function, a class or a value that another file already used, or what it uses inside. And dependencies | a report of tests that passed | a person, if the risk is high |
 | Access and permissions | tests that passed, and a security review or your word without one | a person |
 | Infrastructure, pipelines, SQL and the settings of the assistant | no test covers them, and the question says so | a person |
+
+How many files use something asks for nothing by itself. `finish` says [what changed that others used](../reference/cli.md#what-a-change-alters), and who they are. When AtipSpec cannot tell what changed, it asks for the test.
 
 ## End without tests { #without }
 
@@ -22,6 +24,7 @@ A project may have no tests for something. Then only you can accept that the wor
 This change has HIGH risk and no test was run. Do you accept that it ends as it is, without tests?
 Tests: none were run
 Why without tests: There is no test bench for this printer; I tried it by hand
+Changes what others use: print_ticket (shop/printer.py), used by 3 files: shop/till.py, shop/orders.py and 1 more
 ```
 
 ```bash
