@@ -884,13 +884,16 @@ class WhatOneAnswerReads(Outside, Fixture):
         self.write("use.py", "import core\n\nhold(core.run)\n")
         self.write("core.ts", "export function walk() {}\n")
         self.write("use.ts", "import { walk } from './core'\n\nhold(walk)\n")
+        self.write("box.py", "def unused():\n    return 1\n")
+        self.write("names.py", "PARTS = ['box', 'box:unused']\n")
         for n in range(40):
-            self.write(f"many/part_{n:02}.py", "# run() and walk()\nrunning = 'nothing'\n\n\ndef own():\n    return 2\n")
+            self.write(f"many/part_{n:02}.py", "# run() and walk()\nrunning = 'nothing'\nbox = 'box of nothing'\n\n\ndef own():\n    return 2\n")
             self.write(f"many/part_{n:02}.ts", "export const walk = 2\n")
         self.run_cli("index")
         opened, text = set(), graph._Map.text
         with patch.object(graph._Map, "text", lambda m, ref: opened.add(ref) or text(m, ref)):
-            for argv, files in ((("search", "run"), {"core.py", "use.py"}), (("impact", "core.py"), {"use.py"}), (("impact", "core.ts"), {"core.ts"}), (("search", "nothing_has_it"), set())):
+            for argv, files in ((("search", "run"), {"core.py", "use.py"}), (("impact", "core.py"), {"use.py"}), (("impact", "core.ts"), {"core.ts"}), (("search", "nothing_has_it"), set()),
+                                (("impact", "box.py"), {"names.py"})):
                 opened.clear()
                 self.assertIn(argv[1], self.run_cli(*argv))
                 self.assertLessEqual(opened, {f"file:root:{file}" for file in files}, argv)

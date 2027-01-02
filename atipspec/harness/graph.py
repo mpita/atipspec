@@ -90,11 +90,13 @@ class Graph:
         self.db.execute("INSERT OR REPLACE INTO names VALUES(?,?,?)", (owner, json.dumps(taken), json.dumps(given)))
 
     def words(self, owner, name, raw):
-        """Each word that a file writes, once: `run`, and `.run` when it is of something. So who looks for a name opens only who writes it."""
+        """Each word that a file writes, once: `run`, and `.run` when it is of something, or `"run` when a text is that name or starts with it
+        (`"run.fast"`). So who looks for a name opens only who writes it."""
         with suppress(UnicodeDecodeError):
             if raw is not None and not name.startswith(".atipspec/") and not name.lower().endswith(PROSE):
-                said = sorted(word for word in set(WORD.findall(bare(name, raw.decode("utf-8")))) if not word.strip(".")[0].isdigit())
-                self.db.execute("INSERT OR REPLACE INTO words VALUES(?,?)", (owner, f" {' '.join(said)} "))
+                said = {re.sub("['`]", '"', word) for word in set(WORD.findall(bare(name, raw.decode("utf-8")))) if not word.strip("\"'`.")[0].isdigit()}
+                said = " ".join(sorted(said.union(word.lstrip('"') for word in said)))
+                self.db.execute("INSERT OR REPLACE INTO words VALUES(?,?)", (owner, f" {said} "))
 
     @contextmanager
     def reading(self, owner):
@@ -178,7 +180,7 @@ BLOCK = r"/\*(?:[^*]++|\*(?!/))*+"
 # The comments of a file. In doubt it is none, and that is the group: `# {name}` in a template, a `/*` inside a line that nothing closes.
 COMMENTS = {".py": re.compile(r"(?m)^[^\S\n]*+#[^{\n]*+$()"),
             **dict.fromkeys(CODE[1:], re.compile(rf"(?ms)^[^\S\n]*+(?://[^\n]*+|{BLOCK}(?:\*/|\Z))|({TEXT}|{BLOCK}\Z)|{BLOCK}\*/"))}
-WORD = re.compile(r"\.?+[\w$]++")  # `.run` is the one of something
+WORD = re.compile(r"""["'`][\w$]++(?=["'`:.])|\.?+[\w$]++""")  # `.run` is the one of something, and `"run` a text that is a name, or starts with one
 # Tools that import by themselves what a script only names: then nothing says where it is from.
 BY_ITSELF = {"nuxt", "nuxt3", "@nuxt/kit", "unplugin-auto-import", "unplugin-vue-components"}
 OF_THE_PAGE = re.compile(r"\b(?:window|globalThis|self)\.([\w$]++)\s*+=(?!=)|\bdeclare\s++(global)\b")
@@ -363,6 +365,10 @@ class _Map:
         said = re.compile(said)
         words = {word for word in re.findall(r"[\w$]+", last if path.endswith(".py") else name) if not word[0].isdigit()}
         others = set.intersection(*map(set, self.writing(words).values())) if words else self.files.keys()
+        if path.endswith(".py") and words:  # thousands of programs can write that word: it has to start a text there, or have its extension
+            starting = {f' "{word} ' for word in re.findall(r"[\w$]+", stem(path))} | {" .py "}
+            starting = {row[0] for row in self.db.execute(f"SELECT owner FROM words WHERE {' OR '.join(['instr(said,?)'] * len(starting))}", [*starting])}
+            others = {other for other in others if other in starting or not other.endswith((".py", *SCRIPT))}
         for other in sorted(others - {ref} - but):
             code = other.endswith((".py", *SCRIPT))
             for number, line in enumerate(bare(other, self.text(other)).split("\n"), 1):
