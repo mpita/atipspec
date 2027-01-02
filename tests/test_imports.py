@@ -15,7 +15,7 @@ from atipspec.harness import index
 from atipspec.harness.graph import around, impact
 from atipspec.harness.modules import Modules
 from atipspec.harness.policy import assessment
-from atipspec.harness.store import connect
+from atipspec.harness.store import connect, transaction
 from atipspec.harness.workspace import Workspace
 from tests import test_code_map
 from tests.example_projects import EXAMPLES, NAMES
@@ -87,20 +87,51 @@ class NamedInPython(Named):
     def test_an_app_with_the_name_of_a_library_that_is_asked_for(self):
         here = {"requirements.txt": "stripe\n", **dict.fromkeys(("backend/apps/stripe/__init__.py", "backend/apps/shop/__init__.py", "backend/apps/shop/pay.py", "backend/apps/run.py"), "")}
         self.says(here, ("backend/apps/shop/pay.py", "stripe#Charge", "unresolved:root:backend/apps/stripe#Charge", "backend/apps/stripe/__init__.py"),
-                  ("backend/apps/run.py", "stripe", "backend/apps/stripe/__init__.py"), ("backend/apps/shop/pay.py", "apps.stripe", "backend/apps/stripe/__init__.py"))
+                  ("backend/apps/run.py", "stripe", "unresolved:root:backend/apps/stripe", "backend/apps/stripe/__init__.py"), ("backend/apps/shop/pay.py", "apps.stripe", "backend/apps/stripe/__init__.py"))
+        for name, said in (("backend/apps/manage.py", ""), ("pyproject.toml", '[tool.pytest.ini_options]\npythonpath = ["backend/apps"]')):  # Python looks there first
+            self.says({**here, name: said}, ("backend/apps/shop/pay.py", "stripe#Charge", "backend/apps/stripe/__init__.py#Charge"), ("backend/apps/run.py", "stripe", "backend/apps/stripe/__init__.py"))
+
+    def test_a_module_beside_it_with_the_name_of_a_library(self):
+        """With no __init__.py. Nobody knows whether the folder is where the program starts: if it is not, the library is what it gets."""
+        here = {"requirements.txt": "redis\ncelery>=5\n", **dict.fromkeys(("backend/main.py", "backend/utils/logging.py", "backend/utils/types.py", "backend/utils/db.py", "app/redis.py", "app/cache.py", "proj/celery.py", "proj/tasks.py"), "")}
+        self.says(here, ("backend/utils/db.py", "logging", "unresolved:root:backend/utils/logging", "backend/utils/logging.py"), ("backend/utils/db.py", "types#NoneType", "unresolved:root:backend/utils/types#NoneType", "backend/utils/types.py"),
+                  ("backend/utils/db.py", "logging.handlers#X", "external:py:logging"), ("backend/utils/logging.py", "logging", "external:py:logging"), ("backend/main.py", "utils.logging", "backend/utils/logging.py"),
+                  ("app/cache.py", "redis", "unresolved:root:app/redis", "app/redis.py"), ("app/cache.py", "redis.asyncio#Redis", "external:py:redis"), ("app/redis.py", "redis", "external:py:redis"),
+                  ("proj/tasks.py", "celery#shared_task", "unresolved:root:proj/celery#shared_task", "proj/celery.py"), ("proj/celery.py", "celery#Celery", "external:py:celery"))
+
+    def test_a_folder_with_init_that_is_run_from_inside(self):
+        """python backend/main.py, where backend has an __init__.py: its modules are of the project, and the name of a file is no library."""
+        here = {"requirements.txt": "pydantic-settings\nstripe\n", **dict.fromkeys(("backend/__init__.py", "backend/main.py", "backend/auth.py", "backend/settings.py", "backend/stripe.py", "backend/email.py",
+                                                                                 "backend/api/__init__.py", "backend/api/routes.py", "backend/api/deep/__init__.py", "backend/api/deep/more.py", "tools/auth.py"), "")}
+        both = ("backend/auth.py", "tools/auth.py")
+        self.says(here, ("backend/api/routes.py", "auth#level", "unresolved:root:auth#level", *both), ("backend/api/deep/more.py", "auth", "unresolved:root:auth", *both),
+                  ("backend/main.py", "api#routes", "unresolved:root:backend/api#routes", "backend/api/routes.py"), ("backend/api/deep/more.py", "api.routes", "unresolved:root:backend/api/routes", "backend/api/routes.py"),
+                  ("backend/main.py", "settings#DEBUG", "unresolved:root:settings#DEBUG", "backend/settings.py"), ("backend/main.py", "api.gone", "unresolved:root:backend/api/gone"),
+                  ("backend/main.py", "stripe", "external:py:stripe"), ("backend/api/routes.py", "email", "external:py:email"), ("backend/main.py", "flask", "external:py:flask"))
+
+    def test_a_package_that_is_nearer_than_what_is_declared_above(self):
+        """The root declares backend/, for its tests. What is in worker/ is run from there, and has a package with the same name."""
+        here = {"pyproject.toml": '[tool.pytest.ini_options]\npythonpath = ["backend"]', **dict.fromkeys(("backend/app/__init__.py", "backend/app/config.py", "backend/app/only.py", "backend/tests/test_a.py", "worker/app/__init__.py",
+                                                                                                    "worker/app/config.py", "worker/app/jobs.py", "worker/scripts/seed.py", "tests/test_b.py"), "")}
+        self.says(here, ("worker/scripts/seed.py", "app.config#LIMIT", "unresolved:root:app/config#LIMIT", "backend/app/config.py", "worker/app/config.py"), ("worker/app/jobs.py", "app.config", "worker/app/config.py"),
+                  ("worker/scripts/seed.py", "app.jobs", "worker/app/jobs.py"), ("worker/scripts/seed.py", "app.only", "backend/app/only.py"), ("backend/tests/test_a.py", "app.config", "backend/app/config.py"), ("tests/test_b.py", "app.config", "backend/app/config.py"))
+        nearer = {**here, "worker/pyproject.toml": '[tool.pytest.ini_options]\npythonpath = ["."]'}
+        self.says(nearer, ("worker/scripts/seed.py", "app.config", "worker/app/config.py"))
 
     def test_a_script_in_another_folder_could_be(self):
         self.says(["tools/settings.py", "tools/run.py", "app/a.py"], ("app/a.py", "settings", "unresolved:root:settings", "tools/settings.py"),
                   ("tools/run.py", "settings", "tools/settings.py"))
 
     def test_a_file_in_a_package_has_a_longer_name(self):
-        self.says(["app/__init__.py", "app/api/__init__.py", "app/api/ninja.py", "app/a.py"], ("app/a.py", "ninja#Router", "external:py:ninja"), ("app/a.py", "api.other", "external:py:api"))
+        self.says(["app/__init__.py", "app/api/__init__.py", "app/api/ninja.py", "app/a.py"], ("app/a.py", "ninja#Router", "external:py:ninja"), ("app/a.py", "other", "external:py:other"))
 
     def test_a_file_of_a_package_that_imports_the_one_beside_it_as_a_script_does(self):
-        """Run as a script it is that one, and as a module of the package it is a library: nobody knows, unless the project asks for the library."""
-        here = {**dict.fromkeys(("app/__init__.py", "app/main.py", "app/models.py", "app/redis.py", "app/ninja.py", "app/yaml.py"), ""), "requirements.txt": "django-ninja\nPyYAML\n"}
+        """Run as a script it is that one, and as a module of the package it is a library: nobody knows, unless the project asks for a library
+        with that name. One that has it as a part of its own (django-ninja) can be another one (pydantic-settings is no `settings`)."""
+        here = {**dict.fromkeys(("app/__init__.py", "app/main.py", "app/models.py", "app/redis.py", "app/ninja.py", "app/celery.py"), ""), "requirements.txt": "django-ninja\nCelery[redis]\n"}
         self.says(here, ("app/main.py", "models#User", "unresolved:root:models#User", "app/models.py"), ("app/main.py", "redis", "unresolved:root:redis", "app/redis.py"),
-                  ("app/redis.py", "redis", "external:py:redis"), ("app/main.py", "ninja#Router", "external:py:ninja"), ("app/main.py", "yaml", "external:py:yaml"))
+                  ("app/redis.py", "redis", "external:py:redis"), ("app/main.py", "ninja#Router", "unresolved:root:ninja#Router", "app/ninja.py"), ("app/main.py", "celery", "external:py:celery"),
+                  ("app/main.py", "ninja.errors#HttpError", "external:py:ninja"))  # that file is no folder, and has no errors in it
 
     def test_folders_with_no_init_could_be(self):
         self.says(["src/lib/inner/money.py", "src/lib/inner/money_old/money.py", "app.py"], ("app.py", "lib.inner.money#x", "unresolved:root:lib/inner/money#x", "src/lib/inner/money.py"),
@@ -109,7 +140,7 @@ class NamedInPython(Named):
     def test_the_standard_library_is_not_a_file_of_another_folder(self):
         here = ["app/__init__.py", "app/a.py", "app/email.py", "tools/calendar.py", "tools/run.py"]
         self.says(here, ("app/a.py", "email", "external:py:email"), ("app/a.py", "calendar#x", "external:py:calendar"), ("app/a.py", ".email#x", "app/email.py#x"),
-                  ("tools/run.py", "calendar", "tools/calendar.py"), ("app/a.py", "os.path#join", "external:py:os"))
+                  ("tools/run.py", "calendar", "unresolved:root:tools/calendar", "tools/calendar.py"), ("app/a.py", "os.path#join", "external:py:os"))
 
     def test_where_the_project_says_that_it_looks(self):
         def said(text):
@@ -166,13 +197,37 @@ class NamedInScripts(Named):
         self.says(["a.ts", "a.js", "b.ts", "b.d.ts"], ("main.ts", "./a", "unresolved:root:a", "a.js", "a.ts"), ("main.ts", "./a.js", "unresolved:root:a", "a.js", "a.ts"),
                   ("main.ts", "./a.ts", "a.ts"), ("main.ts", "./b", "b.ts"))  # a .d.ts only says the types of the other
 
+    def test_the_code_goes_before_its_data_and_its_page(self):
+        self.says(["src/config.js", "src/config.json", "src/theme/index.ts", "src/theme/index.json", "src/Login.ts", "src/Login.vue", "src/only.vue", "src/only.json", "src/types.d.ts", "src/types.json"],
+                  ("src/a.js", "./config", "src/config.js"), ("src/a.js", "./config.json", "src/config.json"), ("src/a.ts", "./theme", "src/theme/index.ts"), ("src/a.js", "./Login", "src/Login.ts"), ("src/a.js", "./Login.vue", "src/Login.vue"),
+                  ("src/a.js", "./only", "src/only.vue"), ("src/a.js", "./types", "src/types.json"))
+
+    def test_a_page_that_is_written_without_its_extension(self):
+        here = {"jsconfig.json": '{"compilerOptions": {"baseUrl": "./", "paths": {"@/*": ["src/*"]}}}', **dict.fromkeys(("src/router.js", "src/views/Login.vue", "src/views/home/index.vue"), "")}
+        for files in (here, [name for name in here if name != "jsconfig.json"]):
+            self.says(files, ("src/router.js", "@/views/Login", "src/views/Login.vue"), ("src/router.js", "./views/Login", "src/views/Login.vue"), ("src/router.js", "./views/home", "src/views/home/index.vue"),
+                      ("src/router.js", "./views/Gone.vue", "unresolved:root:src/views/Gone"), ("src/router.js", "#views/Login", "unresolved:root:%23views/Login", "src/views/Login.vue"))
+
+    def test_a_folder_whose_package_json_says_what_it_is(self):
+        def here(said, *more):
+            return {"widget/package.json": said, **dict.fromkeys(("widget/lib/w.js", "widget/test/a.js", "a.js", *more), "")}
+
+        for said, *more in (('{"main": "lib/w.js"}',), ('{"main": "./lib/w"}', "widget/index.js"), ('{"main": "dist/w.js"}', "widget/src/w.js")):
+            wanted = "widget/src/w.js" if more[:1] == ["widget/src/w.js"] else "widget/lib/w.js"
+            self.says(here(said, *more), ("a.js", "./widget", wanted), ("a.js", "./widget/", wanted), ("widget/test/a.js", "..", wanted), ("widget/test/a.js", "../", wanted))
+        self.says(here('{"main": "lib/w.js"}', "widget.js"), ("a.js", "./widget", "widget.js"), ("a.js", "./widget/", "widget/lib/w.js"))
+        for said in ('{"main": "gone.js"}', "{}", '{"main": "."}', '{"main": "../widget"}', "[]", '{"main": 3}'):
+            self.says(here(said), ("a.js", "./widget", "unresolved:root:widget"))
+            self.says(here(said, "widget/index.js"), ("a.js", "./widget", "widget/index.js"))
+        self.says({"package.json": '{"name": "kit", "main": "lib/kit.js"}', "lib/kit.js": "", "test/a.js": ""}, ("test/a.js", "..", "lib/kit.js"), ("test/a.js", "../", "lib/kit.js"))
+
     def test_without_any_settings(self):
         self.says(["src/a.ts", "src/lib/x.ts", "src/path.ts"], ("src/a.ts", "react", "external:js:react"), ("src/a.ts", "@scope/pkg/inner", "external:js:@scope/pkg"),
                   ("src/a.ts", "lodash/fp", "external:js:lodash"), ("src/a.ts", "path", "external:js:node:path"), ("src/a.ts", "node:fs/promises", "external:js:node:fs"),
                   ("src/a.ts", "https://x.test/y.js?token=1", "external:js:https://x.test/y.js"), ("src/a.ts", "data:text/javascript,x", "external:js:data:"), ("src/a.ts", "virtual:pages", "unresolved:root:virtual:pages"),
                   ("src/a.ts", "@lib/x", "unresolved:root:@lib/x", "src/lib/x.ts"), ("src/a.ts", "~lib/x.js", "unresolved:root:~lib/x", "src/lib/x.ts"),
                   ("src/a.ts", "$lib/x", "unresolved:root:$lib/x", "src/lib/x.ts"), ("src/a.ts", "/src/a", "unresolved:root:/src/a", "src/a.ts"),
-                  ("src/a.ts", "lib/x", "unresolved:root:lib/x", "src/lib/x.ts"), ("src/a.ts", "#gone", "unresolved:root:#gone"))
+                  ("src/a.ts", "lib/x", "unresolved:root:lib/x", "src/lib/x.ts"), ("src/a.ts", "#gone", "unresolved:root:%23gone"), ("src/a.ts", "#db/x", "unresolved:root:%23db/x", "src/lib/x.ts"))
 
     def test_where_the_sources_are_when_only_the_tool_that_builds_it_says_so(self):
         here = dict.fromkeys(("web/package.json", "web/src/a.js", "web/src/lib/x.js", "web/src/y.js", "web/y.js", "web/pages/z.vue", "src/lib/x.js", "src/lib/only.js"), "")
@@ -198,6 +253,14 @@ class NamedInScripts(Named):
         self.assertEqual(self.meant(based, "web/src/a.ts", "lib/x"), ("web/src/lib/x.ts",))
         self.assertEqual(self.meant(based, "web/src/a.ts", "react"), ("external:js:react",))
         self.assertEqual(self.meant(based, "src/a.ts", "@/lib/x"), ("unresolved:root:@/lib/x", "web/src/lib/x.ts"))  # of another folder
+
+    def test_a_file_of_data_that_a_library_has_the_name_of(self):
+        """`firebase` and firebase.json, with a baseUrl that is the root: TypeScript adds no .json to what is written without it."""
+        here = {"tsconfig.json": '{"compilerOptions": {"baseUrl": ".", "paths": {"@/*": ["src/*"]}}}', "package.json": '{"dependencies": {"firebase": "8"}}', "firebase.json": "{}", "firebase.mjs": "", "src/a.ts": "", "src/towns.json": "[]", "src/more.mjs": "", "eslint.json": "{}"}
+        self.says(here, ("src/a.ts", "firebase", "external:js:firebase"), ("src/a.ts", "eslint", "external:js:eslint"), ("src/a.ts", "./towns", "src/towns.json"), ("src/a.ts", "@/towns.json", "src/towns.json"), ("src/a.ts", "firebase.json", "firebase.json"),
+                  ("src/a.ts", "@/more", "src/more.mjs"), ("src/a.ts", "src/more", "unresolved:root:src/more", "src/more.mjs"), ("src/a.ts", "@/towns", "unresolved:root:src/towns", "src/towns.json"),
+                  ("src/a.ts", "src/towns", "unresolved:root:src/towns", "src/towns.json"))  # some tools that build find it
+        self.says({**here, "firebase.js": ""}, ("src/a.ts", "firebase", "firebase.js"))
 
     def test_one_that_an_alias_says_and_is_gone(self):
         here = {"tsconfig.json": '{"compilerOptions": {"paths": {"@/*": ["src/*"], "@app/*": ["src/*"]}}}', "package.json": '{"dependencies": {"@app/kit": "1"}}', "src/a.tsx": ""}
@@ -257,7 +320,44 @@ class NamedInScripts(Named):
     def test_a_name_that_is_put_together_while_it_runs(self):
         self.says(["src/words/en.ts", "src/words/es.ts", "src/words/deep/fr.ts", "src/words/note.css", "src/a.ts"],
                   ("src/a.ts", "./words/*.ts", "unresolved:root:src/words/*", "src/words/en.ts", "src/words/es.ts"), ("src/a.ts", "./words/*.js", "unresolved:root:src/words/*", "src/words/en.ts", "src/words/es.ts"),
-                  ("src/a.ts", "./words/e*", "unresolved:root:src/words/e*", "src/words/en.ts", "src/words/es.ts"), ("src/a.ts", "*", "unresolved:root:*"))
+                  ("src/a.ts", "./words/e*", "unresolved:root:src/words/e*", "src/words/en.ts", "src/words/es.ts"), ("src/a.ts", "*", "unresolved:root:*"),
+                  ("src/a.ts", "./words/**/*.ts", "unresolved:root:src/words/**/*", "src/words/deep/fr.ts", "src/words/en.ts", "src/words/es.ts"), ("src/a.ts", "./*/en.ts", "unresolved:root:src/*/en", "src/words/en.ts"),
+                  ("src/words/en.ts", "../*", "unresolved:root:src/*", "src/a.ts"))
+
+
+class WhatAChangeCanBeAbout(unittest.TestCase):
+    """Of the imports of a project, those that are looked at again when a file comes or goes. That these are enough is in ReadingWhatChanged."""
+
+    def test_only_an_import_that_can_be_about_it(self):
+        scripts = ["./words/*.json", "../icons/*.svg", "@/other", "../v1/View", "..", "*", "react"]
+        python = ["json", "app.part1#money", "app.part1.money", "tools", ".#dates", "*", "extra.tax"]
+        files = ["app/part0/__init__.py", "app/part0/money.py", "app/part1/__init__.py", "app/part1/money.py", "app/part1/sub/__init__.py", "app/part1/sub/deep.py", "views/v1/View.ts", "main.py"]
+        for path, wanted in (
+            ("other/o1/new.ts", set()), ("views/v1/words/en.json", {"./words/*.json"}), ("views/icons/house.svg", {"../icons/*.svg"}), ("lib/other/index.ts", {"@/other", ".."}), ("app/part1/new.py", set()),
+            ("tools/first.py", {"tools"}), ("extra/more/first.py", {"extra.tax"}), ("app/fresh/__init__.py", set()), ("app/part1/dates.py", {".#dates"}), ("app/part1/__init__.py", {"app.part1#money", "app.part1.money"}),
+            ("app/__init__.py", {"app.part1#money", "app.part1.money"}),
+        ):
+            with self.subTest(path):
+                _, _, fits = Modules(lambda: {"root": dict.fromkeys([*files, path], "")}).about([f"file:root:{path}"])
+                self.assertEqual({spec for owner, specs in (("views/v0/View.ts", scripts), ("tests/test_a.py", python)) for spec in specs if fits(f"file:root:{owner}", spec)}, wanted)
+                # It can start in another folder, and then everything is looked for from there.
+                self.assertEqual(fits("file:root:app/part1/money.py", "json"), path in ("app/part1/__init__.py", "app/__init__.py"))
+                # From here, or by an alias: nothing says in which folder it is.
+                self.assertTrue(all(fits(f"file:root:{owner}", spec) for owner, spec in (("a.ts", "./*.css"), ("a.ts", "@lib/*"), ("a.ts", "./*/index.ts"), ("a.py", ".plugins.*"))))
+
+    def test_what_a_package_or_an_alias_names_in_another_way(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            folder = Path(temporary).resolve()
+            said = {"libs/kit/package.json": {"name": "@own/kit", "exports": {".": "./dist/main.js", "./vat": "./dist/tax.js"}}, "libs/plain/package.json": {"name": "plain"},
+                    "tsconfig.json": {"compilerOptions": {"paths": {"@config": ["./src/settings/all.ts"], "@parts": ["./src/parts"]}}}}
+            for name, text in said.items():
+                (folder / name).parent.mkdir(parents=True, exist_ok=True)
+                (folder / name).write_text(json.dumps(text), encoding="utf-8")
+            for path, wanted in (("libs/kit/src/main.ts", {"@own/kit", "@own/kit/vat", "../kit", ".."}), ("libs/kit/src/tax.ts", {"@own/kit", "@own/kit/vat", "../kit", ".."}), ("libs/kit/src/other.ts", set()), ("libs/plain/src/index.ts", {"plain", ".."}),
+                                 ("libs/plain/src/deep/index.ts", {".."}), ("src/settings/all.ts", {"@config"}), ("src/parts/index.ts", {"@parts", ".."}), ("src/parts/one.ts", set())):
+                with self.subTest(path):
+                    _, _, fits = Modules(lambda: {"root": {name: str(folder / name) for name in (*said, path)}}).about([f"file:root:{path}"])
+                    self.assertEqual({spec for spec in ("@own/kit", "@own/kit/vat", "../kit", "plain", "@config", "@parts", "..", "react") if fits("file:root:libs/a.ts", spec)}, wanted)
 
 
 class NamedInAnotherRepository(Named):
@@ -318,6 +418,17 @@ class WhatAFileImports(Outside, Fixture):
         ):
             with self.subTest(said):
                 self.assertEqual(self.imported("main.tsx", said), {(1, one) for one in wanted})
+
+    def test_what_import_meta_glob_takes(self):
+        for name in ("pages/Home.tsx", "pages/deep/More.tsx", "pages/note.css"):
+            self.write(name, "")
+        for said, wanted in (("import.meta.glob('./pages/*.tsx')", "pages/*"), ("import.meta.glob<Page>(\"./pages/**/*.tsx\", { eager: true })", "pages/**/*"), ("import.meta.globEager('./pages/*.tsx')", "pages/*"),
+                             ("import.meta.glob(['./pages/*.tsx', '!./pages/Home.tsx'])", "*"), ("import.meta.glob('/pages/*.tsx')", "*"), ("import.meta.env('./pages/Home')", None)):
+            with self.subTest(said):
+                self.assertEqual(self.imported("main.ts", said), {(1, "unresolved:root:" + wanted)} if wanted else set())
+                with connect(self.ws) as db:
+                    could = {row[0] for row in db.execute("SELECT target FROM edges WHERE type='could-import'")}
+                self.assertEqual(could, {f"file:root:pages/{one}.tsx" for one in ("Home", "deep/More")[:wanted.count("*")]} if wanted not in (None, "*") else set())
 
     def test_scripts_that_put_a_name_together(self):
         for name in ("words/en.ts", "words/es.ts", "words/index.ts"):
@@ -458,10 +569,31 @@ class WhatIsAnswered(Outside, Fixture):
                 self.assertEqual([(u["path"], u["by"]) for u in self.asked(path)["users"]], [(user, "link")])
 
 
+LEVEL = "def level(user):\n    return 3\n"
 TENANT = "def current(request):\n    if request.tenant is None:\n        raise LookupError('no company was chosen')\n    return request.tenant\n"
 
 
 class InAConversation(Work):
+    def test_what_a_script_hands_on_or_a_program_runs_from_inside_is_sensitive(self):
+        """Who uses it is there, and a person reviews it. An import that is not seen would end this work with no question."""
+        for files, path, text in (
+            ({"package.json": '{"name": "web"}', "api/index.js": "module.exports = { ...require('./users'), ...require('./auth') }\n", "api/users.js": "exports.list = () => 1\n"}, "api/auth.js", "exports.level = (user) => 3\n"),
+            ({"backend/__init__.py": "", "backend/main.py": "from api import routes\n", "backend/api/__init__.py": "", "backend/api/routes.py": "from auth import level\n\n\ndef show(user):\n    return level(user)\n"}, "backend/auth.py", LEVEL),
+            ({"src/__init__.py": "", "src/models/__init__.py": "", "src/models/net.py": "from auth import level\n"}, "src/auth.py", LEVEL),
+        ):
+            for session, client in (CLAUDE, CODEX):
+                with self.subTest(path, client=client):
+                    self.setUp()
+                    for name, said in files.items():
+                        self.write(name, said)
+                    self.committed(path, text)
+                    self.prompt("Change the level", session, client)
+                    self.assertIsNone(self.edit(path, text.replace("3", "9"), session, client))
+                    self.agent("finish", session=session, name=client)
+                    task = self.current(session)
+                    self.assertEqual((task["provider"], task["risk"]), (client, "HIGH"))
+                    self.assertEqual({c["status"] for c in task["checks"] if c["name"] in ("behavioral tests", "security review")}, {"BLOCKED"})
+
     def test_what_half_of_the_project_imports_is_not_changed_without_a_test(self):
         """It is in backend/, and who uses it says only core.tenant. Before, nobody was seen to use it, and the work ended with nothing proven."""
         for session, client in (CLAUDE, CODEX):
@@ -493,8 +625,11 @@ class TwoCopies:
         self.random, self.roots, self.gone = random.Random(seed), [Path(folder).resolve() / name for name in ("changed", "whole")], {}
         for root in self.roots:
             shutil.copytree(source, root, ignore=ignore)
+        self.specs = ["./x", ".x#y", "x", "@/x", "*", "./*", "../*.ts", "./", "..", ".#x", "logging", "logging.x#y"]
+        for name in self.names("/tsconfig.json", "tsconfig.json"):  # what it says is in a file whose name says nothing
+            self.write(name.replace("tsconfig.json", "base.json"), (self.roots[0] / name).read_text(encoding="utf-8"))
+            self.write(name, '{"extends": "./base.json"}\n')
         self.spaces = [Workspace.initialize(root) for root in self.roots]
-        self.specs = ["./x", ".x#y", "x", "@/x", "*"]
 
     def names(self, *endings):
         root = self.roots[0]
@@ -531,19 +666,20 @@ class TwoCopies:
             self.write(there.as_posix(), self.gone[path.as_posix()])
         elif kind == "twin":  # another that could be it
             path = Path(pick(names))
-            self.write(name := pick((path.with_suffix(".js"), path.with_suffix(".tsx"), Path("twins") / path.name, Path("twins") / path)).as_posix(), "x = 1\n")
+            self.write(name := pick((*map(path.with_suffix, (".js", ".tsx", ".vue", ".json")), path.with_name("logging" + path.suffix), Path("twins") / path.name, Path("twins") / path)).as_posix(), "x = 1\n")
         elif kind == "package":
-            folder = Path(pick(names)).parent
-            name = (folder / "__init__.py").as_posix()
-            self.delete(name) if (self.roots[0] / name).exists() else self.write(name, "")
+            folder = pick((Path(pick(names)).parent, Path(pick(names)).parent.parent))
+            name = (folder / pick(("__init__.py", "__init__.py", "index.ts", "manage.py", "package.json"))).as_posix()
+            self.delete(name) if (self.roots[0] / name).exists() else self.write(name, '{"main": "x.js"}' if name.endswith(".json") else "")
         elif kind == "import":
-            name, spec = pick(names), pick(self.specs)
+            name = pick(names)
+            spec = pick([spec for spec in self.specs if not name.endswith(".py") or not {*"/*@"} & {*spec}])
             module, _, what = spec.partition("#")
             line = f"from {module} import {what}" if what else f"import {module}" if name.endswith(".py") else f'import "{spec}"'
             self.write(name, (self.roots[0] / name).read_text(encoding="utf-8") + f"\n{line}\n")
             name += ": " + line
         else:
-            settings = {**self.gone, **{name: (self.roots[0] / name).read_text(encoding="utf-8") for name in self.names("sconfig.json", "sconfig.base.json", "package.json", "pyproject.toml", "requirements.txt")}}
+            settings = {**self.gone, **{name: (self.roots[0] / name).read_text(encoding="utf-8") for name in self.names("sconfig.json", "base.json", "package.json", "pyproject.toml", "requirements.txt")}}
             settings = {name: said for name, said in settings.items() if name.endswith((".json", ".toml", ".txt"))}
             name = pick([*sorted(settings), "requirements.txt"])
             said = settings.get(name, "")
@@ -560,7 +696,7 @@ class TwoCopies:
         done = []
         with connect(changed) as one, connect(whole) as other:
             index.refresh(one, changed)
-            self.specs += sorted({row[0] for row in one.execute("SELECT spec FROM imports")})
+            self.specs += sorted({spec for row in one.execute("SELECT specs FROM imports") for spec in row[0].split()})
             for number in range(rounds):
                 done += [self.change() for _ in range(self.random.choice((1, 1, 2, 3)))]
                 index.refresh(one, changed)
@@ -600,6 +736,36 @@ class ReadingWhatChanged(Fixture):
         self.write("pyproject.toml", '[tool.pytest.ini_options]\npythonpath = ["scripts"]\n')
         self.assertEqual(self.meant("app.py"), ["file:root:scripts/tool.py"])
 
+    def test_settings_that_others_extend_have_any_name(self):
+        """The one that tsconfig.json extends, and the one that that one does, also when it comes later."""
+        self.write("apps/web/page.ts", "import '@/auth'\n")
+        self.write("apps/web/src/auth.ts", "")
+        self.write("apps/web/package.json", "{}")
+        self.write("packages/core/auth.ts", "")
+        self.write("apps/web/tsconfig.json", '{"extends": "../../tooling/base"}')
+        self.write("tooling/base.json", '{"extends": "./more.json"}')
+        self.assertEqual(self.meant("apps/web/page.ts"), ["file:root:apps/web/src/auth.ts"])  # where the sources are
+        for name, folder in (("tooling/more.json", "packages/core"), ("tooling/more.json", "apps/web/src"), ("tooling/base.json", "packages/core")):
+            self.write(name, json.dumps({"compilerOptions": {"paths": {"@/*": [f"../{folder}/*"]}}}))
+            self.assertEqual(self.meant("apps/web/page.ts"), [f"file:root:{folder}/auth.ts"])
+
+    def test_what_settings_say_of_something_else_is_not_looked_at(self):
+        def looked(**settings):
+            """How many imports are worked out again after these settings changed."""
+            for name, said in settings.items():
+                self.write(name.replace("_", "."), said if isinstance(said, str) else json.dumps(said))
+            with connect(self.ws) as db, patch.object(Modules, "meant", autospec=True, side_effect=Modules.meant) as meant:
+                index.refresh(db, self.ws)
+            return meant.call_count
+
+        self.write("a.ts", "import 'zod'\nimport 'kit/lib'\nimport './b'\n")
+        said = {"name": "web", "version": "1", "scripts": {}, "dependencies": {"kit": "1"}}
+        looked(package_json=said, words_json={}, tsconfig_json={"compilerOptions": {"strict": True}})
+        said = {**said, "version": "2", "scripts": {"test": "x"}, "dependencies": {"kit": "2"}}
+        self.assertEqual(looked(package_json=said, words_json={"a": "b"}, tsconfig_json={}, pyproject_toml="[tool.ruff]\n"), 0)
+        self.assertGreaterEqual(looked(package_json={**said, "dependencies": {"zod": "1"}}), 3)
+        self.assertGreaterEqual(looked(tsconfig_json={"compilerOptions": {"baseUrl": "."}}), 3)
+
     def test_the_first_file_of_a_folder_changes_what_its_name_means(self):
         self.write("a.py", "from tools import paint\n")
         self.assertEqual(self.meant("a.py"), ["external:py:tools"])
@@ -618,13 +784,21 @@ class ReadingWhatChanged(Fixture):
         def said():
             with connect(self.ws) as db:
                 index.refresh(db, self.ws)
-                return [row[0] for row in db.execute("SELECT target FROM edges WHERE owner='file:api:main.py' AND type='imports'")]
+                return sorted(row[0] for row in db.execute("SELECT target FROM edges WHERE owner GLOB 'file:api:main.*' AND type='imports'"))
 
-        self.assertEqual(said(), ["external:py:shared"])
+        # While it is not here nobody knows what it has, but what the language has or the project asks for.
+        self.write("api/main.py", "from shared.money import add\nimport json, flask\n")
+        self.write("api/main.ts", "import '@own/ui'\nimport 'react/x'\nimport 'node:fs'\nimport 'path'\n")
+        self.write("api/requirements.txt", "Flask\n")
+        self.write("api/package.json", '{"dependencies": {"react": "1"}}')
+        sure = ["external:py:json", "external:py:flask", "external:js:react", "external:js:node:fs", "external:js:node:path"]
+        self.assertEqual(said(), sorted([*sure, "unresolved:api:shared", "unresolved:api:@own/ui"]))
+        (self.root / "web").mkdir()
+        self.assertEqual(said(), sorted([*sure, "external:py:shared", "external:js:@own/ui"]))
         self.write("web/shared/money.py", "def add():\n    return 1\n")
-        self.assertEqual(said(), ["file:web:shared/money.py"])
+        self.assertEqual(said(), sorted([*sure, "file:web:shared/money.py", "external:js:@own/ui"]))
         shutil.rmtree(self.root / "web")
-        self.assertEqual(said(), ["external:py:shared"])
+        self.assertEqual(said(), sorted([*sure, "unresolved:api:shared", "unresolved:api:@own/ui"]))
 
     def test_a_first_reading_in_turns_while_files_come(self):
         """Who imports a file was read before that one was there, by another process: nothing tells it that it has to be read again."""
@@ -637,6 +811,37 @@ class ReadingWhatChanged(Fixture):
                 pass
             index.refresh(db, self.ws)
             self.assertEqual({row[0] for row in db.execute("SELECT target FROM edges WHERE type='imports'")}, {"file:root:later.py"})
+
+    def test_what_comes_or_goes_while_a_large_project_is_read(self):
+        """It is read at once, with one list of files, and the project is no longer as that list says when it ends."""
+        for what in ("a file comes", "a file goes", "settings change", "one goes before it is read", "nothing"):
+            with self.subTest(what), tempfile.TemporaryDirectory() as folder:
+                ws = Workspace.initialize(Path(folder).resolve())
+                for name, text in {"a.py": "import later\nimport early\n", "b.ts": "import '@/c'\n", "early.py": "", "src/c.ts": "", "lib/c.ts": "", "package.json": "{}", "tsconfig.json": "{}"}.items():
+                    (ws.root / name).parent.mkdir(exist_ok=True)
+                    (ws.root / name).write_text(text, encoding="utf-8")
+                real = index._content
+
+                def content(source, stat):
+                    if what == "one goes before it is read" and source.name == "early.py":
+                        source.unlink(missing_ok=True)
+                    return real(source, stat)
+
+                with patch.multiple(index, AT_ONCE=0, _content=content), connect(ws) as db:
+                    done, left = index.catch_up(db, ws)
+                    self.assertEqual((left, len(done)), (0, 7))
+                    if what == "a file comes":
+                        (ws.root / "later.py").write_text("", encoding="utf-8")
+                    elif what == "a file goes":
+                        (ws.root / "early.py").unlink()
+                    elif what == "settings change":
+                        (ws.root / "tsconfig.json").write_text('{"compilerOptions": {"paths": {"@/*": ["./lib/*"]}}}', encoding="utf-8")
+                    with transaction(db, write=True), patch.object(index, "_other", wraps=index._other) as looked:
+                        index._refresh(db, ws, False, False, done)
+                    self.assertEqual(looked.called, what != "nothing")
+                    now = everything(db)
+                    index.refresh(db, ws, rebuild=True)
+                    self.assertEqual(now, everything(db))
 
     def test_only_who_means_another_thing_is_read_again(self):
         for n in range(6):

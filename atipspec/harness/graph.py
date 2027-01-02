@@ -8,7 +8,7 @@ import re
 import shlex
 import tomllib
 from collections import Counter, defaultdict, deque
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from functools import cache
 from pathlib import Path, PurePosixPath
 
@@ -66,12 +66,16 @@ def stored_types(term: str) -> list[str]:
     return [term]
 
 
+EDGE = "INSERT OR IGNORE INTO edges VALUES(?,?,?,?,?,?,?,?)"
+
+
 class Graph:
     def __init__(self, db):
         self.db = db
         self.fts = get(db, "fts")
         self.repeated = []  # what a file defines more than once: the first one stays
         self.modules = Modules()  # which file an import names
+        self.held, self.said = None, {}  # the links of the file that is being read, and what it imports: they are put in together
 
     def remove(self, owner):
         if self.fts:
@@ -80,10 +84,20 @@ class Graph:
         self.db.execute("DELETE FROM edges WHERE owner=?", (owner,))
         self.db.execute("DELETE FROM imports WHERE owner=?", (owner,))
 
+    @contextmanager
+    def reading(self, owner):
+        self.held, self.said = [], {}
+        try:
+            yield
+        finally:
+            held, self.held = self.held, None
+            self.db.executemany(EDGE, held)
+            if self.said:
+                self.db.execute("INSERT INTO imports VALUES(?,?,?)", (owner, "".join(f"{spec}\n" for spec in self.said), "".join(f"{means}\n" for means in self.said.values())))
+
     def imports(self, owner, spec, origin, revision, confidence):
         """Link a file to what it imports. What it says is stored too: a file that comes or goes can change what it means."""
-        target, could, means = self.modules.meant(owner, spec)
-        self.db.execute("INSERT OR REPLACE INTO imports VALUES(?,?,?)", (owner, spec, means))
+        target, could, self.said[spec] = self.modules.meant(owner, spec)
         for file, relation, sure in ((target.partition("#")[0], "imports", confidence), *((file, "could-import", 0) for file in could)):
             if file != owner:
                 self.edge(owner, owner, file, relation, origin, revision, sure)
@@ -101,10 +115,11 @@ class Graph:
             )
 
     def edge(self, owner, source, target, relation, origin, revision, confidence=1.0):
-        self.db.execute(
-            "INSERT OR IGNORE INTO edges VALUES(?,?,?,?,?,?,?,?)",
-            (owner, source, target, relation, origin, revision, confidence, confidence == 1),
-        )
+        row = owner, source, target, relation, origin, revision, confidence, confidence == 1
+        if self.held is None:
+            self.db.execute(EDGE, row)
+        else:
+            self.held.append(row)
 
 
 def search(db, query, *, limit=15, history=False, request=False, kind="", scope="", among=None):
