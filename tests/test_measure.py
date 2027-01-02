@@ -6,6 +6,7 @@ import contextlib
 import copy
 import io
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -324,6 +325,17 @@ class LargeProjects(unittest.TestCase):
                     self.assertEqual(measure.sizes(Path(folder), out), not ends)
                 self.assertIn("--limits", said.read_text(encoding="utf-8"))
 
+    def test_nothing_is_written_in_the_checkout_that_is_measured(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(measure, "ROOT", Path(folder)), patch.dict(os.environ):
+            os.environ.pop("PYTHONDONTWRITEBYTECODE", None)
+            code, script = Path(folder) / "code", Path(folder) / "scripts/scale.py"
+            for file, text in ((code / "its_module.py", ""), (script, "import its_module\n")):
+                file.parent.mkdir()
+                file.write_text(text, encoding="utf-8")
+            with (Path(folder) / "said").open("w", encoding="utf-8") as out:
+                self.assertTrue(measure.sizes(code, out))
+            self.assertEqual([path.name for path in code.iterdir()], ["its_module.py"])
+
 
 class TheRecord(unittest.TestCase):
     def test_those_kept_hold_every_conversation_and_no_time(self):
@@ -388,19 +400,33 @@ class TheRecord(unittest.TestCase):
             self.assertEqual(to_ask(told), [], told)
         self.assertEqual(to_ask("The request is ambiguous. Ask the person what exactly has to change.\nAsk them: 1. one"), ["Ask the person what exactly has to change", "Ask them"])
 
-    def test_a_title_at_the_start_is_in_sight_and_what_arrives_is_counted_apart(self):
+
+class InSight(unittest.TestCase):
+    """What counts as known by the assistant, in versions made up for it."""
+
+    def setUp(self):
         given = json.loads(measure.REQUESTS.read_text(encoding="utf-8"))
-        first = next(its for its in given["requests"] if its["must"])
-        title = next(its for its in given["records"] if its["id"] == first["must"][0])["text"]
+        self.records, self.requests = given["records"], given["requests"]
 
-        def told(ws, name, payload):
-            start = payload["hook_event_name"] == "SessionStart"
-            return {"hookSpecificOutput": {"additionalContext": f"Decisions:\n- {title[:50]}…" if start else f"[mem:{given['records'][-1]['id']} | current]"}}
-
-        with patch("atipspec.harness.hooks.handle_hook", told):
+    def total(self, start="", asked=""):
+        with patch("atipspec.harness.hooks.handle_hook", lambda ws, name, payload: {"hookSpecificOutput": {"additionalContext": start if payload["hook_event_name"] == "SessionStart" else asked}}):
             its = measure.quality(None)
-        total = {key: sum(found[key] for found in its["languages"].values()) for key in ("matters", "in_sight", "arrived")}
-        self.assertEqual(total, {"matters": 69, "in_sight": sum(first["must"][0] in asked["must"] for asked in given["requests"]), "arrived": 72})
+        return {key: sum(found[key] for found in its["languages"].values()) for key in ("arrives", "in_sight", "either", "arrived", "useful")}
+
+    def test_a_title_at_the_start_is_in_sight_and_what_arrives_is_counted_apart(self):
+        first = next(its for its in self.requests if its["must"])["must"][0]
+        text = next(its for its in self.records if its["id"] == first)["text"]
+        seen = sum(first in asked["must"] for asked in self.requests)
+        self.assertEqual(self.total(f"Decisions:\n- {text[:50]}…", f"[mem:{self.records[-1]['id']} | current]"), {"arrives": 0, "in_sight": seen, "either": seen, "arrived": 72, "useful": 0})
+
+    def test_a_list_with_no_text_says_nothing(self):
+        nothing = dict.fromkeys(("arrives", "in_sight", "either", "arrived", "useful"), 0)
+        names = "\n".join(its["id"] for its in self.records)
+        for start in (names, "\n".join(its["text"][:30] for its in self.records)):
+            self.assertEqual(self.total(start), nothing)
+        its = self.total("", " ".join(f"mem:{its['id']}" for its in self.records))
+        self.assertEqual(its, {**nothing, "arrived": 72 * 48})
+        self.assertEqual(self.total("", "\n".join(its["text"] for its in self.records))["arrives"], 69)
 
 
 if __name__ == "__main__":

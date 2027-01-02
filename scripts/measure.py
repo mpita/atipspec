@@ -37,7 +37,7 @@ REQUESTS = ROOT / "tests/data/requests.json"
 CLIENTS = ("claude", "codex")
 ANSWERED, NOTHING, TOGETHER = "already answered", "nothing new", "could go with the one before"
 ALONE = "to end without tests"  # these questions have a count of their own, and no limit
-IN_SIGHT = 30  # letters with which the title of a record is known: a list cuts it
+TITLE = 50  # letters of a record, up to its last whole word, that say what it is about: where the lists of the plan were cut
 LONGER_START = 3000  # characters: the room of a list of titles
 NO_COST = 1.01  # one more in a hundred is a sentence
 
@@ -103,7 +103,10 @@ def conversation(given):
 
 def quality(_):
     """Of what matters for each request, what arrives with it or is in sight since the start of the session, and how much of what arrives
-    is of use. By language, and what arrives when nothing should is of no use."""
+    is of use. By language, and what arrives when nothing should is of no use.
+
+    A record arrives when its whole text does, and it is in sight when its title is: see TITLE. Its identifier alone says nothing that can be
+    followed: it is only one more thing that arrives."""
     from atipspec.harness.context import Budget
     from atipspec.harness.hooks import handle_hook
     from atipspec.harness.memory import remember
@@ -129,12 +132,14 @@ def quality(_):
             begins, start = max(begins, len(start)), flat(start)
             text = told(asked["id"], "UserPromptSubmit", prompt=asked["text"], prompt_id=asked["id"])
             came += Budget.estimate(text)
-            arrives = {its["id"] for its in given["records"] if re.search(rf"\bmem:{re.escape(its['id'])}(?![\w-])", text)}
-            seen = {its["id"] for its in given["records"] if flat(its["text"])[:IN_SIGHT] in start or re.search(rf"(?<![\w-]){re.escape(its['id'])}(?![\w-])", start)}
+            named = {its["id"] for its in given["records"] if re.search(rf"\bmem:{re.escape(its['id'])}(?![\w-])", text)}
+            text = flat(text)
+            arrives = {its["id"] for its in given["records"] if flat(its["text"]) in text}
+            seen = {its["id"] for its in given["records"] if f"{flat(its['text'])} "[:TITLE + 1].rpartition(" ")[0] in start}
             matters, useful = set(asked["must"]), {*asked["must"], *asked["ok"]}
             its = found.setdefault(asked["language"], Counter(matters=0, arrives=0, in_sight=0, either=0, arrived=0, useful=0))
             its.update(matters=len(matters), arrives=len(matters & arrives), in_sight=len(matters & seen), either=len(matters & (arrives | seen)),
-                       arrived=len(arrives), useful=len(useful & arrives))
+                       arrived=len(arrives | named), useful=len(useful & arrives))
     return {"languages": {name: dict(its) for name, its in sorted(found.items())}, "start_characters": begins, "request_tokens": came, "requests": len(given["requests"])}
 
 
@@ -200,7 +205,7 @@ def sizes(code, out):
     if not script.is_file():
         print("Large projects: not measured, scripts/scale.py is not here", file=out, flush=True)
         return True
-    return subprocess.run([sys.executable, str(script), "--part", "events", "--limits"], cwd=ROOT, env={**os.environ, "PYTHONPATH": str(code)}, stdout=out, check=False).returncode == 0
+    return subprocess.run([sys.executable, str(script), "--part", "events", "--limits"], cwd=ROOT, env={**os.environ, "PYTHONPATH": str(code), "PYTHONDONTWRITEBYTECODE": "1"}, stdout=out, check=False).returncode == 0
 
 
 # What changed
