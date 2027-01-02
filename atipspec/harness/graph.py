@@ -263,15 +263,18 @@ class _Map:
                         self.words[name].setdefault(ref, []).append(entry)
         return {name: self.words[name] for name in names}
 
-    def naming(self, ref, but):
+    def naming(self, ref, but, whole):
         """The lines that write the name of a file: with its extension, as a page that loads it, or as a module of Python with its folders,
         as the settings of a program. One that is in no package is also a word alone between quotes, or before what is taken from it. In code,
-        only at the start of a text: an import has its link, and `app.config` can be what an object has."""
+        only at the start of a text: an import has its link, and `app.config` can be what an object has. ``whole``: a name that other files
+        have too (apps.py) has to come with its folder."""
         repo, path = _file(ref)
         name = PurePosixPath(path).name
         if name.lower().endswith(PROSE):
             return
-        said, words = rf"(?<![\w$.-]){re.escape(name)}(?![\w$-]|\.\w)", [name]
+        shown, words = PurePosixPath(path).parent.name, [name]
+        shown = f"{shown}/{name}" if whole and shown and sum(other.endswith(f"/{name}") for other in self.files) > 1 else name
+        said = rf"(?<![\w$.-]){re.escape(shown)}(?![\w$-]|\.\w)"
         if path.endswith(".py"):
             *folders, last = stem(path).split("/")
             if folders:
@@ -288,7 +291,7 @@ class _Map:
                 comment, code = COMMENTS.get(PurePosixPath(other).suffix), other.endswith((".py", *SCRIPT))
                 for number, line in enumerate(self.split(other), 1):
                     line = comment.sub(r"\1", line) if comment else line
-                    if found := next((f[0] for f in said.finditer(line) if f[0] == name or not code or line[:f.start()][-1:] in ("'", '"', "`")), None):
+                    if found := next((f[0] for f in said.finditer(line) if f[0] == shown or not code or line[:f.start()][-1:] in ("'", '"', "`")), None):
                         yield {"path": self.files[other], "line": number, "symbol": "", "uses": found, "how": "mentions", "by": "name"}
                         break
 
@@ -394,7 +397,7 @@ def _uses(m, key, *, types=(), by_name=True):
                     if symbol:
                         linked.add(ref)  # one row for a file, whatever names it writes
         if not (symbol or types or names and found):  # nothing in it has a name that others write: who writes that of the file
-            found += m.naming(home, linked)
+            found += m.naming(home, linked, bool(names))
     for user in found:
         ref = m.refs.get(user["path"])
         if ref and (user["by"] == "link" or ref in reach):
