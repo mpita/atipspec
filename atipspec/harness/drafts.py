@@ -696,7 +696,7 @@ def set_aside(ws, asks, named=None, edited=(), agreed=lambda ref, said: False):
                         mine[ref] = _seal(said)
                         atomic(local(ws.root, RESOLVED), json.dumps(mine).encode())
                     continue
-                kept = {other.name: read_regular(other) for other in folder.glob("*.md")}
+                kept = {other.name: read_regular(other) for other in folder.glob("*.md")} if was is None else {}
                 # Of what was decided only its text says that it is the same one with another name: the rest would be in force with no yes.
                 # One that was there already is another thing: what took its place is no name of it.
                 if was is None and (said in kept.values() or home == SPECS and any(not (there / other).exists() for other in kept)):
