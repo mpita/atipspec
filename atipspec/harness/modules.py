@@ -1,7 +1,8 @@
-"""Which file of a repository an import names, worked out once: when the index is written.
+"""Which file an import names, worked out once: when the index is written. Every answer uses what was stored then.
 
-It follows the rules of each language over the list of files and over what the project declares in pyproject.toml, tsconfig.json
-and package.json. Between two candidates it never chooses, and that import stays unknown."""
+It follows the rules of each language over the list of files and over what the project declares in pyproject.toml, requirements.txt,
+tsconfig.json and package.json. What it says is one of three: a file, a library, or that it is not known. Between two files it never
+chooses, and what is put together while the program runs is not known either: then it says which files it could be."""
 
 from __future__ import annotations
 
@@ -16,194 +17,359 @@ from posixpath import dirname, join, normpath, splitext
 from ..errors import AtipSpecError
 from ..trust import read_regular
 
+OUTSIDE = "external:"  # a library: `external:py:flask`, `external:js:react`
+UNRESOLVED = "unresolved:"  # then the repository and where it would be, with no extension
 # What a specifier can stand for: `./x`, and `./x.js` that is written x.ts.
 SUFFIXES = (".ts", ".tsx", ".js", ".jsx", ".mts", ".cts", ".mjs", ".cjs", ".json", ".d.ts")
 WRITTEN = {".js": (".js", ".ts", ".tsx", ".jsx", ".d.ts"), ".jsx": (".jsx", ".tsx"), ".mjs": (".mjs", ".mts"), ".cjs": (".cjs", ".cts")}
-CONFIG = re.compile(r"(?:^|/)(?:pyproject\.toml|package\.json|[jt]sconfig[\w.-]*\.json)$")
+PROGRAM = re.compile(r"(?:\.d)?\.[cm]?[jt]sx?$|\.py$")
+# What is declared, in the name of a file or of its node: when one changes, an import of any other file can mean something else.
+CONFIG = re.compile(r"(?:^|[/:])(?:pyproject\.toml|package\.json|[jt]sconfig[\w.-]*\.json|requirements(?:[\w.-]*|/[\w.-]+)\.txt)$")
 PACKAGE = re.compile(r"(@[\w.~-]+/)?\w[\w.-]*")
+SCHEME = re.compile(r"(?:node|bun|npm|jsr|https?|data):")  # with any other, a tool of the project makes it
+NODE = frozenset("""assert async_hooks buffer child_process cluster console constants crypto dgram diagnostics_channel dns domain events fs
+    http http2 https inspector module net os path perf_hooks process punycode querystring readline repl stream string_decoder sys timers tls
+    trace_events tty url util v8 vm wasi worker_threads zlib""".split())
+DEPENDENCIES = ("dependencies", "devDependencies", "peerDependencies", "optionalDependencies")
 LOOSE = re.compile(r'("(?:[^"\\]|\\.)*")|//[^\n]*|/\*.*?\*/|,(?=\s*[}\]])', re.DOTALL)  # what JSON has not and tsconfig.json has
 
 
+def stem(name):
+    """The name of a file as a module: with no extension, and the folder for the file that stands for it."""
+    name = PROGRAM.sub("", name)
+    return name.removesuffix("/__init__").removesuffix("/index")
+
+
+def gone(ref):
+    """How a link to a file that is not there is stored: nobody can know its extension."""
+    _, repo, name = ref.split(":", 2)
+    return f"{UNRESOLVED}{repo}:{stem(name)}"
+
+
+def _dict(value):
+    return value if isinstance(value, dict) else {}
+
+
 def _strings(value):
-    return [value] if isinstance(value, str) else [s for v in (value.values() if isinstance(value, dict) else value or ()) for s in _strings(v)]
+    inside = value.values() if isinstance(value, dict) else value if isinstance(value, list) else ()
+    return [value] if isinstance(value, str) else [text for one in inside for text in _strings(one)]
+
+
+def _at(folder, path):
+    """A path that a file of settings says, from the root of the repository, whatever system it was written in."""
+    found = normpath(join(folder, path.replace("\\", "/")))
+    return "" if found == "." else found
+
+
+def _plain(name):
+    """The name of a distribution of Python, that can be written in several ways."""
+    return re.sub(r"[-_.]+", "-", re.match(r"[\w.-]*", name.strip())[0]).lower()
 
 
 class Modules:
-    """``files``: {name: absolute path} of the repository."""
+    """``repos``: {repository: {name of a file: its absolute path}}."""
 
-    def __init__(self, files=None):
-        self.files, self.known = files or {}, {}
+    def __init__(self, repos=None):
+        self.repos, self.known = {repo: Files(files) for repo, files in (repos or {}).items()}, {}
 
-    def file_of(self, path, spec):
-        """(file, name in it) that ``spec`` means in the file ``path``. The file is None if nothing sure is known, and
-        `external:...` if the project has nothing of that name."""
-        python = path.endswith(".py")
-        key = path if python and spec[0] == "." else dirname(path), spec, python
+    def meant(self, owner, spec):
+        """(what ``spec`` names in the file ``owner``, the files that it could be when that is not known). In Python ``spec`` is
+        `module`, or `module#name` for a name that is taken from it. In both languages * is what is only known while it runs."""
+        _, repo, path = owner.split(":", 2)
+        key = repo, dirname(path), spec, path.endswith(".py")
         if key not in self.known:
-            self.known[key] = self._python(path, spec) if python else (self._script(dirname(path), spec), "")
+            self.known[key] = self._meant(*key)
         return self.known[key]
 
-    def written(self, path, spec):
-        """The file an import would name if there was nothing to know: from its folder, or from the root of the repository."""
-        if not path.endswith(".py"):
-            target = normpath(join(dirname(path), spec)) if spec[0] == "." else spec
-            return target + ("" if splitext(target)[1] else splitext(path)[1])
-        dots = len(spec) - len(spec.lstrip("."))
-        module, _, symbol = spec[dots:].partition("#")
-        above = dirname(path).split("/")[: 1 - dots or None] if dots and "/" in path else []
-        return "/".join([*above, *(module or symbol).split(".")]) + ".py" + ("#" + symbol if module and symbol else "")
+    def _meant(self, repo, folder, spec, python):
+        own = self.repos.get(repo) or Files({})
+        found, could, otherwise = (own.python if python else own.script)(folder, spec)
+        found, could = _nodes(repo, found), _nodes(repo, could)
+        if otherwise.startswith(OUTSIDE) and not could:  # another repository of the workspace can have it
+            for name, other in self.repos.items():
+                if other is not own:
+                    theirs, maybe = other.python_from_outside(spec, own.libraries) if python else (other.package(spec) or {}, {})
+                    found.update(_nodes(name, theirs))
+                    could.update(_nodes(name, maybe))
+        if len(found) == 1 and "*" not in spec:
+            return next(iter(found)), ()
+        could = tuple(sorted({node.partition("#")[0] for node in found or could}))
+        if otherwise.startswith(OUTSIDE) and not could:
+            return otherwise, ()
+        return f"{UNRESOLVED}{repo}:{otherwise.removeprefix(OUTSIDE + 'py:').removeprefix(OUTSIDE + 'js:')}", could
 
-    @cached_property
-    def offers(self):
-        """What another repository can import from this one, as it would be outside of it."""
-        return {"external:py:" + name for name in self.tops} | {"external:js:" + name for name in self.packages}
 
-    def _data(self, name):
+def _nodes(repo, files):
+    return {f"file:{repo}:{file}" + (f"#{name}" if name else ""): None for file, name in files.items()}
+
+
+class Files:
+    """Those of one repository. Each language answers with ({file: the name that is taken from it} by its rules, the same of what it
+    could be when they say nothing, and what it is otherwise: the library, or where it would be)."""
+
+    def __init__(self, files):
+        self.files = files
+
+    def _said(self, name):
         try:
-            text = read_regular(Path(self.files[name])).decode("utf-8")
-            return tomllib.loads(text) if name.endswith(".toml") else json.loads(LOOSE.sub(lambda m: m[1] or "", text))
+            text = read_regular(Path(self.files[name])).decode("utf-8-sig")
+            return _dict(tomllib.loads(text) if name.endswith(".toml") else json.loads(LOOSE.sub(lambda m: m[1] or "", text)))
         except (AtipSpecError, OSError, ValueError, RecursionError):
             return {}
 
+    def _named(self, last):
+        return [name for name in self.files if name.rpartition("/")[2] == last]
+
+    @cached_property
+    def endings(self):
+        """{the last part of the name of a module: the files that have it}, whatever folder they are in."""
+        found = {}
+        for name in self.files:
+            found.setdefault(stem(name).rpartition("/")[2], []).append(name)
+        return found
+
+    def _ending(self, module, python):
+        """The files that end like this path: where a module is when nothing says from which folder it is looked for."""
+        found = {}
+        for name in self.endings.get(module.rpartition("/")[2], ()):
+            before, same, _ = f"/{stem(name)}".rpartition(f"/{module}")
+            if same and name.endswith(".py") == python and not (python and f"{before}/__init__.py"[1:] in self.files):  # from a package it has a longer name
+                found[name] = ""
+        return found
+
+    def _like(self, *shapes):
+        """The files with one of these names, where each * is anything but another folder."""
+        asked = re.compile("|".join(re.escape(shape).replace(r"\*", r"(?!__init__\.)[^/]+") for shape in shapes))
+        return [name for name in self.files if asked.fullmatch(name)]
+
     # Python
 
-    def _root(self, name):
+    @cached_property
+    def projects(self):
+        return [(dirname(name), said, _dict(said.get("tool"))) for name in self._named("pyproject.toml") for said in [self._said(name)]]
+
+    @cached_property
+    def declared(self):
+        """The folders where Python looks because the project says so."""
+        found = set()
+        for folder, _, tool in self.projects:
+            own = _dict(tool.get("setuptools"))
+            for said in (_dict(_dict(tool.get("pytest")).get("ini_options")).get("pythonpath"), _dict(own.get("package-dir")).get(""),
+                         _dict(_dict(own.get("packages")).get("find")).get("where")):
+                found.update(_at(folder, path) for path in _strings(said))
+        return found
+
+    @cached_property
+    def distributions(self):
+        """The names under which others install what is here."""
+        return {_plain(name) for _, said, tool in self.projects for part in (said.get("project"), tool.get("poetry"))
+                if isinstance(name := _dict(part).get("name"), str)}
+
+    @cached_property
+    def libraries(self):
+        """The distributions that the project asks for, and are not of it."""
+        found = set()
+        for _, said, tool in self.projects:
+            project, poetry = _dict(said.get("project")), _dict(tool.get("poetry"))
+            found.update(_strings(project.get("dependencies")), _strings(project.get("optional-dependencies")))
+            found.update(one for group in _dict(said.get("dependency-groups")).values() for one in group if isinstance(one, str))
+            for group in (poetry, *map(_dict, _dict(poetry.get("group")).values())):
+                found.update(_dict(group.get("dependencies")))
+        for name in self.files:
+            if name.endswith(".txt") and CONFIG.search(name):
+                try:
+                    found.update(read_regular(Path(self.files[name])).decode("utf-8-sig").splitlines())
+                except (AtipSpecError, OSError, ValueError):
+                    continue
+        return {_plain(name) for name in found} - self.distributions - {""}
+
+    def _root(self, folder):
         """The folder where the package of a file starts: whoever runs it has that one in its path."""
-        folder = dirname(name)
         while folder and folder + "/__init__.py" in self.files:
             folder = dirname(folder)
         return folder
 
     @cached_property
-    def declared(self):
-        """The folders where Python looks because the project says so."""
-        roots = {""}
-        for name in self.files:
-            if name.endswith("pyproject.toml"):
-                tool = self._data(name).get("tool") or {}
-                own = tool.get("setuptools") or {}
-                packages = own.get("packages")
-                for said in ((tool.get("pytest") or {}).get("ini_options") or {}).get("pythonpath"), (own.get("package-dir") or {}).get(""), \
-                        ((packages if isinstance(packages, dict) else {}).get("find") or {}).get("where"):
-                    roots.update(normpath(join(dirname(name), folder)).removeprefix(".") for folder in _strings(said))
-        return roots
-
-    @cached_property
     def tops(self):
         """{first name of a module: the folders that have it}, of those declared and those where a package or a script starts."""
-        files, found = [name for name in self.files if name.endswith(".py")], {}
-        roots = self.declared.union(map(self._root, files))
-        for name in files:
-            folder, _, last = name.rpartition("/")
-            last = last.removesuffix(".py")
+        folders, found = {}, {}
+        for name in self.files:
+            if name.endswith(".py"):
+                folder, _, last = name.rpartition("/")
+                folders.setdefault(folder, set()).add(last.removesuffix(".py"))
+        roots = self.declared.union({""}, map(self._root, folders))
+        for folder, inside in folders.items():
+            names = inside - {"__init__"}
             while True:
-                if folder in roots and last != "__init__":
-                    found.setdefault(last, set()).add(folder)
+                if folder in roots:
+                    for name in names:
+                        found.setdefault(name, set()).add(folder)
                 if not folder:
                     break
                 folder, _, last = folder.rpartition("/")
+                names = {last}
         return found
 
     def _module(self, base):
-        return next((name for name in (base + "/__init__.py", base + ".py") if name in self.files), None)
+        names = base + "/__init__.py", base + ".py"
+        return self._like(*names) if "*" in base else next(([name] for name in names if name in self.files), [])
 
-    def _python(self, path, spec):
+    def _modules(self, folders, parts, name):
+        found = {}
+        for folder in folders:
+            base = "/".join(filter(None, (folder, *parts)))
+            inside = self._module(f"{base}/{name}".lstrip("/")) if name else ()
+            found.update(dict.fromkeys(inside, "") if inside else dict.fromkeys(self._module(base), name))
+        return found
+
+    def _packages(self, top):
+        """The folders where a package, and not a script, starts with this name."""
+        return {folder for folder in self.tops.get(top, ()) if f"{folder}/{top}/__init__.py".lstrip("/") in self.files}
+
+    def python(self, folder, spec):
         dots = len(spec) - len(spec.lstrip("."))
-        module, _, symbol = spec[dots:].partition("#")
+        module, _, name = spec[dots:].partition("#")
         parts = module.split(".") if module else []
+
+        def place(home):
+            return "/".join(filter(None, (home, *(parts or [name])))) + (f"#{name}" if parts and name else "")
+
         if dots:
-            above = dirname(path).split("/") if "/" in path else []
-            if dots - 1 > len(above):
-                return None, symbol
-            folders = own = {"/".join(above[: len(above) + 1 - dots])}
-        else:
-            folders, own = self.tops.get(parts[0], set()), {self._root(path)}
-            if not folders or parts[0] in sys.stdlib_module_names and not own & folders:
-                return "external:py:" + parts[0], symbol
-            # A script in a folder apart may only be called as a library that is installed.
-            folders = {folder for folder in folders if folder in self.declared or path.startswith(folder + "/") or f"{folder}/{parts[0]}/__init__.py" in self.files}
-        for some in (own & folders, folders):  # its own package first, and then the only one there is
-            found = set()
-            for folder in some:
-                base = "/".join(filter(None, (folder, *parts)))
-                inner = symbol and self._module(f"{base}/{symbol}" if base else symbol)
-                if inner or (base and self._module(base)):
-                    found.add((inner, "") if inner else (self._module(base), symbol))
-            if found:
-                return found.pop() if len(found) == 1 else (None, symbol)
-        return None, symbol
+            above = folder.split("/") if folder else []
+            if dots > len(above) + 1:
+                return {}, {}, spec
+            home = "/".join(above[: len(above) + 1 - dots])
+            return self._modules([home], parts, name), {}, place(home)
+        top, own = parts[0], self._root(folder)
+        if "*" in top:
+            return {}, {}, "*"
+        folders = self.tops.get(top, set())
+        if own in folders and (found := self._modules([own], parts, name)):
+            return found, {}, place(own)
+        if own not in folders and top in sys.stdlib_module_names:
+            return {}, {}, f"{OUTSIDE}py:{top}"
+        # A library that is asked for is not what a folder that nobody declares has with its name. And what is not asked for is not
+        # a script in a folder apart either: who knows how that one is run.
+        library = _plain(top) in self.libraries
+        near = folders & self.declared if library else {one for one in folders if not one or one in self.declared or f"{folder}/".startswith(one + "/")} | self._packages(top)
+        if found := self._modules(near, parts, name):
+            return found, {}, place("")
+        could = {} if library else self._modules(folders, parts, name) or (
+            name and self._ending("/".join((*parts, name)), True)) or parts[1:] and self._ending("/".join(parts), True)
+        homes = {own} & folders or near
+        if could or homes:
+            return {}, could, place(homes.pop() if len(homes) == 1 else "")
+        return {}, {}, f"{OUTSIDE}py:{top}"
+
+    def python_from_outside(self, spec, libraries):
+        """What another repository can take from this one: what is in a folder for sure, and a script that is alone perhaps."""
+        module, _, name = spec.partition("#")
+        parts = module.split(".")
+        if parts[0] in sys.stdlib_module_names or _plain(parts[0]) in libraries - self.distributions:
+            return {}, {}
+        folders = self.tops.get(parts[0], set())
+        sure = {folder for folder in folders if f"{folder}/{parts[0]}.py".lstrip("/") not in self.files}
+        return self._modules(sure, parts, name), self._modules(folders - sure, parts, name)
 
     # JavaScript and TypeScript
 
-    def _file(self, base):
-        base = normpath(base)
-        stem, suffix = splitext(base)
-        if suffix in WRITTEN:
-            found = [stem + s for s in WRITTEN[suffix] if stem + s in self.files]
-        else:
-            found = [base] if base in self.files else [base + s for s in SUFFIXES if base + s in self.files]
-        if not found:
-            found = [f"{base}/index{s}" for s in SUFFIXES if f"{base}/index{s}" in self.files]
-        found = [name for name in found if not name.endswith(".d.ts")] or found  # it only says the types of the other
-        return found[0] if len(found) == 1 else None
+    def _file(self, base, inside=False):
+        """The files that a path can be: itself, with an extension, or the index of the folder, that is all if it is ``inside`` of it."""
+        suffix = splitext(base)[1]
+        ways = [[("" if base in ("", ".") else base + "/") + "index" + one for one in SUFFIXES]]
+        if not inside:
+            ways = [[base.removesuffix(suffix) + one for one in WRITTEN[suffix]], *ways] if suffix in WRITTEN else [[base], [base + one for one in SUFFIXES], *ways]
+        if "*" in base:
+            return dict.fromkeys(self._like(*(name for way in ways for name in way)), "")
+        found = next(filter(None, ([name for name in way if name in self.files] for way in ways)), [])
+        return dict.fromkeys([name for name in found if not name.endswith(".d.ts")] or found, "")  # that one only says the types of the other
 
     def _config(self, name, seen=()):
-        """What a tsconfig.json says of where things are, with what it extends; each folder from the root of the repository."""
-        said, folder, result = self._data(name), dirname(name), {}
+        """What a tsconfig.json says of where things are, with what it extends. Each folder is from the root of the repository."""
+        said, folder, result = self._said(name), dirname(name), {}
         for parent in _strings(said.get("extends")):
-            parent = normpath(join(folder, parent + ("" if parent.endswith(".json") else ".json")))
+            parent = _at(folder, parent + ("" if parent.endswith(".json") else ".json"))
             if parent in self.files and parent not in seen:
                 result.update(self._config(parent, (*seen, name)))
-        options = said.get("compilerOptions") or {}
-        result.update({key: normpath(join(folder, options[key])) for key in ("baseUrl", "outDir", "rootDir") if isinstance(options.get(key), str)})
+        options = _dict(said.get("compilerOptions"))
+        result.update({key: _at(folder, options[key]) for key in ("baseUrl", "outDir", "rootDir") if isinstance(options.get(key), str)})
         if isinstance(options.get("paths"), dict):
-            result["paths"] = {alias: [join(result.get("baseUrl", folder), to) for to in _strings(targets)] for alias, targets in options["paths"].items()}
+            result["paths"], result["from"] = {alias: _strings(targets) for alias, targets in options["paths"].items()}, folder
         return result
 
     @cached_property
     def configs(self):
         found = {}
         for name in sorted(self.files):
-            if CONFIG.search(name) and "tsconfig" in name or name.endswith("jsconfig.json"):
+            if name.endswith(".json") and "sconfig" in name and CONFIG.search(name):
                 found.setdefault(dirname(name), []).append(self._config(name))
         return found
 
     @cached_property
+    def manifests(self):
+        return [(dirname(name), self._said(name)) for name in self._named("package.json")]
+
+    @cached_property
     def packages(self):
+        """{name: [(folder, what its package.json says)]} of those that are here."""
         found = {}
-        for name in self.files:
-            if name.rpartition("/")[2] == "package.json" and isinstance(said := self._data(name), dict) and isinstance(said.get("name"), str):
-                found.setdefault(said["name"], []).append((dirname(name), said))
+        for folder, said in self.manifests:
+            if isinstance(said.get("name"), str):
+                found.setdefault(said["name"], []).append((folder, said))
         return found
 
-    def _script(self, folder, spec):
+    @cached_property
+    def asked(self):
+        """The packages that the project asks for, and are not of it."""
+        return {name.removeprefix("@types/") for _, said in self.manifests for key in DEPENDENCIES for name in _dict(said.get(key))} - self.packages.keys()
+
+    def package(self, spec):
+        """What this import takes from the packages that are here, or None if none has that name."""
+        name = PACKAGE.match(spec)
+        if not name or name[0] not in self.packages:
+            return None
+        return {file: "" for folder, said in self.packages[name[0]] for file in self._entry(folder, said, spec[len(name[0]) + 1:])}
+
+    def script(self, folder, spec):
+        spec = spec.partition("?")[0]  # what follows is for the tool that builds it
+        if not spec or spec == "*":
+            return {}, {}, "*"
         if spec[0] == ".":
-            target = normpath(join(folder, spec.partition("?")[0]))
-            return None if target.startswith("..") else self._file(target)
-        near = folder
+            base = normpath(join(folder, spec))
+            inside = bool(re.search(r"(?:^|/)\.{0,2}$", spec))
+            return {} if base.startswith("..") else self._file(base, inside), {}, stem(base)
+        near, found, place, aliased = folder, {}, spec, False
         while near and near not in self.configs:
             near = dirname(near)
-        found, aliased = set(), False
         for config in self.configs.get(near, ()):
-            fits = [(alias.partition("*")[0], alias) for alias in config.get("paths", ())
-                    if alias == spec or "*" in alias and spec.startswith(alias.partition("*")[0]) and spec.endswith(alias.partition("*")[2])]
+            fits = [(alias == spec, len(before), alias) for alias in config.get("paths", ()) for before, star, after in [alias.partition("*")]
+                    if alias == spec or star and spec.startswith(before) and spec.endswith(after)]
             if fits:
-                before, alias = max(fits, key=lambda fit: (fit[1] == spec, len(fit[0])))
-                rest = spec[len(before): len(spec) - len(alias.partition("*")[2])]
-                aliased = aliased or bool(before)
-                found.add(next(filter(None, (self._file(to.replace("*", rest)) for to in config["paths"][alias])), None))
+                before, star, after = (alias := max(fits)[2]).partition("*")
+                rest = spec[len(before): len(spec) - len(after)]
+                ways = [_at(config.get("baseUrl", config["from"]), to.replace("*", rest)) for to in config["paths"][alias]]
+                found.update(next(filter(None, map(self._file, ways)), {}))
+                if before:
+                    aliased, place = True, next(iter(ways), spec)
             elif "baseUrl" in config:
-                found.add(self._file(join(config["baseUrl"], spec)))
-        if found := found - {None}:
-            return found.pop() if len(found) == 1 else None
+                found.update(self._file(_at(config["baseUrl"], spec)))
+        if not found:
+            found = self.package(spec)
+        if found is not None:
+            return found, {}, stem(place)
+        if ":" in spec:
+            return {}, {}, f"{OUTSIDE}js:{re.sub(r'^(node:[^/]+).*', r'\1', spec)}" if SCHEME.match(spec) else spec
         name = PACKAGE.match(spec)
-        if name and name[0] in self.packages:
-            found = {self._entry(at, said, spec[len(name[0]) + 1:]) for at, said in self.packages[name[0]]}
-            return found.pop() if len(found) == 1 else None
-        return "external:js:" + name[0] if name and not aliased else None
+        library = name and f"{OUTSIDE}js:{'node:' * (name[0] in NODE and name[0] not in self.asked)}{name[0]}"
+        if name and (name[0] in self.asked or name[0] in NODE and not aliased):
+            return {}, {}, library
+        first, _, rest = spec.partition("/")
+        could = self._ending(stem(rest if first[:1] in ("", *"@~#$") else spec), False) if rest else {}
+        return {}, could, library if library and not aliased else stem(place)
 
     def _entry(self, folder, said, inner):
-        """The source of what a package of the repository exports: a compiled file is the one its tsconfig.json compiles there."""
+        """The source of what a package exports. What it names is often compiled, and not in the repository: then it is the file that
+        its tsconfig.json compiles there, or the one in src/."""
         exports, wanted = said.get("exports"), "./" + inner if inner else "."
         if exports is None:
             named = [wanted] if inner else _strings([said.get(key) for key in ("types", "module", "main")]) or ["./index"]
@@ -212,14 +378,13 @@ class Modules:
         elif wanted in exports:
             named = _strings(exports[wanted])
         else:
-            fits = [key for key in exports if "*" in key and wanted.startswith(key.partition("*")[0]) and wanted.endswith(key.partition("*")[2])]
+            fits = [key for key in exports for before, star, after in [key.partition("*")] if star and wanted.startswith(before) and wanted.endswith(after)]
             before, _, after = max(fits, key=len, default="").partition("*")
             named = [to.replace("*", wanted[len(before): len(wanted) - len(after)]) for to in _strings(exports[before + "*" + after])] if fits else []
-        found = set()
-        for name in named:
-            name = normpath(join(folder, re.sub(r"\.d\.([cm]?)ts$", r".\1js", name)))
-            sources = [config["rootDir"] + name.removeprefix(config["outDir"]) for config in self.configs.get(folder, ())
-                       if {"rootDir", "outDir"} <= config.keys() and name.startswith(config["outDir"] + "/")]
-            found.update(self._file(source) for source in (name, *sources))
-        found.discard(None)
-        return found.pop() if len(found) == 1 else None
+        compiled = [(config["outDir"], config.get("rootDir", join(folder, "src"))) for config in self.configs.get(folder, ()) if "outDir" in config]
+        found = {}
+        for name in (_at(folder, re.sub(r"\.d\.([cm]?)ts$", r".\1js", name)) for name in named):
+            first = join(folder, name.removeprefix(folder).strip("/").partition("/")[0])
+            sources = [_at(source, name.removeprefix(out + "/")) for out, source in (*compiled, (first, join(folder, "src"))) if name.startswith(out + "/")]
+            found.update(next(filter(None, map(self._file, (name, *sources))), {}))
+        return found

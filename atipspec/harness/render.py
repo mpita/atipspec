@@ -370,6 +370,18 @@ def _users(users):
     return list(rows)
 
 
+def _surer(users, could):
+    """Without those found only by name that are told apart, with what they import."""
+    told = {one["path"] for one in could}
+    return [user for user in users if user["by"] == "link" or user["path"] not in told]
+
+
+def _could(places, margin):
+    """Who could use something, and nobody can know by reading."""
+    rows = [f"{margin}{one['path']}:{one['line']}  ({one['imports'] if one['imports'] != '*' else 'a name that is known only while it runs'})" for one in places]
+    return [margin[2:] + "Could use it, by what they import:", *_rows(rows, 400, lambda kept: f"{margin}+{len(rows) - kept} more")] if rows else []
+
+
 def found(hits, query, notes):
     """What ``search`` answers: each definition of the name with its users, then the other matches."""
     command = f"atipspec search {shlex.quote(query)}"
@@ -385,15 +397,16 @@ def found(hits, query, notes):
                      "atipspec impact PATH")
     for hit in defined:
         lines.append(f"{hit['title']}  {hit['kind']}  {_located(hit)}")
-        users = _users(hit["used_by"])
+        users = _users(_surer(hit["used_by"], hit["could_use"]))
         if many:
             lines[-1] += f"  ({len(users)} uses)"
             continue
+        could = _could(hit["could_use"], "    ")
         if not users:
-            lines.append("  used by: no mention in the indexed files")
+            lines += ["  used by: " + ("not known" if could else "no mention in the indexed files"), *could]
             continue
         lines.append("  used by:")
-        lines += _rows(users, room, lambda kept: f"    +{len(users) - kept} more: {command} --json")
+        lines += [*_rows(users, room, lambda kept: f"    +{len(users) - kept} more: {command} --json"), *could]
     others = [h for h in hits if "used_by" not in h]
     # The other matches are a hint: a few of them, the rest counted.
     shown = others[: 5 if defined else 10]
@@ -430,8 +443,8 @@ def impacted(data, start, notes):
         head.append(_join(f"Defines ({len(data['symbols'])}): ",
                           [f"{s['title']}:{s['line']}" for s in data["symbols"]], 300))
     tests = {t["path"] for t in data["tests"]}
-    grouped = {}
-    for user in data["users"]:
+    grouped, users = {}, _surer(data["users"], data["could_use"])
+    for user in users:
         if user["path"] not in tests:
             grouped.setdefault(user["path"] or user["symbol"], []).append(user)
     rows = []
@@ -457,12 +470,14 @@ def impacted(data, start, notes):
         head.append(_join("Looked at by hand: ", seen, 120) + ". After you change it, look again")
     if unseen := data.get("never_looked"):
         head.append(_join("Accepted by a person, and nobody checked it: ", unseen, 120))
+    could = _could(data["could_use"], "  ")
     lines = [*head, f"Used by ({len(rows)} files, {guessed} only by name):" if rows else
-             "Used by: only tests" if data["users"] else "Used by: no mention in the indexed files"]
-    room = _room(LIMIT["impact"], lines, tail, [f"Tests ({len(checks)}):"])
+             "Used by: only tests" if users else
+             f"Used by: {data['not_looked_for'] or ('not known' if could else 'no mention in the indexed files')}"]
+    room = _room(LIMIT["impact"], lines, could, tail, [f"Tests ({len(checks)}):"])
     shared = room - min(room // 3, sum(len(row) + 1 for row in checks))
     used = _rows(rows, shared, lambda kept: f"  +{len(rows) - kept} more: {full}")
-    lines += used
+    lines += [*used, *could]
     lines.append(f"Tests ({len(checks)}):" if checks else "Tests: none linked to it")
     lines += _rows(checks, _room(LIMIT["impact"], lines, tail), lambda kept: f"  +{len(checks) - kept} more: {full}")
     return "\n".join([*lines, *tail])

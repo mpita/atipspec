@@ -1,5 +1,4 @@
-"""The example projects say the truth of themselves, and the index finds what they import. What phase 1 of 1.1.0 has to reach, and
-the code of now does not, is marked as a failure that is expected: when it is reached the mark fails, and has to be taken out."""
+"""The example projects say the truth of themselves, and the index finds what they import."""
 
 from __future__ import annotations
 
@@ -444,61 +443,31 @@ class TheTruth(unittest.TestCase):
 
 
 class WhatTheIndexFinds(unittest.TestCase):
-    """What the index has stored, and who imports each file when it is asked: the answer ties some more by their name, and some wrong."""
+    """What the index has stored, and who imports each file when it is asked. The same link answers both."""
 
-    # {project: {figure: (found, the wrong ones that are known)}}. 1.0.0 and 1.0.1 find the same.
-    TODAY = {
-        "boxes": {"stored": (1, set()), "asked": (14, {("packages/prices/src/box.test.ts", "packages/prices/src/box.ts")})},
-        "library": {"stored": (13, set()), "asked": (51, {("backend/notices/templates.py", "tools/markdown.py")})},
-        "meals": {"stored": (12, {("src/pages/WeekPage.tsx", "src/components/WeekChart.tsx")}),
-                  "asked": (15, {("src/pages/WeekPage.tsx", "src/components/WeekChart.tsx")})},
-    }
+    def test_it_finds_what_they_import_and_nothing_else(self):
+        for name in NAMES[:3]:
+            with self.subTest(name):
+                now = measure(name)
+                print("\n" + figures(name, now))
+                for what in ("stored", "asked"):
+                    self.assertGreaterEqual(now[what]["found"] / now["all"], ENOUGH, what)
+                    self.assertEqual(now[what]["wrong"], [], what)
 
-    def test_nothing_is_worse_than_today(self):
-        for name, known in self.TODAY.items():
-            for what, (found, wrong) in known.items():
-                with self.subTest(name, figure=what):
-                    now = measure(name)[what]
-                    self.assertGreaterEqual(now["found"], found)
-                    self.assertLessEqual(set(now["wrong"]), wrong)
-
-    def enough(self, name):
-        now = measure(name)
-        print("\n" + figures(name, now))
-        for what in ("stored", "asked"):
-            self.assertGreaterEqual(now[what]["found"] / now["all"], ENOUGH, what)
-
-    def none_wrong(self, name):
-        now = measure(name)
-        self.assertEqual(now["stored"]["wrong"] + now["asked"]["wrong"], [])
-
-    @unittest.expectedFailure
-    def test_it_finds_those_of_boxes(self):
-        self.enough("boxes")
-
-    @unittest.expectedFailure
-    def test_it_finds_those_of_library(self):
-        self.enough("library")
-
-    @unittest.expectedFailure
-    def test_it_finds_those_of_meals(self):
-        self.enough("meals")
-
-    @unittest.expectedFailure  # a test imports the package, and has the word box: it is taken for one that imports box.ts
-    def test_none_of_boxes_reaches_another_file(self):
-        self.none_wrong("boxes")
-
-    @unittest.expectedFailure  # the library markdown is taken for tools/markdown.py
-    def test_none_of_library_reaches_another_file(self):
-        self.none_wrong("library")
-
-    @unittest.expectedFailure  # it takes an import that is in a comment for one that is made
-    def test_none_of_meals_reaches_another_file(self):
-        self.none_wrong("meals")
+    def test_a_library_and_what_nobody_can_know_are_told_apart(self):
+        for name in NAMES[:3]:
+            with self.subTest(name):
+                now, said = measure(name), truth(name)
+                self.assertEqual(now["libraries"], {library: set(files) for library, files in said["external"].items()})
+                self.assertEqual(now["unknown"].keys(), {(row["file"], row["line"]) for row in said["unknown"]})
+                for row in said["unknown"]:
+                    could = now["unknown"][row["file"], row["line"]]
+                    self.assertLessEqual(set(row["could_be"]), could)  # of Python, it does not look at whether they have the function
+                    self.assertEqual({dirname(file) for file in could}, {dirname(file) for file in row["could_be"]})
 
     def test_documents_alone_import_nothing(self):
         nothing = {"found": 0, "wrong": []}
-        self.assertEqual(measure("pool"), {"all": 0, "stored": nothing, "asked": nothing})
+        self.assertEqual(measure("pool"), {"all": 0, "stored": nothing, "asked": nothing, "libraries": {}, "unknown": {}})
 
 
 if __name__ == "__main__":

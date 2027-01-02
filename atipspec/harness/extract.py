@@ -6,14 +6,15 @@ import ast
 import re
 from bisect import bisect_left, insort
 from collections import ChainMap, Counter, defaultdict
-from functools import partial
 from pathlib import Path
 
 from .. import frontmatter
 from ..delivery import parse_spec
 from ..trust import digest
 from . import openapi
-from .graph import OUTSIDE, Graph
+from .graph import CODE, Graph
+from .modules import OUTSIDE
+from .reader import SCRIPT
 from .memory import validate
 from .workspace import Workspace, decode, require
 
@@ -21,11 +22,23 @@ from .workspace import Workspace, decode, require
 DEFINITIONS = (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
 
 
-def _bound(meant, node):
-    """(name, node ID it stands for) for each name an import statement binds."""
-    for alias in node.names:
-        written = isinstance(node, ast.ImportFrom) and "." * node.level + (node.module or "") + "#"
-        yield alias.asname or alias.name, meant(f"{written or ''}{alias.name}")
+def _written(node):
+    """(name, what it is: `module` or `module#name`) for each name an import statement binds."""
+    module = "." * node.level + (node.module or "") + "#" if isinstance(node, ast.ImportFrom) else ""
+    return [(alias.asname or alias.name, module + alias.name.replace("*", "")) for alias in node.names]
+
+
+def _running(call):
+    """What a call to import_module() imports, with * in the place of what is only known while it runs."""
+    def said(node):
+        if isinstance(node, ast.JoinedStr):
+            return "".join(map(said, node.values))
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+            return said(node.left) + said(node.right)
+        return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else "*"
+
+    text, package = said(call.args[0]), [ast.unparse(node) for node in (*call.args[1:2], *(k.value for k in call.keywords if k.arg == "package"))]
+    return text if text and (text[0] != "." or package in (["__package__"], ["__name__"])) else "*"
 
 
 def _own(meant, scope):
@@ -34,8 +47,8 @@ def _own(meant, scope):
     names, bound, pending = {}, set(), list(ast.iter_child_nodes(scope))
     for node in pending:
         if isinstance(node, (ast.Import, ast.ImportFrom)):
-            for name, target in _bound(meant, node):
-                target = None if target.startswith(OUTSIDE) else target
+            for name, spec in _written(node):
+                target = meant(spec)
                 names[name] = target if names.get(name, target) == target else None
         elif isinstance(node, DEFINITIONS):
             bound.add(node.name)
@@ -56,7 +69,8 @@ def python(graph: Graph, owner: str, path: Path, text: str, revision: str):
     declared = {n.name for n in tree.body if isinstance(n, DEFINITIONS)}
 
     def meant(spec):
-        return graph.meant(owner, spec)
+        target = graph.modules.meant(owner, spec)[0]
+        return None if target.startswith(OUTSIDE) else target
 
     imports = _own(meant, tree)
     found, shared = {}, set()
@@ -64,9 +78,10 @@ def python(graph: Graph, owner: str, path: Path, text: str, revision: str):
     for node in ast.walk(tree):
         if isinstance(node, (ast.Global, ast.Nonlocal)):
             shared.update(node.names)  # rebound from another scope
-        if isinstance(node, (ast.Import, ast.ImportFrom)):
-            for _, target in _bound(partial(graph.meant, owner, kept=True), node):
-                graph.edge(owner, owner, target.partition("#")[0], "imports", f"ast:{node.lineno}", revision, 0.8)
+        called = isinstance(node, ast.Call) and node.args and getattr(node.func, "attr", getattr(node.func, "id", ""))
+        for spec in ([spec for _, spec in _written(node)] if isinstance(node, (ast.Import, ast.ImportFrom))
+                     else [_running(node)] if called in ("import_module", "__import__") else ()):
+            graph.imports(owner, spec, f"ast:{node.lineno}", revision, 0.8)
 
     imports.update(dict.fromkeys(shared))
 
@@ -144,11 +159,38 @@ JS_KEYWORDS = {"if", "for", "while", "switch", "catch", "function", "return", "t
                "import", "require", "super", "constructor", "class", "with", "do", "else", "in", "of", "void"}
 
 
+TEXT = r"""(?:"(?:[^"\\\n]++|\\.)*+"|'(?:[^'\\\n]++|\\.)*+'|`(?:[^`\\]++|\\.)*+`)"""
+COMMENT = re.compile(rf"({TEXT})|//[^\n]*+|/\*(?:[^*]++|\*(?!/))*+(?:\*/|\Z)", re.DOTALL)
+IMPORT = re.compile(rf"(?<![\w$.])(?:(?:from|import)\s*+(?=['\"])|(?:import|require)\s*+(\()\s*+)({TEXT})?+|{TEXT}", re.DOTALL)
+
+
+def script_imports(graph: Graph, owner: str, path: Path, text: str, revision: str):
+    """Link a script, or the page that has one, to what it imports. Returns its text without comments, with every line where it was."""
+    code = COMMENT.sub(lambda found: found[1] or re.sub(r"[^\n]", " ", found[0]), text)
+    line, at = 1, 0
+    for found in IMPORT.finditer(code):
+        called, said = found.groups()
+        if not (called or said):
+            continue  # a text that is not what an import says
+        rest = re.compile(r"\s*+([,)])?|").match(code, found.end())
+        if said:
+            spec = re.sub(r"\$\{[^}]*+\}", "*", said[1:-1]) + ("*" if called and not rest[1] else "")
+        elif re.compile(r"[^()]*+\)\s*+[:{]").match(code, found.end()):
+            continue  # a method with that name
+        else:
+            spec = "*"
+        start = found.start(2) if said else found.start()
+        line, at = line + code.count("\n", at, start), start
+        if spec.strip():
+            graph.imports(owner, spec, f"js-pattern:{line}", revision, 0.65)
+    return code
+
+
 def javascript(graph: Graph, owner: str, path: Path, text: str, revision: str):
-    """Approximate JS/TS declarations, relative imports and the calls they make possible.
+    """Approximate JS/TS declarations, imports and the calls they make possible.
 
     Patterns, not a parser: TypeScript overloads can repeat a name, and a call is recorded only when
-    its name is declared in the file or bound by a relative import. Calls are inferred relations
+    its name is declared in the file or bound by an import. Calls are inferred relations
     (confidence 0.6): never presented as proven dependencies."""
     lines, breaks = text.split("\n"), [found.start() for found in re.finditer("\n", text)]
 
@@ -171,16 +213,12 @@ def javascript(graph: Graph, owner: str, path: Path, text: str, revision: str):
         graph.edge(owner, owner, owner + "#" + name, "defines", "js-pattern", revision, 0.65)
 
     def module(spec):
-        target = graph.meant(owner, spec)
+        target = graph.modules.meant(owner, spec)[0]
         return None if target.startswith(OUTSIDE) else target
 
-    for found in re.finditer(r"""\b(?:from|require\(|import(?:\s*+\()?)\s*+(['"])([^'"\s]+)\1""", text):
-        line = line_of(found.start())
-        if not lines[line - 1].lstrip().startswith(("//", "*", "/*")):
-            graph.edge(owner, owner, graph.meant(owner, found[2], kept=True), "imports", f"js-pattern:{line}", revision, 0.65)
-    named, namespaces = {}, {}
+    code, named, namespaces = script_imports(graph, owner, path, text, revision), {}, {}
     for clause, spec in re.findall(
-        r"""import\s((?:[^;'"\s]++|\s++(?!from\b\s*+['"]))*+)(?:\s++from\s++['"]([^'"\s]+)['"])?+""", text):
+        r"""import\s((?:[^;'"\s]++|\s++(?!from\b\s*+['"]))*+)(?:\s++from\s++['"]([^'"\s]+)['"])?+""", code):
         target = spec and module(spec)
         if not target:
             continue
@@ -195,7 +233,7 @@ def javascript(graph: Graph, owner: str, path: Path, text: str, revision: str):
             original, _, alias = item.strip().partition(" as ")
             if original.strip():
                 named[(alias or original).strip()] = target + "#" + original.strip()
-    for name, spec in re.findall(r"""(?:const|let|var)\s+([\w$]+)\s*=\s*require\(\s*['"]([^'"\s]+)['"]""", text):
+    for name, spec in re.findall(r"""(?:const|let|var)\s+([\w$]+)\s*=\s*require\(\s*['"]([^'"\s]+)['"]""", code):
         if target := module(spec):
             namespaces[name] = target
     # A name that is imported, from anywhere, is not the file's own: a local of that name is another thing.
@@ -268,7 +306,8 @@ def openapi_document(graph: Graph, owner: str, path: Path, text: str, revision: 
 
 EXTRACTORS = {
     ".py": python,
-    **{s: javascript for s in (".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts")},
+    **{s: script_imports for s in SCRIPT},  # of a page, only what its script imports
+    **{s: javascript for s in CODE if s != ".py"},
     **{s: openapi_document for s in (".json", ".yaml", ".yml")},
 }
 

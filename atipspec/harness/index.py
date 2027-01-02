@@ -312,13 +312,13 @@ def _nested(ws):
 
 
 def _modules(found):
-    """Of each repository, which of these files an import names. ``found``: (file, absolute path, lstat)."""
+    """What an import can name. ``found``: (file, absolute path, lstat)."""
     files = {}
     for owner, source, stat in found:
         if S_ISREG(stat.st_mode):
             _, repo, name = owner.split(":", 2)
             files.setdefault(repo, {})[name] = source
-    return {repo: Modules(names) for repo, names in files.items()}
+    return Modules(files)
 
 
 def complete(db):
@@ -679,15 +679,17 @@ def _refresh(db, ws, rebuild, asked, done):
         former_dependents.update(dependents(owner))
         graph.remove(owner)
         db.execute("DELETE FROM files WHERE id=?", (owner,))
-    if added or removed or any(CONFIG.search(owner) for owner in changed):
-        # What another file says can mean now another one: only those are read again.
-        again = {row[0] for row in db.execute("SELECT * FROM imports") if graph.meant(row[0], row[1]) != row[2]}
-        for owner in again - added.keys() - set(changed):
-            source = Path(graph.modules[owner.split(":", 2)[1]].files[owner.split(":", 2)[2]])
-            sha, raw, closed, _ = _content(source, os.lstat(source))
+    if not indexed or added or removed or any(map(CONFIG.search, changed)):
+        # What is written in a file that did not change can mean another one now. Also in a first reading, that is done in turns: who
+        # imports a file can be read before that one was there.
+        for owner in sorted({owner for owner, spec, means in db.execute("SELECT owner,spec,target FROM imports") if graph.means(owner, spec) != means}):
+            _, repo, name = owner.split(":", 2)
+            source = Path(graph.modules.repos[repo].files[name])
+            sha, raw, closed, stamp = _content(source, os.lstat(source))
             touch(owner)
-            _enter(graph, ws, owner, sha, raw, closed)
+            issue = _enter(graph, ws, owner, sha, raw, closed)
             touch(owner)
+            db.execute("UPDATE files SET sha=?,stamp=?,issue=? WHERE id=?", (sha, stamp, issue, owner))
             former_dependents.add(owner)
     gone = any(":.atipspec/memory/" in owner for owner in removed)  # it may be the same one, with another name
     for owner, issue in unread(db).items() if gone else ():  # or as a copy that was made of it before

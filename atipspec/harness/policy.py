@@ -11,6 +11,7 @@ from ..errors import AtipSpecError
 from ..trust import canonical, digest
 from . import access
 from .effects import SECRET_FILE
+from .modules import gone
 from .store import UNKNOWN, Told, conflicts, get, unread
 from .workspace import RANKS, Workspace, local, require, strings
 
@@ -338,10 +339,10 @@ def assessment(db, ws: Workspace, task: dict, start=None, *, final=False, future
         for row in db.execute(
             """SELECT DISTINCT e.source,n.kind FROM edges e
             LEFT JOIN nodes n ON n.id=e.source
-            WHERE (e.target=? OR e.target IN (SELECT id FROM nodes WHERE owner=?))
+            WHERE (e.target IN (?,?) OR e.target IN (SELECT id FROM nodes WHERE owner=?))
               AND e.owner!=? AND e.type!='contains' AND e.provenance!='criterion' AND (n.state IS NULL OR n.state IN ('current','observed'))
             ORDER BY e.source LIMIT 101""",
-            (ref, ref, ref),
+            (ref, gone(ref), ref, ref),  # one that was deleted is still what others import
         ):
             affected.add(row[0])
             if row["kind"] == "contract":

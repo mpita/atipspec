@@ -112,7 +112,7 @@ class WhenItIsReadAgain(Reading):
         self.assertEqual(of([("__init__.py", __version__, "99.0.0"), ("harness/render.py", "left to verify", "to do"),
                              ("harness/approvals.py", "Do you allow it?", "May it?"), ("harness/index.py", '"""Incremental,', '"""New,'),
                              ("harness/extract.py", '"""Static extraction only.', '"""Only static.')]), now)
-        self.assertNotEqual(of([("harness/extract.py", '".mjs", ', "")]), now)
+        self.assertNotEqual(of([("harness/graph.py", '".mjs", ', "")]), now)
 
     def test_what_says_the_index_is_worked_out_again_by_another_version(self):
         with patch.object(index, "__version__", "99.0"), patch.object(index, "diagnostics", return_value=["something new"]):

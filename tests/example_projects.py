@@ -59,10 +59,10 @@ def pairs(said):
 
 
 def measure(name):
-    """{all, stored: {found, wrong}, asked: {found, wrong}} on a copy, with the AtipSpec that runs this. ``stored`` are the links that
-    the index has. ``asked`` is who imports each file for `search` and `impact`, that tie by its name what reached no file; the lines
-    that only have the same word, which `impact` gives too, are not in it. ``wrong``: (file, one that it does not import)."""
-    from atipspec.harness.graph import _Map
+    """{all, stored: {found, wrong}, asked: {found, wrong}, libraries: {name: the files that import it}, unknown: {(file, line): the
+    files that it could be}} on a copy, with the AtipSpec that runs this. ``stored`` are the links that the index has. ``asked`` is who imports each file when `impact` is asked; the lines that only have the same word, which it gives
+    too and marks as found by name, are not in it. ``wrong``: (file, one that it does not import)."""
+    from atipspec.harness.graph import impact
     from atipspec.harness.service import execute
     from atipspec.harness.store import connect
     from atipspec.harness.workspace import Workspace
@@ -76,11 +76,18 @@ def measure(name):
             files = {row["id"]: row["path"] for row in db.execute("SELECT id,path FROM files")}
             stored = {(files[row["owner"]], files[row["target"]]) for row in db.execute("SELECT owner,target FROM edges WHERE type='imports'")
                       if row["target"] in files}
-            graph = _Map(db, ws, False)
-            asked = {(files[user], path) for file, path in files.items() for user in graph.importers(file)}
+            asked = {(user["path"], path) for file, path in files.items() for user in impact(db, ws, file)["users"]
+                     if user["how"] == "imports" and user["by"] == "link"}
+            libraries, unknown = {}, {}
+            for owner, target, origin, kind in db.execute("SELECT owner,target,provenance,type FROM edges WHERE type IN ('imports','could-import')"):
+                if target.startswith("external:"):
+                    libraries.setdefault(target.split(":", 2)[2], set()).add(files[owner])
+                elif target not in files or kind == "could-import":
+                    could = unknown.setdefault((files[owner], int(origin.rpartition(":")[2])), set())
+                    could.update([files[target]] if target in files else ())
     real = pairs(truth(name))
     return {"all": len(real), **{what: {"found": len(real & links), "wrong": sorted(links - real)}
-                                 for what, links in (("stored", stored), ("asked", asked))}}
+                                 for what, links in (("stored", stored), ("asked", asked))}, "libraries": libraries, "unknown": unknown}
 
 
 def figures(name, now):

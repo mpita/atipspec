@@ -371,7 +371,7 @@ def query(root, path, params):
                               FROM nodes WHERE id=?""",
                 (key,),
             ).fetchone()
-            focus = dict(row) if row else None
+            focus = dict(row) if row else next((node for node in result["nodes"] if node["id"] == key and node["kind"] == "library"), None)
             mark_drafts(db, ws, [*result["nodes"], *([focus] if focus else [])])
             result["focus"] = safe_metrics(focus) if focus else None
             return result

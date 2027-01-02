@@ -569,7 +569,7 @@ async function focusNode(id, push = true) {
 }
 // How sure each link is comes from the server, and each kind has its line.
 const EVIDENCE = [["confirmed", "Solid: confirmed. Somebody declared it, or it was read as such in the project."],
-  ["inferred", "Dashed: inferred by a name or a pattern, with its confidence."], ["unknown", "Dotted: unknown. The index does not have one of its ends."]];
+  ["inferred", "Dashed: inferred by a name or a pattern, with its confidence."], ["external", "Long dashes: a library, that is not in the project."], ["unknown", "Dotted: unknown. The index does not have one of its ends, or it is one of the files that an import could name."]];
 function linkLegend() {
   return el("ul", { class: "links" }, EVIDENCE.map(([kind, text]) => el("li", {},
     svg("svg", { width: 28, height: 8, "aria-hidden": "true" }, svg("line", { class: `edge ${kind}`, x1: 0, y1: 4, x2: 28, y2: 4 })), text)));
