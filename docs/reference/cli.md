@@ -523,11 +523,11 @@ imports mean something else are read again.
 
 | What it is | How it is stored | What is followed |
 |---|---|---|
-| A file of the project | `file:REPOSITORY:PATH` | In Python, the package of who imports first, and then the only folder that has it: the root, those above, those of a package with `__init__.py`, and those that `pyproject.toml` declares (`pythonpath` of pytest, `package-dir` and `packages.find.where` of setuptools). In JavaScript and TypeScript, the relative path with its extensions and `index`, `paths`, `baseUrl` and `extends` of the nearest `tsconfig.json` or `jsconfig.json`, and what each `package.json` of the repository exports, from `dist/` to its source. Also `import()`, `require()` and `import_module()` with a fixed text, and the script of `.vue`, `.svelte` and `.astro`. Then the other repositories of the workspace |
+| A file of the project | `file:REPOSITORY:PATH` | In Python, first the folder where the package of who imports starts; then those that the nearest `pyproject.toml` declares (`pythonpath` of pytest, `package-dir` and `packages.find.where` of setuptools); then those above, the nearest first; and then the only package with `__init__.py` that has that name. In JavaScript and TypeScript, the relative path with its extensions and `index`, `paths`, `baseUrl` and `extends` of the nearest `tsconfig.json` or `jsconfig.json`, and what each `package.json` of the repository exports, from `dist/` to its source. With no `paths`, `@/` and `~/` are `src/` or the folder of `package.json`, if only one of them has the file. Also `import()`, `require()` and `import_module()` with a fixed text, and the script of `.vue`, `.svelte` and `.astro`. Then the other repositories of the workspace |
 | A library | `external:py:NAME`, `external:js:NAME` | No file has that name, or `pyproject.toml`, a `requirements.txt` or a `package.json` asks for it |
 | Not known | `unresolved:REPOSITORY:PATH` | The file is not in the index, there are two that it could be, or part of the name is put together while it runs. Those that it could be are linked as `could-import`, with the evidence `unknown`, and they count for the risk |
 
-Not followed: names that only the settings of a build tool give (Vite, webpack), `imports` of `package.json`,
+Not followed: other names that only the settings of a build tool give (Vite, webpack), `imports` of `package.json`,
 settings that a library has (`extends` of a package), folders added with `sys.path` or `PYTHONPATH`,
 `import.meta.glob`, `require.resolve`, and a relative path that leaves its repository. When another file ends like
 the path that is written, it is given as one that it could be.

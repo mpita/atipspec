@@ -10,6 +10,7 @@ import json
 import re
 import sys
 import tomllib
+from contextlib import suppress
 from functools import cache, cached_property
 from pathlib import Path
 from posixpath import dirname, join, normpath, splitext
@@ -137,9 +138,13 @@ class Files:
     def _said(self, name):
         try:
             text = read_regular(Path(self.files[name])).decode("utf-8-sig")
-            for _ in range(0 if name.endswith(".toml") else 2):  # a comma can be before a comment
+            if name.endswith(".toml"):
+                return tomllib.loads(text)
+            with suppress(ValueError):
+                return _dict(json.loads(text))
+            for _ in range(2):  # a comma can be before a comment
                 text = LOOSE.sub(lambda found: found[1] or "", text)
-            return _dict((tomllib if name.endswith(".toml") else json).loads(text))
+            return _dict(json.loads(text))
         except (AtipSpecError, OSError, ValueError, RecursionError):
             return {}
 

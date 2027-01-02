@@ -545,11 +545,11 @@ imports passam a significar outra coisa.
 
 | O que é | Como é guardado | O que é seguido |
 |---|---|---|
-| Um arquivo do projeto | `file:REPOSITÓRIO:CAMINHO` | Em Python, primeiro o pacote de quem importa, e depois a única pasta que o tem: a raiz, as de cima, as de um pacote com `__init__.py` e as que o `pyproject.toml` declara (`pythonpath` do pytest, `package-dir` e `packages.find.where` do setuptools). Em JavaScript e TypeScript, o caminho relativo com as suas extensões e `index`, `paths`, `baseUrl` e `extends` do `tsconfig.json` ou `jsconfig.json` mais próximo, e o que cada `package.json` do repositório exporta, de `dist/` à sua fonte. Também `import()`, `require()` e `import_module()` com um texto fixo, e o script de `.vue`, `.svelte` e `.astro`. Depois, os outros repositórios do workspace |
+| Um arquivo do projeto | `file:REPOSITÓRIO:CAMINHO` | Em Python, primeiro a pasta onde começa o pacote de quem importa; depois as que o `pyproject.toml` mais próximo declara (`pythonpath` do pytest, `package-dir` e `packages.find.where` do setuptools); depois as de cima, a mais próxima primeiro; e por fim o único pacote com `__init__.py` que tem esse nome. Em JavaScript e TypeScript, o caminho relativo com as suas extensões e `index`, `paths`, `baseUrl` e `extends` do `tsconfig.json` ou `jsconfig.json` mais próximo, e o que cada `package.json` do repositório exporta, de `dist/` à sua fonte. Sem `paths`, `@/` e `~/` são `src/` ou a pasta do `package.json`, se só uma delas tem o arquivo. Também `import()`, `require()` e `import_module()` com um texto fixo, e o script de `.vue`, `.svelte` e `.astro`. Depois, os outros repositórios do workspace |
 | Uma biblioteca | `external:py:NOME`, `external:js:NOME` | Nenhum arquivo tem esse nome, ou é pedida pelo `pyproject.toml`, por um `requirements.txt` ou por um `package.json` |
 | Não se sabe | `unresolved:REPOSITÓRIO:CAMINHO` | O arquivo não está no índice, há dois que poderiam ser, ou parte do nome é composta enquanto roda. Os que poderia ser são ligados como `could-import`, com a evidência `unknown`, e contam para o risco |
 
-Não são seguidos: os nomes que só os ajustes de uma ferramenta de build dão (Vite, webpack), `imports` do
+Não são seguidos: outros nomes que só os ajustes de uma ferramenta de build dão (Vite, webpack), `imports` do
 `package.json`, os ajustes que uma biblioteca tem (`extends` de um pacote), as pastas acrescentadas com `sys.path` ou
 `PYTHONPATH`, `import.meta.glob`, `require.resolve`, nem um caminho relativo que sai do seu repositório. Quando outro arquivo
 termina como o caminho escrito, ele é dado como um dos que poderia ser.
