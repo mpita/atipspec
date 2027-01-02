@@ -10,6 +10,7 @@ from fnmatch import fnmatchcase
 from ..errors import AtipSpecError
 from ..trust import canonical, digest
 from . import access
+from .drafts import is_page
 from .effects import SECRET_FILE
 from .modules import gone, unsure
 from .store import UNKNOWN, Told, conflicts, get, unread
@@ -207,7 +208,7 @@ def guarded(db, ws, files, start=None, future=None):
     if not files or not before(db, ws):
         return found
     for ref in dict.fromkeys(map(lambda ref: as_indexed(db, ref), files)):
-        if re.search(r":\.atipspec/(?:specs|drafts|tmp)/", ref):
+        if re.search(r":\.atipspec/(?:specs|drafts|tmp)/", ref) or is_page(ws, ref):
             continue  # a page is accepted by itself
         try:
             risk = assessment(db, ws, {"goal": "edit", "action": "edit", "files": [ref], "factors": []}, start, future=future)

@@ -22,10 +22,11 @@ from .graph import Graph
 from .memory import contract_issues, signatures
 from .modules import SETTINGS, Modules
 from .store import UNKNOWN, Busy, Told, clean_text, emit, get, put, transaction, unread
-from .drafts import held as drafts_of
+from .drafts import DECISIONS, DRAFTS, agreed, held as drafts_of
 from .workspace import LANGUAGES, SKIP, TECH, Workspace, decode, file_stamp, local, relative, require
 
 MAX_PARSE = 1_000_000
+DRAFTED = f"/{DRAFTS[DECISIONS]}/"
 GONE, CLOSED = os.stat_result((0,) * 10), os.stat_result((S_IFREG, *(0,) * 9))  # removed, or in a closed folder
 AT_ONCE = 1000  # files: with more, a whole reading is done in turns, and between two of them other sessions work
 TURN = 1.0  # seconds
@@ -282,6 +283,18 @@ def _enter(graph, ws, owner, revision, raw, closed=None, new=False):
         _place(graph, owner, repo, path, revision, access.profile(name, raw))
         graph.words(owner, name, raw)
         return closed or extract(graph, ws, owner, path, raw, revision)
+
+
+def _decided(graph, ws, owner, source, revision, raw, closed, new=False):
+    """The same, of what was decided. What a draft says of its own state is not in force yet: whoever reads it asks what is."""
+    issue = _enter(graph, ws, owner, revision, raw, closed, new)
+    if DRAFTED in Path(source).as_posix():
+        graph.db.execute("UPDATE nodes SET state='observed' WHERE owner=? AND kind='decision'", (owner,))
+        with suppress(OSError, ValueError, AtipSpecError):
+            if graph.fts and (said := agreed(ws, owner)):  # it is found by the words of what is in force too
+                graph.db.execute("UPDATE search SET body=body||char(10)||? WHERE rowid IN (SELECT rowid FROM nodes WHERE owner=? AND kind='decision')",
+                                 (said.decode("utf-8", "replace"), owner))
+    return issue
 
 
 def _place(graph, owner, repo, path, revision, profile=None):
@@ -655,6 +668,8 @@ def _refresh(db, ws, rebuild, asked, done):
             path = Path(name)
             sha, raw, closed, stamp = _content(Path(source), stat)
             if old and old["sha"] == sha:
+                if name.startswith(DECISIONS):  # the same text may be in force now, and a draft before
+                    _decided(graph, ws, owner, source, sha, raw, closed)
                 rehashed += not closed  # read again for nothing: the file was touched, not changed
                 db.execute("UPDATE files SET stamp=?,revision=? WHERE id=?", (stamp, info["revision"], owner))
                 continue
@@ -666,7 +681,8 @@ def _refresh(db, ws, rebuild, asked, done):
                 added[owner] = sha
             if memory := name.startswith(".atipspec/memory/"):
                 db.execute("SAVEPOINT memory")
-            issue = _enter(graph, ws, owner, sha, raw, closed, not old)
+            issue = (_decided(graph, ws, owner, source, sha, raw, closed, not old) if name.startswith(DECISIONS) else
+                     _enter(graph, ws, owner, sha, raw, closed, not old))
             if memory and issue:  # until it can be read again, the rules that it gave last hold
                 db.execute("ROLLBACK TO memory")
                 if old and asked and "Git conflict" not in issue:  # it is told, and the index stays as it was

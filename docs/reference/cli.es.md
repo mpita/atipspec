@@ -459,8 +459,9 @@ acordó, lo que cambió y el siguiente paso.
 Con cada petición, también con trabajo abierto, el hook añade hasta 8 cosas registradas que comparten palabras con toda ella:
 decisiones, reglas, contratos y especificaciones que la sesión no ha recibido. Se encuentran por sus palabras y no por su significado:
 alguna puede tratar de otra cosa, y puede faltar lo que está escrito en un idioma distinto al de la petición. Un borrador se da como lo
-que es, «Nobody accepted it». La especificación aceptada va a su lado cuando la petición también trata de ella. De una página de `.atipspec/decisions/` se dice que no consta el sí de
-una persona, salvo que se aceptara con el [contrato](../flow/contract.md) de la entrega guiada y siga como entonces. Lo que un hook
+que es, «Nobody accepted it». La especificación aceptada va a su lado cuando la petición también trata de ella. Lo mismo vale para [lo que se decidió](artifacts.md#decisions). De una página de
+`.atipspec/decisions/` se dice que no consta el sí de una persona, salvo que alguien aceptara ese texto en esta máquina o, con entrega guiada, se aceptara con el
+[contrato](../flow/contract.md) y siga como entonces. Lo que un hook
 añade a la conversación se corta en 9900 caracteres en Claude Code y en 9900 bytes en Codex, porque ellos cortan los textos más largos.
 
 Un prompt es un turno de la tarea de la sesión, no una tarea nueva. El mismo ID de turno con el
@@ -658,6 +659,8 @@ orden nunca registra nada por sí misma cuando la ejecuta un agente, y se denieg
 no enseña sus diálogos a una persona. Cualquier otra respuesta necesita tu terminal. También ahí, si una especificación no es la
 que se preguntó, no se aprueba nada: la pregunta se retira y se hace otra vez cuando el trabajo sigue.
 
+Lo que solo se [propone decidir](artifacts.md#decisions) se pregunta igual, con «Do you agree that this is decided?» en tu idioma. Cuando es todo lo que hizo la tarea, el sí la termina.
+
 `--no-tdd` pregunta si esa tarea sigue sin pruebas que fallen primero; cada criterio necesita igualmente una que
 pase. Si su especificación aún no está acordada, la misma pregunta dice las dos cosas. La respuesta no permite nada más.
 
@@ -809,7 +812,8 @@ archivo reutilizado y no se acepta como vigente. Los informes superados dejan la
 
 Cuando la tarea cambió los criterios de una especificación, `finish` exige además que una persona los haya acordado,
 que la [prueba de cada uno](artifacts.md#specscapabilitymd) se haya visto fallar y pase ahora, y las revisiones.
-`Specs` nombra las especificaciones que este cambio dejó atrás y las que están a medias, con cómo seguir cada una, o que
+Lo que la tarea [propuso decidir](artifacts.md#decisions) por primera vez no detiene nada: la tarea termina, `Proposed` dice cómo se pregunta, y espera en una tarea propia
+(`proposed` en `--json`). Si ya se te preguntó y no contestaste, lo dice y nadie insiste. `Specs` nombra las especificaciones que este cambio dejó atrás y las que están a medias, con cómo seguir cada una, o que
 alguien borró sin acordarlo: es un aviso. Con varios repositorios dice de cuál es, y `(+N more)` cuando no caben todas. Las órdenes que un contrato exige con
 `require-command` no se ejecutan aquí: una persona confirma que pasaron.
 

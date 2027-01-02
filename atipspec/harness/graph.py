@@ -808,6 +808,15 @@ def mark_drafts(db, ws, nodes):
                 node["state"] = "proposed"
 
 
+def _in_force(ws, hits):
+    """What is decided goes before what is proposed of it, each one as what it is: the index has the draft in the place of its page."""
+    drafted = waiting(ws)
+    for hit in hits:
+        if hit["owner"] in drafted and hit["kind"] == "decision" and (said := accepted(ws, hit["owner"])) is not None:
+            yield {**hit, "state": "observed", "title": hit["id"].rpartition(":")[2], "excerpt": said[:400]}
+        yield hit
+
+
 def find(db, ws, query, *, limit=15, history=False):
     """search(), with the definitions of exactly that name first, each with who uses it, and every hit with its place."""
     others = search(db, query, limit=limit, history=history)
@@ -817,6 +826,7 @@ def find(db, ws, query, *, limit=15, history=False):
     hits = [*exact, *(hit for hit in others if hit["id"] not in named)][:limit]
     m = _Map(db, ws, history) if exact else None
     mark_drafts(db, ws, hits)
+    hits = [*_in_force(ws, hits)][:limit]
     for hit in hits:
         hit.update(_place(db, ws, hit["id"]))
         if hit["id"] in named:

@@ -767,10 +767,10 @@ def ask_with(task):
     another one: that task keeps how much of its ID the next has to say. Where a person decides in the chat, how it is asked there."""
     if task.get("chat") and not task.get("ask_with"):
         from . import chat
-        from .specs import pending
+        from .specs import asks_for, pending
 
         question = task.get("approval") or {}
-        waits = chat.kind(question) if question.get("status") == "pending" else ("beside" if task.get("beside") else "spec") if pending(task) else None
+        waits = chat.kind(question) if question.get("status") == "pending" else ("beside" if task.get("beside") else asks_for(task)) if pending(task) else None
         if waits:
             return f"in the chat, ending with: {chat.asks(waits, task['chat'])}"
     return task.get("ask_with") or f"atipspec approve {task['id'][:task.get('_spelled') or 12]}"

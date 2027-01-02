@@ -371,6 +371,39 @@ proposta o inclui no hash.
 como era; `sources` em `spec.md` os lista e `## Import review notes` diz o
 que verificar antes de aprovar.
 
+## `decisions/<name>.md` { #decisions }
+
+O que foi decidido no trabalho diário, sem entrega guiada: um arquivo para cada coisa, `.atipspec/decisions/NAME.md`, sem pastas dentro.
+
+```markdown
+---
+affects: [app/store.py]
+---
+# Prices are kept without VAT
+
+Why: each country has its own.
+```
+
+O título diz o que se decide. O resto é texto livre, e todo ele faz parte do que você aceita. Você lê cada parágrafo e cada item de uma lista como uma
+linha, com o que diz o que é: o título sob o qual está, a linha terminada em `:` logo antes, o item dentro do qual está e, em uma lista de opções, se é
+a escolhida (`[x]`). Um parágrafo longo é lido por frases. A página tal como é, colada no chat, também conta como lida. O que fica entre os dois `---` é uma pista para quem o procura, e ninguém pergunta por isso, exceto
+`status: retired`, `superseded` ou `rejected`, que o deixa sem vigência.
+
+É proposto em `.atipspec/drafts/decisions/NAME.md`, fora do Git, e o seu sim o salva. É o mesmo caminho que o de uma especificação, e as duas podem ter o
+mesmo nome. A pergunta é “Deixamos isto decidido assim?” ou, quando na mesma proposta há uma especificação, a da especificação: um só sim
+vale para as duas. Cada sim é para o que aquela sessão propôs e você leu na mensagem que responde: uma que não diz nada do que espera não decide nada.
+
+- O que se decide pela primeira vez não detém nada: o trabalho continua e você é perguntado no final. Se você não responder, espera como proposto e é
+  perguntado com a próxima proposta daquela sessão. Quando você precisa aceitar como o trabalho termina, vai nessa mesma pergunta. Sozinho, termina com o seu sim, sem testes nem revisão.
+- Mudar o que foi decidido, ou retirá-lo, é proposto do mesmo modo: você lê o que se decide agora e o que estava decidido até então, e nenhum código é escrito antes do seu sim. Se enquanto isso você escreve sobre outra coisa, é perguntado uma vez se vai à parte. Com um não, o que foi decidido fica. Apagar o arquivo é propô-lo: o arquivo volta a estar ali, o rascunho diz `status: retired` e, com o seu sim, fica como o que um dia foi decidido.
+- Depois do seu sim, o que restar do que você pediu continua no mesmo trabalho. Se você escreve “não, deixa” antes que essa resposta termine, a página volta a dizer o que dizia.
+- O que o assistente escreve em `.atipspec/decisions/` passa para o rascunho, e a página volta a dizer o que você tinha aceitado. O que você escreve ali à mão fica, e o que o Git traz ou leva também: um branch, um commit anterior, um revert ou um stash. Você não é perguntado por isso.
+- Conta o seu último sim a cada página. De qualquer outro texto que ela tenha, também um que você aceitou antes, os assistentes são avisados de que não consta nenhum sim, ou de que depois houve outro.
+- Uma página que não cabe no chat (6.000 caracteres) não pode ser aceita: nela fica o que se decide e por quê, e o resto vai em um documento que ela cite. Nem uma que diga no próprio texto que só está proposta.
+- Enquanto espera, os assistentes são avisados de que está proposto e de que ninguém o aceitou, com o que está vigente ao lado.
+
+Um projeto com entrega guiada (tem `.atipspec/config.yaml`) mantém o seu formato e a aceitação do contrato:
+
 ## `decisions/DEC-nnn-<slug>.md`
 
 ```markdown

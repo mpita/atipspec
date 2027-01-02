@@ -362,6 +362,39 @@ hashes it.
 `sources` in `spec.md` lists them and `## Import review notes` says what to
 check before approving.
 
+## `decisions/<name>.md` { #decisions }
+
+What was decided in the daily work, without guided delivery: one file for each thing, `.atipspec/decisions/NAME.md`, with no folder inside.
+
+```markdown
+---
+affects: [app/store.py]
+---
+# Prices are kept without VAT
+
+Why: each country has its own.
+```
+
+The title says what is decided. The rest is free text, and all of it is part of what you accept. You read each paragraph and each item of a list as a
+line, with what says what it is: the title that it is under, the line that ends in `:` just before it, the item that it is inside and, in a list of options, whether it is
+the chosen one (`[x]`). A long paragraph is read by its sentences. The page as it is, pasted in the chat, counts as read too. What is between the two `---` is a hint for who looks for it, and nobody is asked about it, but for
+`status: retired`, `superseded` or `rejected`, which takes it out of force.
+
+It is proposed in `.atipspec/drafts/decisions/NAME.md`, out of Git, and your yes saves it. It is the same way as that of a specification, and the two can have
+the same name. The question is “Do we leave this decided?” or, when there is a specification in the same proposal, the one of the specification: one yes
+takes both. Each yes is for what that session proposed and you read in the message that you answer: one that says nothing of what waits decides nothing.
+
+- Something that is decided for the first time holds nothing back: the work goes on, and you are asked at its end. If you do not answer, it waits as
+  proposed and it is asked with the next proposal of that session. When you have to accept how the work ends, it is in that same question. Alone, it ends with your yes, with no test nor review.
+- To change what was decided, or to take it out, is proposed the same way: you read what is decided now and what was until then, and no code is written before your yes. If you write about something else meanwhile, you are asked once whether that is apart. With a no, what was decided stays. To delete its file is to propose it: the file is there again, its draft says `status: retired` and, with your yes, it stays as what was decided once.
+- After your yes, what is left of what you asked goes on in the same work. If you write “no, leave it” before that response ends, the page says again what it said.
+- What the assistant writes in `.atipspec/decisions/` goes to the draft, and the page says again what you had accepted. What you write there by hand stays, and so does what Git brings or takes away: a branch, an older commit, a revert or a stash. You are not asked about it.
+- What counts is your last yes to each page. Of any other text in it, also one that you accepted before, the assistants are told that no yes is on record, or that another one came after.
+- A page that does not fit in the chat (6,000 characters) cannot be accepted: it keeps what is decided and why, and the rest goes in a document that it names. Nor can one that says in its own text that it is only proposed.
+- While it waits, the assistants are told that it is proposed and that nobody accepted it, with what is in force beside it.
+
+A project that follows guided delivery (it has `.atipspec/config.yaml`) keeps its own form and the acceptance of the contract:
+
 ## `decisions/DEC-nnn-<slug>.md`
 
 ```markdown

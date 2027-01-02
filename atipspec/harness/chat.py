@@ -19,12 +19,14 @@ import unicodedata
 from contextlib import suppress
 
 LANGUAGES = ("en", "es", "pt")
+DECISIONS = ".atipspec/decisions/"  # where what was decided is: see drafts
 # The question of each decision, word for word: a yes answers this one, and no other that was in the same message.
 QUESTIONS = {
     "spec": {"en": "Do we go with this specification?", "es": "¿Damos por buena esta especificación?", "pt": "Aprovamos esta especificação?"},
     "spec without": {"en": "Do we go with this specification, and without tests that fail first?",
                      "es": "¿Damos por buena esta especificación, y seguimos sin pruebas que fallen primero?",
                      "pt": "Aprovamos esta especificação, e continuamos sem testes que falhem primeiro?"},
+    "decision": {"en": "Do we leave this decided?", "es": "¿Lo dejamos decidido así?", "pt": "Deixamos isto decidido assim?"},
     "risk": {"en": "Do you authorize this change?", "es": "¿Autorizas este cambio?", "pt": "Você autoriza esta mudança?"},
     "without": {"en": "Do we go on without tests that fail first?", "es": "¿Seguimos sin pruebas que fallen primero?",
                 "pt": "Continuamos sem testes que falhem primeiro?"},
@@ -36,6 +38,7 @@ QUESTIONS = {
                "pt": "Isto é à parte do que não está terminado?"},
     "action": {"en": "Do you allow this action?", "es": "¿Permites esta acción?", "pt": "Você permite esta ação?"},
 }
+PAGES = ("spec", "spec without", "decision")  # those that are about a page: what the product does, and what was decided
 # What a person allows by writing in the chat, where the client asks nobody itself and their terminal was the only other place:
 # to push their work to a remote and a branch that the line names, and to delete files that are each named. Not a push that
 # deletes or rewrites what is there, nor a merge, nor a line that deletes what it does not name, nor any other action: those are
@@ -183,6 +186,8 @@ def kind(question):
     if question.get("spec"):
         if any(mark.startswith("apart ") for mark in question["spec"].values()):
             return "beside"
+        if all(ref.split(":", 2)[2].startswith(DECISIONS) for ref in question["spec"]):  # with a specification, it is a part of what they accept with it
+            return "decision"
         return "spec without" if question.get("no_tdd") else "spec"
     return "without" if question.get("no_tdd") else None
 
@@ -199,14 +204,27 @@ def gone(text, lang, how="gone"):
     return GONE[how][lang if lang in LANGUAGES else "en"].format(text)
 
 
+DECIDES = {"new": {"en": "Decision: {}", "es": "Decisión: {}", "pt": "Decisão: {}"},
+           "was": {"en": "Until now it was decided: {}", "es": "Hasta ahora estaba decidido: {}", "pt": "Até agora estava decidido: {}"},
+           "out": {"en": "No longer decided: {}", "es": "Deja de estar decidido: {}", "pt": "Deixa de estar decidido: {}"},
+           "gone": {"en": "It no longer says: {}", "es": "Deja de decir: {}", "pt": "Deixa de dizer: {}"}}
+
+
+def decides(how, text, lang):
+    """A line of a decision, said as what it is. ``how``: "new" what is decided, "was" what was until now, "out" what is decided no longer, and
+    "gone" something that it said."""
+    return DECIDES[how][lang if lang in LANGUAGES else "en"].format(text)
+
+
 OUTSIDE = {"en": "Out of scope: {}", "es": "Queda fuera: {}", "pt": "Fica de fora: {}"}
 
 
-def told(lines, outside, lang):
+def told(lines, outside, lang, decided=()):
     """What a person has to read, as the assistant is given it: what a specification leaves out says so, or it reads as one more thing that will
-    be done. It is only how it is given: each assistant says it in its way, and their yes is to the same lines."""
+    be done, and what is ``decided`` says that it is. It is only how it is given: each assistant says it in its way, and their yes is to the same lines."""
     said = tuple(its.format("") for its in OUTSIDE.values())
-    return [OUTSIDE[lang if lang in LANGUAGES else "en"].format(line) if line in (outside or ()) and not line.startswith(said) else line for line in lines]
+    return [OUTSIDE[lang if lang in LANGUAGES else "en"].format(line) if line in (outside or ()) and not line.startswith(said) else
+            decides("new", line, lang) if line in (decided or ()) else line for line in lines]
 
 
 NO_TEST = {"en": "no test", "es": "sin prueba", "pt": "sem teste"}
@@ -269,12 +287,12 @@ HIDDEN = tuple((re.compile(pattern), there) for pattern, there in (
     (r"(?m)^[ \t>*+-]*(?:\d+[.)][ \t]+)?\[[^\]]+\]:.*(?:\n[ \t>]*[\"'(].*)?$", " "), (_TAG, " ")))
 
 
-def _seen(text):
+def _seen(text, *, marked=False):
     """What a person reads of a message: what is code is there as it is. A few words of code are part of their line, and a block
-    of it has its own lines."""
+    of it has its own lines. ``marked``: with what says where each block begins and ends."""
     out, at = [], 0
     for match in CODE.finditer(text):
-        out += [_plain(text[at:match.start()]), f"\n{match[2]}\n" if match[2] is not None else match[4]]
+        out += [_plain(text[at:match.start()]), f"\n{match[0 if marked else 2]}\n" if match[2] is not None else match[4]]
         at = match.end()
     return "".join([*out, _plain(text[at:])])
 
@@ -327,9 +345,16 @@ def ours(args):
 
 def lacks(message, must):
     """What a person had to be shown and is not in the message, as it is written."""
-    said = f" {_flat(_seen(str(message or '')))} "
-    # Its words, and not the end of another one. A `>` that begins it is part of what it says, as in a list, and not the mark of a quote.
-    return [text for text in must if f" {_flat(f'- {text}' if text.lstrip().startswith('>') else text)} " not in said]
+    def left(said, must):
+        # Its words, and not the end of another one. A `>` that begins it is part of what it says, as in a list, and not the mark of a quote.
+        return [text for text in must if f" {_flat(f'- {text}' if text.lstrip().startswith('>') else text)} " not in f" {said} "]
+
+    if not (lines := left(_flat(_seen(str(message or ""))), must)):
+        return []
+    from .decisions import each
+
+    # Said as a page says it: each thing by itself, below the title or the line that introduces them all.
+    return left(" ".join(map(_flat, each(re.sub(r"(?m)^[ \t]*>[ \t]?", "", _seen(str(message), marked=True))))), lines)
 
 
 LONGEST_MESSAGE = 20_000  # of its end

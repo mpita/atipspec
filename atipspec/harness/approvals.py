@@ -133,13 +133,15 @@ def brief(task, risk, files, reason, command=None):
     decided goes first, and what says nothing is left out."""
     files = tracking.delicate(files, risk)
     current = [r["id"] for r in task.get("references") or [] if r.get("kind") in ("decision", "contract", "policy",
-                                                                                  "constraint")]
+                                                                                  "constraint") and not r["id"].startswith("draft:")]
     current += [c for c in task.get("contracts") or [] if c not in current]
     key, level = task["id"], risk["level"]
     why = [*(risk.get("because") or []), *(risk.get("review") or [])]
     beside = risk.get("beside")
     # One line, of the least that it covers: two would contradict each other.
+    decides = chat.kind(risk) == "decision"
     covers = ("ending this task as it is now. A push, a merge or any other action is asked on its own" if "accepts" in risk else
+              "that it is decided. It lets nothing be done" if decides else
               "what the specification asks for. An action of HIGH or CRITICAL risk is asked on its own" if risk.get("spec") and not beside else
               "this whole task, except what needs its own decision" if risk.get("whole") else "")
     proposed = f"Proposed: {_proposed(risk['action'], files, command, key)}"
@@ -216,9 +218,10 @@ def question(approval):
 # ``untested``: why it ends without tests, which holds while the content that it accepts is the same.
 # ``seen``: what no test proves, as it was. ``own``: the person says that they looked themselves; without it they only accept it.
 # ``how``: how the assistant said that it checked each one. ``looks``: who looks at what no test proves, as they were told.
+# ``also``: what is decided with it, when that was waiting too: the texts, and the lines that they read.
 # ``words``: what they wrote. ``shown``: when they were shown it. ``removes``: the tests that go with what they no longer ask for.
 KEPT = ("whole", "content", "accepts", "spec", "no_tdd", "seen", "own", "how", "unreviewed", "unrun", "snapshot", "revisions", "untested",
-        "looks", "words", "shown", "authorizes", "verified", "factors", "held", "removes")
+        "looks", "words", "shown", "authorizes", "verified", "factors", "held", "removes", "also")
 
 
 def request(task, *, action, level, files, reason, via="cli", call=None, review=(), risk=None, command=None):
@@ -240,7 +243,7 @@ def request(task, *, action, level, files, reason, via="cli", call=None, review=
         "question": asked,
         **({"command": command, "only": call} if command else {}),
         **{k: v for k in KEPT if (v := (risk or {}).get(k)) or v == {}},
-        **{k: risk[k] for k in ("must", "outside") if (risk or {}).get(k)},
+        **{k: risk[k] for k in ("must", "outside", "decided") if (risk or {}).get(k)},
         "via": via,
         "call": call,
         "requested": timestamp(),
@@ -252,7 +255,7 @@ def request(task, *, action, level, files, reason, via="cli", call=None, review=
 
 def must_tell(task):
     """The same as `must_show`, as the assistant is given it."""
-    return chat.told(must_show(task), task["approval"].get("outside"), task.get("chat") or task.get("speaks"))
+    return chat.told(must_show(task), task["approval"].get("outside"), task.get("chat") or task.get("speaks"), task["approval"].get("decided"))
 
 
 def must_show(task):
@@ -275,7 +278,7 @@ def must_show(task):
     ends = [say.say(DECIDES, task.get("chat") or task.get("speaks"))] if "accepts" in asks and asks.get("level") in RANKS[2:] and not asks.get("untested") and not asks.get("own") else []
     return [*ends, *facts, *(name for name in named if not any(name in fact for fact in facts)),
             *(text for ref, its in (asks.get("seen") or {}).items() for ac in its
-              if (text := agreed.get(ref, {}).get("criteria", {}).get(ac, {}).get("text")))]
+              if (text := agreed.get(ref, {}).get("criteria", {}).get(ac, {}).get("text"))), *(asks.get("also") or {}).get("must", ())]
 
 
 def says(asks, lang):
@@ -318,6 +321,12 @@ def let_run(db, ws, task, extra):
 def program(db, task, call):
     """The permission by which this call, that did not say what it writes, just ran."""
     return next((dict(row) for row in granted(db, task["id"]) if (body := json.loads(row["body"] or "{}")).get("only") == call and "unsaid" in (body.get("factors") or ())), None)
+
+
+def let(db, task, call):
+    """Whether a person let this very line run, in the window of the client or from their terminal, having read which one it is."""
+    return bool(task and call) and (any(asked and (asked.get("call"), asked.get("via")) == (call, "client-prompt") for asked in (task.get("approval"), *(task.get("_asked") or ())))
+                                    or any(json.loads(row["body"] or "{}").get("only") == call for row in granted(db, task["id"])))
 
 
 def deleting(db, task, files, after):
@@ -535,13 +544,14 @@ def ask_spec(task, asked, via="client-prompt"):
 def stale(db, ws, task):
     """Whether what a person was asked to accept at the end of the work is not what there is now, with the files that changed since."""
     from .coordinator import unrelated_changes
+    from .deciding import apart
 
     wants = (pending(task) or {}).get("accepts")
     if wants is None:
         return False
     current = tracking.footprint(db)
     now = set(tracking.difference(records.started(ws, task, db)["before"], current))
-    new = now - wants.keys() - set(unrelated_changes(db, task, current, ws))
+    new = now - wants.keys() - set(unrelated_changes(db, task, current, ws)) - apart(task, now)
     for (other,) in db.execute("SELECT DISTINCT task_id FROM approvals WHERE task_id!=?", (task["id"],)):
         new -= accepted(db, other, current)
     return bool(new) or any(current.get(path) != sha for path, sha in wants.items())
@@ -619,7 +629,7 @@ def revoke(db, task_id):
 def taken_back(db, task, words):
     """They no longer want what they had just approved: its decisions stay in the record, with what they said after them."""
     given = (task.get("approval") or {}).get("id")
-    db.execute("UPDATE approvals SET status='revoked', note=trim(coalesce(note,'') || ' ' || ?) WHERE task_id=? AND (id=? OR json_extract(body,'$.with')=?)",
+    db.execute("UPDATE approvals SET status='revoked', body=json_set(body,'$.given_up',json('true')), note=trim(coalesce(note,'') || ' ' || ?) WHERE task_id=? AND (id=? OR json_extract(body,'$.with')=?)",
                (f"→ «{clean_text(words, 80)}»", task["id"], given, given))
 
 
@@ -715,7 +725,7 @@ def _record(db, task, request_, decision, identity, requester, note, *, method="
         note = note or (request_.get("untested") or {}).get("reason")
     if decision == "approved":
         task["_note"] = task.get("_note") if any(map(request_.get, ("command", "no_tdd", "seen"))) else None  # what they asked to change is there
-        task["specified"] = {**(task.get("specified") or {}), **(request_.get("spec") or {})}
+        task["specified"] = {**(task.get("specified") or {}), **(request_.get("spec") or {}), **(request_.get("also") or {}).get("spec", {})}
         task.pop("_unwanted", None)  # what they want now is this
         for key in ("authorized_deletions", "_back"):  # one that came back, and goes again with this yes
             if request_.get("held") and task.get(key):
@@ -838,6 +848,7 @@ def _only_one(db):
 
 
 def approve(db, ws, key=None, *, origin, interactive, approver=None, note=None, no_tdd=False, seen=False, no_tests=None):
+    from .deciding import ended
     from .lifecycle import withdraw
     from .specs import follow, manual, outdated, pending as unagreed, question as asks, save
 
@@ -906,6 +917,7 @@ def approve(db, ws, key=None, *, origin, interactive, approver=None, note=None, 
     )
     saved = save(ws, task)
     go_on(db, task, "approved")
+    ended(db, ws, task)
     if (seen := task["approval"].get("seen")) and task["approval"].get("own"):
         said = [f"  {ac}: {clean_text((task.get('_agreed') or {}).get(ref, {}).get('criteria', {}).get(ac, {}).get('text', ''), 300)}"
                 for ref, its in seen.items() for ac in its]

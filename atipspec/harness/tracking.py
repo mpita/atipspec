@@ -981,7 +981,7 @@ def next_step(task, *, longest=300):
 def _next_step(task, *, longest=300):
     from .coordinator import REVIEWABLE
     from .render import _join
-    from .specs import TO_CHECK, only, waits
+    from .specs import TO_CHECK, asks_for, only_pages, waits
 
     status, key = task.get("status"), str(task.get("id"))[:12]
     if status in TERMINAL:
@@ -999,9 +999,9 @@ def _next_step(task, *, longest=300):
                        f"({command.count(' --report ')}); they are listed by: atipspec task show {key} --json")
         usual = {"interrupted": "Stopped midway", "blocked": "Fixing what failed", "failed": "Fixing what failed",
                  "verified": "Verified"}.get(status) or {
-            "specification": "Writing the specification", "review": "Needs a review", "validation": "Needs verification"}.get(
+            "specification": "Writing what is decided" if asks_for(task) == "decision" else "Writing the specification", "review": "Needs a review", "validation": "Needs verification"}.get(
             task.get("stage")) or ("Needs verification" if status in ("implemented", "verification_pending") else "Implementing")
-        return Step(before + command, say or ("Accepted, and nothing written yet" if status == "implemented" and only(task.get("changed")) and task.get("stage") == "implementation" else usual))
+        return Step(before + command, say or ("Accepted, and nothing written yet" if status == "implemented" and only_pages(task) and task.get("stage") == "implementation" else usual))
 
     unchecked = [Step(f"or: if they want it unchecked: atipspec finish {key} --unchecked"
                       + "".join(f" --report {shlex.quote(r)}" for r in dict.fromkeys(c["report"] for c in checks if c.get("report"))),
@@ -1061,7 +1061,7 @@ def _next_step(task, *, longest=300):
         by, how = task.get("looks") or {}, {h for its in (approval.get("how") or {}).values() for h in its.values()}
         if what == "accept" and approval.get("seen") and by.get("by") == "assistant" and task.get("_delegated") and None in how:
             return looked()[:2]  # first what they left to the assistant: they are asked for the rest, and not for that
-        return [Step(f"show it to them {ask}", {"spec": "Read the specification that is proposed", "spec without": "Read the specification that is proposed",
+        return [Step(f"show it to them {ask}", {"spec": "Read the specification that is proposed", "spec without": "Read the specification that is proposed", "decision": "Say whether it is decided",
                                                "beside": "Say whether this is part of what is not finished", "own": "Say whether you checked it"}.get(
                                                    what, "Say whether you accept it") if told else "Your assistant has to show it to you", None, told),
                 Step("or: if they want it different, change it and show it again", "Or ask for changes")]
@@ -1082,10 +1082,10 @@ def _next_step(task, *, longest=300):
         return [Step(f"atipspec resume {key}", say)]
     if status in ("implemented", "waiting_input") and waits(task):
         if task.get("incomplete"):
-            return [Step(f"complete the page, then: {ask}", "The specification is not complete yet")]
+            return [Step(f"complete the page, then: {ask}", "What is decided is not complete yet" if asks_for(task) == "decision" else "The specification is not complete yet")]
         if task.get("chat"):
             return [Step(f"show it to them {ask}", "Your assistant has to show it to you")]
-        return [Step(f"alone: {ask}", "Waits for you to agree the specification", ask, True)]
+        return [Step(f"alone: {ask}", "Say whether it is decided" if asks_for(task) == "decision" else "Waits for you to agree the specification", ask, True)]
     if not task.get("execution"):
         return [Step(f"it never started; {cancel}", "It never started: cancel it", f"atipspec task cancel {key}", True),
                 "then begin it again"]

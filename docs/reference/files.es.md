@@ -20,7 +20,9 @@ Las especificaciones y los ajustes van a Git; las tareas y el mapa del código s
 | Ruta | Guarda | Git |
 |---|---|---|
 | `.atipspec/specs/` | una página por capacidad | sí |
-| `.atipspec/memory/` | decisiones y contratos que registres | sí |
+| `.atipspec/decisions/` | [lo que se decidió](artifacts.md#decisions), una página por cada cosa | sí |
+| `.atipspec/drafts/` | lo que se propone y aún no has aceptado: especificaciones y, en `decisions/`, lo que se decide | no |
+| `.atipspec/memory/` | decisiones y contratos que registres con `atipspec workspace remember` | sí |
 | `.atipspec/workspace.json` | repositorios, reglas, `approvals`, `tdd` | sí |
 | `.atipspec/local.json` | dónde están tus repositorios | no |
 | `.atipspec/state.db`, `.atipspec/state/` | tareas, peticiones, aprobaciones, puntos de control, evidencias | no |

@@ -460,8 +460,9 @@ acordado, o que mudou e o próximo passo.
 Com cada pedido, também com trabalho aberto, o hook acrescenta até 8 coisas registradas que compartilham palavras com todo ele:
 decisões, regras, contratos e especificações que a sessão não recebeu. São encontradas pelas palavras e não pelo significado: alguma
 pode tratar de outra coisa, e pode faltar o que está escrito em um idioma diferente do pedido. Um rascunho é dado como o que é,
-“Nobody accepted it”. A especificação aceita vai ao lado quando o pedido também trata dela. De uma página de `.atipspec/decisions/` é dito que não consta o sim de uma
-pessoa, a menos que tenha sido aceita com o [contrato](../flow/contract.md) da entrega guiada e continue como então. O que um hook
+“Nobody accepted it”. A especificação aceita vai ao lado quando o pedido também trata dela. O mesmo vale para [o que foi decidido](artifacts.md#decisions). De uma página de
+`.atipspec/decisions/` é dito que não consta o sim de uma pessoa, a menos que alguém tenha aceitado esse texto nesta máquina ou, com entrega guiada, tenha sido aceita com o
+[contrato](../flow/contract.md) e continue como então. O que um hook
 acrescenta à conversa é cortado em 9900 caracteres no Claude Code e em 9900 bytes no Codex, porque eles cortam os textos mais longos.
 
 Um prompt é um turno da tarefa da sessão, não uma tarefa nova. O mesmo ID de turno com o mesmo
@@ -659,6 +660,8 @@ comando nunca registra nada sozinho quando um agente o executa, e é negado quan
 não mostra os diálogos a uma pessoa. Qualquer outra resposta precisa do seu terminal. Também ali, se uma especificação não é a
 que foi perguntada, nada é aprovado: a pergunta é retirada e feita de novo quando o trabalho continua.
 
+O que só se [propõe decidir](artifacts.md#decisions) é perguntado do mesmo modo, com “Do you agree that this is decided?” no seu idioma. Quando é tudo o que a tarefa fez, o sim a termina.
+
 `--no-tdd` pergunta se essa tarefa segue sem testes que falhem primeiro; cada critério ainda precisa de um que
 passe. Se a especificação ainda não foi acordada, a mesma pergunta diz as duas coisas. A resposta não permite mais nada.
 
@@ -808,7 +811,8 @@ deixam a tarefa em `reported`, não demonstrada: o AtipSpec não observa a execu
 verificação indica a sua `basis`: determinística, heurística ou humana.
 
 Quando a tarefa mudou os critérios de uma especificação, `finish` exige também que uma pessoa os tenha acordado, que
-o [teste de cada um](artifacts.md#specscapabilitymd) tenha sido visto falhar e passe agora, e as revisões. `Specs`
+o [teste de cada um](artifacts.md#specscapabilitymd) tenha sido visto falhar e passe agora, e as revisões. O que a tarefa [propôs decidir](artifacts.md#decisions) pela primeira vez não detém nada: a tarefa termina, `Proposed` diz como se pergunta, e espera em uma tarefa própria
+(`proposed` em `--json`). Se você já foi perguntado e não respondeu, ela diz isso e ninguém insiste. `Specs`
 nomeia as especificações que esta mudança deixou para trás e as que estão pela metade, com como seguir cada uma, ou que
 alguém apagou sem acordá-lo: é um aviso. Com vários repositórios diz de qual é, e `(+N more)` quando não cabem todas. Os comandos que um contrato exige com
 `require-command` não são executados aqui: uma pessoa confirma que passaram.

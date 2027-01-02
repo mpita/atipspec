@@ -56,6 +56,12 @@ LINES = [(re.compile(pattern), its) for pattern, its in (
     (r"A specification is not written and committed in one line\. Write it in one and commit in the next: what nobody has to accept stays, and the rest waits in (\S+) for their yes\.", {
         "es": r"Una especificación no se escribe y se confirma en Git en la misma orden. Escríbela en una y haz el commit en la siguiente: lo que nadie tiene que aceptar se queda, y lo demás espera en \1 a que digan que sí.",
         "pt": r"Uma especificação não é escrita e salva no Git na mesma linha. Escreva-a em uma e faça o commit na seguinte: o que ninguém precisa aceitar fica, e o resto espera em \1 até dizerem que sim."}),
+    (r"What resolves a conflict of Git in what is decided is not written and committed in one line\. Write it, show it, and commit in another one after their yes\.", {
+        "es": "Lo que resuelve un conflicto de Git en algo decidido no se escribe y se confirma en Git en la misma orden. Escríbelo, enséñalo y haz el commit en otra después de su sí.",
+        "pt": "O que resolve um conflito do Git em algo decidido não é escrito e salvo no Git na mesma linha. Escreva-o, mostre-o e faça o commit em outra depois do sim."}),
+    (r"What is decided is not written and committed in one line\. Write it in one and commit in the next: what nobody has to accept stays, and the rest waits in (\S+) for their yes\.", {
+        "es": r"Lo que se decide no se escribe y se confirma en Git en la misma orden. Escríbelo en una y haz el commit en la siguiente: lo que nadie tiene que aceptar se queda, y lo demás espera en \1 a que digan que sí.",
+        "pt": r"O que se decide não é escrito e salvo no Git na mesma linha. Escreva-o em uma e faça o commit na seguinte: o que ninguém precisa aceitar fica, e o resto espera em \1 até dizerem que sim."}),
     (r"(\S+) is a link, and what is written there goes somewhere else\. Remove that link first, alone: (.+)", {
         "es": r"\1 es un enlace, y lo que se escribe ahí va a otro sitio. Quítalo antes, solo: \2", "pt": r"\1 é um link, e o que se escreve ali vai para outro lugar. Remova-o antes, sozinho: \2"}),
     (r"Several decisions are pending\. Name one: (.+) A person sees them all in their terminal with: atipspec approve", {
@@ -71,7 +77,7 @@ LINES = [(re.compile(pattern), its) for pattern, its in (
 
 # What a specification lacks before a person can accept it.
 LACKS = [(re.compile(pattern), its) for pattern, its in (
-    (r"The specification is not ready for a person to agree\. ", {"es": "", "pt": ""}), (r"\. Complete it, then go on\.$", {"es": ".", "pt": "."}),
+    (r"(?:The specification|What is decided) is not ready for a person to agree\. ", {"es": "", "pt": ""}), (r"\. Complete it, then go on\.$", {"es": ".", "pt": "."}),
     (r"((?:AC|REQ)-[\w-]+) is written twice", {"es": r"\1 está escrito dos veces: dale otro número", "pt": r"\1 está escrito duas vezes: dê outro número"}),
     (r"(REQ-[\w-]+) is marked \[remove\]: take it out instead", {"es": r"\1 está marcado [remove]: quítalo", "pt": r"\1 está marcado [remove]: tire-o"}),
     (r"unresolved Git conflict, line (\d+)", {"es": r"un conflicto de Git sin resolver, línea \1", "pt": r"um conflito do Git sem resolver, linha \1"}),
@@ -80,6 +86,12 @@ LACKS = [(re.compile(pattern), its) for pattern, its in (
     (r"a capability of its own: (.+?) is already in (\S+)\. If it is that one, move this draft to (\S+\.md)", {"es": r"un nombre propio: \1 ya está en \2. Si es esa, mueve este borrador a \3", "pt": r"um nome próprio: \1 já está em \2. Se for essa, mova este rascunho para \3"}),
     (r"a capability of its own: (.+?) is already in (\S+)\. If it is that one, delete this draft and go on in (\S+\.md)", {"es": r"un nombre propio: \1 ya está en \2. Si es esa, borra este borrador y sigue en \3", "pt": r"um nome próprio: \1 já está em \2. Se for essa, apague este rascunho e continue em \3"}),
     (r"brevity: a person cannot be shown it whole \(.+?\)\. Simplify it, or agree it in parts", {"es": "ser más corta: no cabe entera en el chat", "pt": "ser mais curta: não cabe inteira no chat"}),
+    (r"brevity: a person cannot be shown it whole \(\d+ characters in all\)\. Leave in it what is decided and why, and the rest in a document that it names", {
+        "es": "ser más corta: no cabe entera en el chat. En ella deja lo que se decide y por qué, y el resto en un documento que cite",
+        "pt": "ser mais curta: não cabe inteira no chat. Nela deixe o que se decide e por quê, e o resto em um documento que cite"}),
+    (r"its state out of the text \((`[^`]*`)\): with their yes it is decided, and the page would go on saying that it is not", {
+        "es": r"quitar del texto su estado (\1): con su sí queda decidido, y la página seguiría diciendo que no", "pt": r"tirar do texto o seu estado (\1): com o sim fica decidido, e a página continuaria dizendo que não"}),
+    (r"a title that says what is decided \(`# \.\.\.`\)", {"es": "un título que diga qué se decide (`# ...`)", "pt": "um título que diga o que se decide (`# ...`)"}),
     (r"criteria \(`- AC-001: \.\.\.`\)", {"es": "criterios (`- AC-001: ...`)", "pt": "critérios (`- AC-001: ...`)"}),
     (r"(?<=[:,] )goal(?=[,.;])", {"es": "el objetivo", "pt": "o objetivo"}), (r"(?<=[:,] )out of scope(?=[,.;])", {"es": "lo que queda fuera", "pt": "o que fica de fora"}),
     (r"(?<=[:,] )where it fits(?=[,.;])", {"es": "dónde encaja", "pt": "onde se encaixa"}), (r"(?<=[:,] )risks(?=[,.;])", {"es": "los riesgos", "pt": "os riscos"}),

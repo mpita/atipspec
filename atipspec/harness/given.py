@@ -12,6 +12,7 @@ from unicodedata import combining, normalize
 
 from .. import frontmatter
 from ..errors import AtipSpecError
+from ..gitrepo import conflict
 from ..trust import read_regular
 from . import drafts
 from .workspace import local
@@ -115,7 +116,7 @@ def left_out(keys):
 
 
 def waiting(ws):
-    """{specification: the file with what is proposed of it}, of those where something waits for a person, in the repositories that are here:
+    """{page: the file with what is proposed of it}, of the specifications and the decisions where something waits for a person, in the repositories that are here:
     its draft, or its own page when what it says resolves a conflict of Git and nobody accepted it."""
     found = {ref: ref.split(":", 2)[2] for ref in drafts.recorded(ws)}
     for repo in ws.repos:
@@ -128,20 +129,56 @@ def waiting(ws):
 
 
 def accepted(ws, ref):
-    """What a specification says as a person accepted it, while something else of it waits, or None when there is none."""
+    """What a page says as a person accepted it, while something else of it waits, or None when there is none."""
     try:
         said = drafts.agreed(ws, ref)
-        return None if said is None else frontmatter.split(said.decode("utf-8", "replace"))[1].strip()
+        return None if said is None else frontmatter.split(said.decode("utf-8", "replace").removeprefix("\ufeff"))[1].strip()
     except (OSError, ValueError, AtipSpecError):
         return None
 
 
-def decided(ws, key, state):
+def proposal(ws, ref, text):
+    """What a draft of a decision proposes, as it is told: one that takes it away has the same text as what it takes away."""
+    from .specs import shape
+
+    return f"(It proposes that this is no longer decided.)\n{text.strip()}" if shape(ws, ref).get("retired") else text
+
+
+def yeses(db):
+    """The texts of what was decided to which a person said yes in this machine: {page: [the mark of each one, the last yes first]}. What is in
+    force is the last one, and a yes that they took back is none."""
+    found = {}
+    for (body,) in db.execute("SELECT body FROM approvals WHERE decision='approved' AND json_extract(body,'$.given_up') IS NULL AND instr(body,?) "
+                              "ORDER BY created DESC,rowid DESC", (f":{drafts.DECISIONS}/",)):
+        its = json.loads(body)
+        for ref, mark in {**(its.get("spec") or {}), **(its.get("also") or {}).get("spec", {})}.items():
+            if not mark.startswith("apart "):  # that one was to something else: see specs.beside
+                found.setdefault(ref, []).append(mark)
+    return found
+
+
+def _page(key):
+    return f"file:{key.split(':', 3)[1]}:{drafts.DECISIONS}/{key.split(':', 3)[3]}.md"
+
+
+def _in_force(ws, ref):
+    """The mark of what is in force of a page of what was decided, or None when nothing is."""
+    from . import specs
+
+    said = drafts.agreed(ws, ref)
+    mark = said and specs.mark_of(said.decode("utf-8", "replace"), ref.split(":", 2)[2])
+    return None if mark == specs.GONE else mark
+
+
+def decided(ws, key, state, yes=None):
     """Whether a person's yes to this decision is on record: that of the memory changes only with one, and a page of
-    `.atipspec/decisions/` only when it was accepted with the contract of guided delivery and is as it was then. What a page says
-    of itself is no yes: whoever writes it writes that too."""
+    `.atipspec/decisions/` only when the last text of it that they accepted is this one (``yes``: see yeses) or, where guided delivery is followed, when it was
+    accepted with the contract and is as it was then. What a page says of itself is no yes: whoever writes it writes that too."""
     if not key.startswith("legacy:"):
         return state == "current"
+    if drafts.is_page(ws, ref := _page(key)):
+        mark = _in_force(ws, ref)
+        return bool(mark) and mark == next(iter((yes or {}).get(ref, ())), None)
     from ..accept import contract_subject, digest_without_status, read_contract_record
     from ..project import Project
 
@@ -180,7 +217,26 @@ def of_folder(db, ws, key, pages, most):
         if near or row["id"] in affecting:
             found.append((not near, row))
     found.sort(key=lambda one: one[0])
-    return [{"title": row["begins"].partition("\n")[0] if row["id"].startswith("mem:") else row["title"], "path": row["owner"].split(":", 2)[2], "agreed": decided(ws, row["id"], row["state"])} for _, row in found[:most]], len(found[most:])
+    yes = yeses(db) if found else {}
+    return [{"title": row["begins"].partition("\n")[0] if row["id"].startswith("mem:") else row["title"], "path": row["owner"].split(":", 2)[2], "agreed": decided(ws, row["id"], row["state"], yes)} for _, row in found[:most]], len(found[most:])
+
+
+def agreed(db, ref, text):
+    """Whether this text of a page of what was decided is the last one that they accepted."""
+    from .specs import mark_of
+
+    return text is not None and mark_of(text.decode("utf-8", "replace"), ref.split(":", 2)[2]) == next(iter(yeses(db).get(ref, ())), None)
+
+
+def left_behind(ws, key, yes):
+    """Whether they accepted this text once, and then another one in its place: what they said last is not this."""
+    return key.startswith("legacy:") and drafts.is_page(ws, ref := _page(key)) and _in_force(ws, ref) in (yes or {}).get(ref, ())[1:]
+
+
+def unresolved(ws, row):
+    """What is in force of a decision while its page has a conflict of Git that nobody resolved, or None when it has none: both sides are there,
+    and nobody here accepted the other one."""
+    return accepted(ws, row["owner"]) if row["kind"] == "decision" and conflict(row["body"] or "") else None
 
 
 # What is decided and binds what comes later, whoever wrote it down. A specification is given apart: it is what was asked.
@@ -198,7 +254,7 @@ def decisions(db, ws, files, asked, room=6000):
     from .graph import search
     from .tracking import open_tasks
 
-    proposed = {ref for task in open_tasks(db, limit=200) for ref in task.get("changed") or []}
+    proposed, drafted, yes = {ref for task in open_tasks(db, limit=200) for ref in task.get("changed") or []}, waiting(ws), yeses(db)
     rows = {row["id"]: row for row in db.execute(
         f"SELECT id,kind,state,scope,owner,title,body FROM nodes WHERE kind IN ({','.join('?' for _ in BINDS)}) AND state IN ('current','observed') "
         "AND (id GLOB 'mem:*' OR id GLOB 'legacy:*:decisions:*') ORDER BY kind NOT IN ('constraint','policy'),id", BINDS)}
@@ -214,10 +270,18 @@ def decisions(db, ws, files, asked, room=6000):
     for key in first:
         row = rows[key]
         _, repo, path = row["owner"].split(":", 2)
-        where = f"{repo}:" * (len(ws.repos) > 1) + path
-        text = row["body"].strip() if key.startswith("mem:") else re.sub(r"(?m)^#+ *", "", row["body"]).strip() or row["title"]
+        where, body, waits, open_ = f"{repo}:" * (len(ws.repos) > 1) + path, row["body"], row["owner"] in drafted, False
+        if waits:  # the index has the draft in the place of its page: what is in force is what they accepted
+            where, body = (where, before) if (before := accepted(ws, row["owner"])) is not None else (where.replace(path, drafted[row["owner"]]), body)
+        elif open_ := (before := unresolved(ws, row)) is not None:
+            body = before
+        text = body.strip() if key.startswith("mem:") else re.sub(r"(?m)^#+ *", "", body).strip() or row["title"]
         line = f"- {part(' '.join(text.split()), 500, where)} ({where}" + (
-            "; written by a work that is still open" if row["owner"] in proposed else "" if decided(ws, key, row["state"]) else "; no yes of a person is on record") + ")"
+            ("; proposed, and nobody accepted it yet" if before is None else "; a change of it is proposed, and nobody accepted it yet") if waits else
+            "" if (given := decided(ws, key, row["state"], yes)) and key.startswith("legacy:") else  # they accepted that text, whatever work wrote it
+            "; they accepted it once, and then another text in its place" if left_behind(ws, key, yes) else
+            "; written by a work that is still open" if row["owner"] in proposed else "" if given else "; no yes of a person is on record") + (
+            "; a conflict of Git is open in it: this is what was in force here" * open_) + ")"
         if (room := room - size(line)) < 0:
             left.append(key)
         else:

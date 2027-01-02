@@ -12,7 +12,7 @@ from uuid import uuid4
 from ..errors import AtipSpecError
 from ..roles import ROLES
 from ..trust import canonical, digest, read_regular, timestamp
-from . import access, approvals, chat, looked, naming, quality, records, specs, tracking
+from . import access, approvals, chat, deciding, looked, naming, quality, records, specs, tracking
 from .clients import CLIENTS, describe
 from .context import context, summary
 from .policy import DECLARED, PROCEED, assessment, guarded, left, workflow
@@ -59,7 +59,7 @@ def coordinate(
     risk["unindexed"] = [ref for ref in risk["unindexed"] if ref not in taken]
     # `approvals: all`: one decision of a person per task, whatever its risk.
     # To write its specification is to write the question.
-    writing = action == "edit" and specs.only(task["files"])
+    writing = action == "edit" and specs.only(ws, task["files"])
     ask = ws.config.get("approvals") == "all" and action != "inspect" and not writing and not (
         authorized_task and approvals.agreed(db, authorized_task))
     if ask:
@@ -210,10 +210,11 @@ def unsettled(db, ws, paths=None):
     for at, other in enumerate(rows):
         if other["status"] == "completed":
             settled.update(dict.fromkeys((other.get("_observed") or {}).keys() - settled.keys(), at))
-        if other["status"] == "completed" or other["status"] == "cancelled" and not other.get("_unattended"):
+        if other["status"] == "completed" and not other.get("_unresolved") or other["status"] == "cancelled" and not other.get("_unattended"):
             continue  # it was verified, or a person closed it and what it left is theirs
-        closed = other["status"] in ("interrupted", "cancelled")
-        outside, inside = set(other.get("_unresolved") or {}), set(other["files"]) if closed else set()  # an open one holds its own
+        closed = other["status"] in ("interrupted", "cancelled", "completed")
+        # An open one holds its own, and one that ended with the yes to what it decided answered for that, and for nothing else.
+        outside, inside = set(other.get("_unresolved") or {}), set(other["files"]) if closed and other["status"] != "completed" else set()
         if not closed or {p for p in outside | inside if p not in settled and (paths is None or p in paths)}:
             works.append((at, other, closed, outside, inside))
             with suppress(AtipSpecError):
@@ -267,9 +268,9 @@ def holds(ws, ref):
     return None
 
 
-def went(task, gone):
+def went(ws, task, gone):
     task["authorized_deletions"] = sorted({*(task.get("authorized_deletions") or ()), *gone})
-    task["specified"] = {**(task.get("specified") or {}), **{p: specs.GONE for p in gone if specs.SPEC.fullmatch(p)}}
+    task["specified"] = {**(task.get("specified") or {}), **{p: specs.GONE for p in gone if specs.is_page(ws, p)}}
 
 
 def settle_deletions(db, ws, task):
@@ -282,7 +283,7 @@ def settle_deletions(db, ws, task):
             read.setdefault(ref, set()).add(its)
     now = {ref: holds(ws, ref) for ref in read}
     if gone := {ref for ref in task.get("_let") or () if ref in now and now[ref] is None}:
-        went(task, gone)
+        went(ws, task, gone)
     if back := {ref for ref in task.get("authorized_deletions") or () if now.get(ref)}:
         task["authorized_deletions"] = [ref for ref in task["authorized_deletions"] if ref not in back]
         task["specified"] = {ref: its for ref, its in (task.get("specified") or {}).items() if ref not in back or its != specs.GONE}
@@ -514,9 +515,11 @@ def _finish(db, ws, start, task, reports, untested=None, checked=None, evidence=
     # A declared scope is broken by any other change. A discovered scope is not: nobody knows who made
     # those changes. They are named, and what they hold is checked as the rest.
     unattributed, unexpected = (unexplained, []) if task.get("automatic") else ([], unexplained)
-    relevant = sorted(set(changed) & (set(task["files"]) | set(unexplained)))
+    # What is decided for the first time holds nothing back: it goes on by itself once the rest ends, and it is no part of what is checked.
+    beside = deciding.apart(task, changed)
+    relevant = sorted(set(changed) & (set(task["files"]) | set(unexplained)) - beside)
     declared = task.get("factors", start["task"]["factors"])
-    risk = assessment(db, ws, {**start["task"], "files": task["files"],
+    risk = assessment(db, ws, {**start["task"], "files": [ref for ref in task["files"] if ref not in beside],
                                "factors": sorted(set(declared) | tracking.counted(task, changed))}, start, final=True)
     for path in unexplained:
         external = assessment(db, ws, {"goal": task["goal"], "action": "edit", "files": [path], "factors": []}, start,
@@ -536,7 +539,7 @@ def _finish(db, ws, start, task, reports, untested=None, checked=None, evidence=
     risk["consumers"] = specs.consumers(db, ws, relevant, found)
     new = [link for link in get(db, "links", []) if link not in start.get("links", [link])]
     risk["consumers"] += [f"Unverified: {n}" for n in new[:5]] + [f"Unverified: {len(new)} in all"] * (len(new) > 5)
-    risk.update(specs.question(db, ws, task, found))
+    risk.update(specs.question(db, ws, task, found, rest=bool(beside)))
     from .policy import authorized_before
 
     tracking.transition(db, task, "verify")
@@ -631,7 +634,7 @@ def _finish(db, ws, start, task, reports, untested=None, checked=None, evidence=
         changed=execution["changed"],
         requests=execution["requests"],
         evidence=receipt["id"],
-        _observed={p: after.get(p) for p in relevant},
+        _observed={p: after.get(p) for p in {*relevant, *beside}},
         reason=clean_text(" | ".join(receipt["failures"] or receipt["limits"])) or None,
         memory_review=sorted(
             set(task["contracts"])
@@ -656,6 +659,9 @@ def _finish(db, ws, start, task, reports, untested=None, checked=None, evidence=
         status = task["status"] = status if optional else "waiting_approval"
         # Everything reviewable, settled before or not: this decision replaces the earlier one.
         unreviewed = [item for c in receipt["quality"] if c["name"] == "security review" for item in c.get("items", [])]
+        # Who said that they look at it is asked whether they did, and not to accept what nobody saw.
+        own = bool(by_hand) and not rest and bool(task.get("chat")) and (task["looks"] or {}).get("by") == "person" and not any(one["how"] for its in by_hand.values() for one in its.values())
+        also = {} if own or untested else deciding.also(db, ws, task, found, beside)
         review = [item for c in receipt["quality"] for item in c.get("items", []) if item not in unreviewed]
         if risk.get("spec"):  # first what is wanted, on its own; the rest is asked once it is agreed
             approvals.request(task, action="edit", level=risk["level"], files=task["files"], reason=risk["reason"], risk=risk)
@@ -670,18 +676,17 @@ def _finish(db, ws, start, task, reports, untested=None, checked=None, evidence=
                                     **({"seen": {ref: {ac: one["mark"] for ac, one in its.items()} for ref, its in by_hand.items()},
                                         "how": {ref: {ac: one["how"] for ac, one in its.items()} for ref, its in by_hand.items()},
                                         "specification": specs.to_accept(by_hand)} if by_hand else {}),
-                                    # Who said that they look at it is asked whether they did, and not to accept what nobody saw.
-                                    **({"own": True} if by_hand and not rest and task.get("chat") and (task["looks"] or {}).get("by") == "person" and not any(
-                                        one["how"] for its in by_hand.values() for one in its.values()) else {}),
+                                    **({"own": True} if own else {}), **({"also": also} if also else {}),
                                     "tests": _proof(db, ws, receipt, task, relevant, after, unattributed),
                                     **({"untested": {"reason": untested}} if untested else {}),
-                                    "accepts": {p: after.get(p) for p in relevant}})
+                                    "accepts": {p: after.get(p) for p in sorted({*relevant, *also.get("spec", ())})}})
         task["approval"].update({"optional": True} if optional else {})
         receipt["decision"] = task["approval"]["brief"]
         emit(db, "approval.requested", action=task["approval"]["action"], level=risk["level"], files=task["files"][:16])
     if status == "completed":
         answered(db, ws, config if config != start["config"] else get(db, AGREED))
         task["_unresolved"] = {}
+        deciding.without(db, task, beside) if beside else None
         if "specs" in start:  # an earlier version did not ask what its specifications need
             task["_left"] = {**(task.get("_left") or {}), **{ref: specs.noted(db, ref, specs.shape(ws, ref)) for ref in specs._own(task)[0]}}
         looked.finished(db, ws, task, after)
@@ -695,6 +700,11 @@ def _finish(db, ws, start, task, reports, untested=None, checked=None, evidence=
         emit(db, "task.verified", evidence=receipt["id"], assurance=task["assurance"])
     tracking.transition(db, task, status)
     tracking.persist(db, task, TOPICS.get(status, "task.updated"))
+    if beside and status == "completed":
+        other, asked = deciding.goes_on(db, ws, task, beside)
+        receipt["proposed"] = {"task": other["id"], "pages": sorted(ref.split(":", 2)[2] for ref in beside), "missing": asked.get("missing"),
+                               "must": chat.told(asked["must"], asked.get("outside"), other.get("chat") or other.get("speaks"), asked.get("decided")) if asked.get("must") else [],
+                               "ask_with": tracking.ask_with(other), "shown": bool(asked.get("spec")) and other.get("_shown") == approvals.shows(asked)}
     # The recorded state, so the receipt suggests the same next step as the task.
     receipt["task_state"] = {k: task.get(k) for k in ("status", "rejected", "exceeded")}
     receipt["task_state"].update({"note": task["_note"]} if task.get("_note") else {})

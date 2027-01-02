@@ -407,8 +407,10 @@ def _may_be_protected(path):
 
 
 # A page of the specifications, and the programs that only write what is in it: that is agreed afterwards, whatever wrote it. To
-# take it away, to move it or to leave it out of Git is another thing, and it is asked before.
+# take it away, to move it or to leave it out of Git is another thing, and it is asked before. What was decided is a page as well, but
+# where guided delivery is followed: there it is accepted with the contract.
 PAGE = re.compile(r"(?:^|/)\.atipspec/(?:specs|drafts)/[\w.-]+\.md$")
+DECIDED = re.compile(r"(?:^|/)\.atipspec/(drafts/)?decisions(?:/[\w.-]+\.md)?$")
 DRAFT = re.compile(r"(?:^|/)\.atipspec/drafts(?:/[\w.-]+\.md)?$")  # nobody accepted it: to copy it, or to drop it, takes nothing from anybody
 WRITERS = {"cat", "echo", "printf", "tee", "sed", "perl", "awk", "gawk", "python", "python3", "node", "nodejs", "ruby", "deno", "bun"}
 TAKES_AWAY = re.compile(r"\bos\.(?:remove|unlink|rename|replace)\b|\.replace\(\s*[^,()]*(?:\([^()]*\))?\s*\)|\b(?:rename|unlink|move)\b|\.(?:unlink|rename|renames)\(|\brmtree\b|\bshutil\.move\b|\b(?:rm|unlink|rename)(?:Sync)?\(|\bFile\.(?:delete|rename)\b|\bsystem\(|\bsubprocess\b|\bexec(?:Sync|File)?\(")
@@ -676,6 +678,7 @@ class _Line:
     def __init__(self, cwd, exists, downloaded, whole):
         self.cwd, self.exists = cwd, exists
         self.made = getattr(exists, "made", None)  # what a build makes again, as far as git and its name tell
+        self.guided = getattr(exists, "guided", None)  # whether guided delivery is followed where a path is
         self.kept = getattr(exists, "kept", None)  # what Git gives back, where nobody wants to be asked for it
         self.folder = ""  # where the line is, from where it started
         self.depth = 0
@@ -832,8 +835,23 @@ class _Line:
     def only_pages(self, part):
         """Whether all that a command names of what governs is the pages, or for git their folder: whoever may write a page may look at it."""
         named = [posixpath.normpath(posixpath.join(self.cwd, self.folder, w)) for w in self.places(part, True)[1:] if not w.startswith("-")]
-        return all(PAGE.search(w) or SPECIFICATIONS.search(w) or part.program == "git" and re.search(r"(?:^|/)\.atipspec$", w) or not (
+        return all(self.page(w) or self.page(w, folder=True) or part.program == "git" and re.search(r"(?:^|/)\.atipspec$", w) or not (
             PROTECTED.search(w) or _wild(w)) for w in named)
+
+    def page(self, path, *, folder=False):
+        """Whether a path is a page that a person accepts by itself or, if it is asked, the ``folder`` of those."""
+        if DECIDED.search(path):
+            return path.endswith(".md") != folder and self.decided(path)
+        return bool((SPECIFICATIONS if folder else PAGE).search(path))
+
+    def decided(self, path):
+        """Whether what is decided where this path is has pages of its own."""
+        return bool(self.guided) and not self.guided(path)
+
+    def draft(self, path):
+        """Whether a path is a draft, or the folder of those."""
+        its = DECIDED.search(path)
+        return bool(DRAFT.search(path)) or bool(its and its[1]) and self.decided(path)
 
     def places(self, part, looks):
         """The words of a command that may name a file: not what it looks for, nor the script of one that only shows it."""
@@ -857,7 +875,7 @@ class _Line:
         makes = part.program == "mkdir"
         # Git only shows it, and leaves what it says in a draft: that is how one begins from what a commit has. Anywhere else it asks.
         shows = part.program == "git" and part.words == part.written and part.words[1:2] and part.words[1] in LOOK_GIT and not any(w.startswith("--ou") for w in part.words) and (
-            part.targets and all(DRAFT.search(posixpath.normpath(posixpath.join(folder, w))) and w.endswith(".md") for w in part.targets))
+            part.targets and all(self.draft(posixpath.normpath(posixpath.join(folder, w))) and w.endswith(".md") for w in part.targets))
         # The program of `python3 build.py` is the script, and what it says was read with the line.
         writes = WRITERS & {part.program, *map(remote.name, part.written[:1])} and (part.program in ("cat", "echo", "printf", "tee") or not TAKES_AWAY.search("\n".join([
             part.given, part.code or "", *(text for _, text in part.files)])))  # what those say is a text, and no code
@@ -870,7 +888,7 @@ class _Line:
             known.add((folder, word))
             for piece in _pieces(word):
                 path = posixpath.normpath(posixpath.join(folder, piece))
-                if (part.program == "ln" or not (DRAFT.search(path) and (not deletes or path.endswith(".md")) or (deletes or writes or shows and word not in part.targets) and PAGE.search(path) or makes and word not in part.targets and SPECIFICATIONS.search(path))) and (
+                if (part.program == "ln" or not (self.draft(path) and (not deletes or path.endswith(".md")) or (deletes or writes or shows and word not in part.targets) and self.page(path) or makes and word not in part.targets and self.page(path, folder=True))) and (
                         PROTECTED.search(path) or PROTECTED.search(piece) and ".." not in piece.split("/")
                         or _wild(path) and _may_be_protected(path)):
                     return True
@@ -966,7 +984,7 @@ class _Line:
         if program == "git":
             return self.git(part)
         if program in DELETE_PROGRAMS:
-            if (named := [w for w in words[1:] if not w.startswith("-")]) and all(w.endswith(".md") and DRAFT.search(posixpath.normpath(w)) for w in named):
+            if (named := [w for w in words[1:] if not w.startswith("-")]) and all(w.endswith(".md") and self.draft(posixpath.normpath(w)) for w in named):
                 return "edit", []  # a draft that nobody accepted
             return self.delete(program, words)
         if program == "find":

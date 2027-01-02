@@ -62,6 +62,8 @@ In Codex, that holds for every yes in its chat: to a specification, to a result,
 
 A specification that you accepted changes only with your yes when the assistant proposes it in a draft or writes it with its editor. A line of a shell that writes it and commits it at once does not run. What Git brings stays in its place and counts as the specification from then on: what comes from a remote is not asked, and what was made in this clone (a branch that is merged, a stash, a cherry-pick) is. What it leaves mixed and without a commit, as `git merge --squash`, `git cherry-pick -n` or `git stash pop` do, may go to the draft: your assistant is told, and nothing is lost. A page counts as one that Git brought also when a program writes it and commits it without the line saying so: commit what you accept.
 
+All of that is so for [what was decided](reference/artifacts.md#decisions) too, and two things more. Your yes to it is recorded on this machine: in another clone AtipSpec says that no yes is on record. And it is known what each decision says, not whether something goes against it: nobody but whoever reads it can tell.
+
 ## Tests in other languages
 
 Only Python, JavaScript and TypeScript are read test by test. In Go, Java, Kotlin, C#, PHP, Ruby and Rust lines are compared: to leave tests out by their group (`@Tag`, `[Trait]`, `#[Group]`) is not seen, nor is what `#[should_panic]` expects, and joining several tests in a table asks.

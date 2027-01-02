@@ -19,6 +19,7 @@ from ..errors import AtipSpecError
 from ..gitrepo import contents, git, history, lineage
 from ..junit import read_report, report_time
 from ..trust import date_time, digest, read_regular
+from . import drafts
 from .store import conflicts, unread
 from .tracking import REPORT, SETTLED, commit_of, delicate, difference, drifted, footprint, given_back, revisions
 from .workspace import local
@@ -243,7 +244,8 @@ def compared(ws, db, works):
             continue
         try:
             found = brought(ws.repository(repo), {was for *_, was in moved}, now)
-            touched = any(found.values()) and listed(ws.repository(repo), "diff", "-z", "--relative", "--no-renames", "--name-only", now)
+            touched = any(found.values()) and {*listed(ws.repository(repo), "diff", "-z", "--relative", "--no-renames", "--name-only", now),
+                                               *drafts.held(ws.repository(repo))}  # the index has the draft of a page in its place, and nobody brought that
         except (OSError, ValueError, subprocess.SubprocessError):
             continue  # nothing shows that it is of others
         theirs = {}
@@ -626,7 +628,7 @@ def checks(db, ws, start, task, after, risk, changed, unexpected, reports, *, un
             more = spec.pop() if spec and isinstance(spec[-1], dict) else {}  # who settled it, or that it was already so
             add(name, status, detail, needed, items, None, *spec)
             outcomes[-1].update(more)
-        if not found and not task.get("specs"):
+        if all(map(specs.is_decision, {*(found or ()), *(task.get("specs") or ())})):
             files, names = additions(ws, start, own, after)
             lacks = ["specification", *["new test"] * (not tests_changed), *["review"] * (not reviewed(task))]
             if files or names and not tests_changed:
