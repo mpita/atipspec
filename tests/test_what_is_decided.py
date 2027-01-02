@@ -307,6 +307,25 @@ class WithAFeature(Decisions):
         self.assertEqual((self.page(), self.there(QUEUE), len(self.decided())), (BEFORE + NEW, MONGO, 1))
 
     @in_both
+    def test_nor_when_another_work_came_in_between(self, at):
+        """It waits by itself, and goes on with the work that proposes something."""
+        self.proposes()
+        self.agent("looks", "assistant", "--with", "Chrome", session=at[0], name=at[1])
+        self.says("Pon el pie en minúscula")
+        self.assertIsNone(self.edit("web/foot.html", "<p>b\n", *at))
+        self.assertEqual(self.agent("finish", session=at[0], name=at[1])[0], 0)
+        self.assertEqual(self.ends("El pie está en minúscula."), "")
+        self.assertEqual(sorted(self.status()), ["completed", "implemented"])
+        self.says(SPANISH)
+        told = self.writes(".atipspec/drafts/queue.md", BEFORE + NEW)
+        self.assertIn(SAID[0], told)
+        self.assertIn(SAID[0], self.ends(PROPOSAL))
+        self.assertEqual(self.ends(PROPOSAL.replace(LOOK, "\n".join(f"- {line}" for line in SAID) + f"\n\n{LOOK}")), "")
+        self.says("sí")
+        self.assertEqual((self.page(), self.there(PRICES), len(self.decided())), (BEFORE + NEW, VAT, 1))
+        self.assertEqual(sorted(self.status()), ["cancelled", "completed", "ready"])
+
+    @in_both
     def test_a_no_takes_both_out(self, at):
         self.agent("looks", "assistant", "--with", "Chrome", session=at[0], name=at[1])
         self.says(SPANISH)
@@ -495,17 +514,17 @@ class WhatIsInForce(Decisions):
 
     @in_both
     def test_with_another_name_it_says_the_same_or_it_waits(self, at):
-        other = f"{DECIDED}/vat.md"
-        for text in (VAT, GROSS):
+        other, draft = f"{DECIDED}/vat.md", ".atipspec/drafts/decisions/vat.md"
+        for before, text, now in ((VAT, VAT, (VAT, None)), (VAT, GROSS, (None, GROSS)), (f"---\nstatus: retired\n---\n{VAT}", GROSS, (None, GROSS))):
             self.begin(at)
-            self.decided_before()
+            self.decided_before(before)
             self.says("Ordena los archivos")
 
             def act(text=text):
                 (self.root / PRICES).unlink()
                 self.write(other, text)
             self.do("python3 tools/tidy.py", act, at=at)
-            self.assertEqual((self.there(other), self.there(".atipspec/drafts/decisions/vat.md")), (VAT, None) if text == VAT else (None, GROSS))
+            self.assertEqual((self.there(other), self.there(draft)), now)
 
     @in_both
     def test_to_delete_its_file_is_to_propose_that_it_is_out(self, at):

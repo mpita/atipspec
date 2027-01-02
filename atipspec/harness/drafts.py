@@ -612,6 +612,7 @@ def _back_in_force(ws, repo, root, named, before):
             if said in now or not decisions.in_force(decisions.read(said.decode("utf-8", "replace"))):
                 continue
             atomic(local(root, page), said)
+            _aside(ws, _stem(page), "taken-out", said)
             if page not in held(root):
                 atomic(local(root, draft_of(page)), decisions.taken_out(said))
             found.append(f"file:{repo}:{page}")
