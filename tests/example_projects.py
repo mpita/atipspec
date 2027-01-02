@@ -30,6 +30,7 @@ from posixpath import dirname, join, normpath
 EXAMPLES = Path(__file__).resolve().parent / "examples"
 NAMES = ("boxes", "library", "meals", "pool")
 ENOUGH = 0.98  # of the imports between files of the project
+LEFT = {"__pycache__", ".DS_Store"}  # what running a project, or only looking at its folder, leaves in it
 SCRIPTS = (".ts", ".tsx", ".js")
 
 
@@ -41,7 +42,7 @@ def texts(name):
     """{path in the project: its text}"""
     root = EXAMPLES / name
     return {path.relative_to(root).as_posix(): path.read_bytes().decode("utf-8") for path in sorted(root.rglob("*"))
-            if path.is_file() and "__pycache__" not in path.parts}
+            if path.is_file() and LEFT.isdisjoint(path.parts)}
 
 
 def pairs(said):
@@ -60,7 +61,7 @@ def measure(name):
 
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder).resolve() / name
-        shutil.copytree(EXAMPLES / name, root, ignore=shutil.ignore_patterns("__pycache__"))
+        shutil.copytree(EXAMPLES / name, root, ignore=shutil.ignore_patterns(*LEFT))
         ws = Workspace.initialize(root)
         execute(ws, "index")
         with connect(ws) as db:
