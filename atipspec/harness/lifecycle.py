@@ -2149,9 +2149,9 @@ def _told(db, ws, task, message):
         approvals.ask_spec(task, now, "chat")
     about = approvals.shows(task["approval"])
     if not message or not message.ends_asking(what):
-        if again and what and what != "decision":  # they had it in front of them, and a response that nobody asked for came after
+        if again and what:  # they had it in front of them, and a response that nobody asked for came after
             return {"asked": False, "fix": _send_back(task, ["again", about]), "unshown": _ours(message),
-                    "text": words.say("They have not answered yet what you showed them. End again with exactly: {0}", task["chat"], chat.asks(what, task["chat"]))}
+                    "text": _show(task) if what == "decision" else words.say("They have not answered yet what you showed them. End again with exactly: {0}", task["chat"], chat.asks(what, task["chat"]))}
         if _ours(message):  # another question of these: their yes would answer none
             return {"asked": False, "fix": _send_back(task, ["show", about], len(approvals.must_show(task)) + 1), "unshown": True, "text": _show(task)}
         return {"asked": False, "other": True, "text": _show(task)}

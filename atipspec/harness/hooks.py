@@ -1086,7 +1086,7 @@ NOT_TAKEN = ("AtipSpec: a yes to that question would be kept nowhere: what is pr
 CONTINUED = {"show": f"{NOT_SHOWN} {{0}}", "again": "AtipSpec: a yes to that would not count yet. {0}", "check": f"{NOT_CHECKED} {GO_ON}", "agree": f"{NOT_AGREED} {AGREE_NOW}", "accept": f"{NOT_ACCEPTED} {AGREE_NOW}", "unasked": NOT_ASKED, "stopped": NOT_STOPPED,
              "undecided": NOT_PROPOSED, "left": NOT_TAKEN, "undo": "AtipSpec: they do not want it. {0}"}
 SAID = re.compile("|".join(
-    re.escape(words.say(text, lang)).replace(r"\{0\}", {"show": r"(?s:.*)", "again": r"(?s:.*)", "undo": r"(?s:.*)", "unasked": r"atipspec finish[^\n]*"}.get(key, r"atipspec (?:task )?approve(?: [0-9a-f]+)?"))
+    re.escape(words.say(text, lang)).replace(r"\{0\}", {"show": r"(?s:.*)", "again": r"(?s:.*)", "undo": r"(?s:.*)", "left": r"[^\n]+", "unasked": r"atipspec finish[^\n]*"}.get(key, r"atipspec (?:task )?approve(?: [0-9a-f]+)?")).replace(r"\{1\}", r"[^\n]*")
     for lang in ("en", "es", "pt") for key, text in CONTINUED.items()))
 ANSWER = re.compile(r"\batipspec\s[^\n]*\bapprove\b")
 LONGEST_TEXT = ROOM

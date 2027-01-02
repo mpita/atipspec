@@ -593,18 +593,25 @@ def _of_git(root, name, said, *, brought=...):
 
 
 def _committed(root, name, before, now):
-    """Whether what the last commit has of this page is what the action itself wrote and committed, as a script does in one go: Git brought nothing. In
-    the reflog, the commits made since where Git was are above it, each one with the command that made it."""
+    """Whether what the last commit has of this page is what the action itself wrote and committed, as a script does in one go: Git brought nothing, and no
+    commit of before has that text. In the reflog, the commits made since where Git was are above it, each one with the command that made it."""
     was, head = (next((mark[5:] for mark in marks if mark.startswith("HEAD ")), None) for marks in (before, now))
     if not before or not head or was == head:
         return False
-    for line in git(root, "log", "-g", "-n", "50", "--format=%H %P\t%gs", "HEAD").stdout.decode("utf-8", "replace").splitlines():
-        (commit, *parents), what = line.split("\t", 1)[0].split(), line.split("\t", 1)[1]
+    made = {}
+    for line in git(root, "log", "-g", "-n", "50", "--format=%H %gs", "HEAD").stdout.decode("utf-8", "replace").splitlines():
+        commit, _, what = line.partition(" ")
         if commit == was:
             break
-        if re.match(r"commit(?: \((?:initial|amend)\))?:", what) and _page_at(root, name, commit) != (_page_at(root, name, parents[0]) if parents else None):
-            return _page_at(root, name, commit) == _page_at(root, name, "HEAD")
-    return False
+        made.setdefault(commit, what)
+    said, own = git(root, "rev-parse", "-q", "--verify", f"HEAD:./{name}").stdout.decode().strip(), False
+    for entry in git(root, "log", "--branches", "--tags", "--remotes", "HEAD", "-m", "--format=%x01%H", "--raw", "--no-abbrev", "--", name).stdout.decode("utf-8", "replace").split("\1"):
+        commit, _, changes = entry.partition("\n")
+        if any(line.split()[3] == (said or "0" * len(line.split()[3])) for line in changes.splitlines() if line.startswith(":")):
+            if said and commit not in made:
+                return False
+            own = own or bool(re.match(r"commit(?: \((?:initial|amend)\))?:", made.get(commit, "")))
+    return own
 
 
 def _unstage(root, name, said, was):

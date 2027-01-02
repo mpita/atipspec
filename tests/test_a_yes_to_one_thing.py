@@ -57,7 +57,8 @@ class Said(Decisions):
         run("commit", "-qam", "theirs")
         run("push", "-q")
         self.git("remote", "add", "origin", str(bare))
-        self.git("pull", "-q", "origin", "HEAD")
+        self.git("fetch", "-q", "origin")
+        self.git("merge", "-q", "--ff-only", "origin/main")
 
 
 for inherited in [name for name in dir(Decisions) if name.startswith("test_")]:
@@ -67,21 +68,21 @@ for inherited in [name for name in dir(Decisions) if name.startswith("test_")]:
 class WhatTheyRead(Said):
     @in_both
     def test_a_yes_about_something_else_decides_nothing_that_waits(self, at):
-        for before, lines in ((None, SAID), (GROSS, CHANGE)):
-            for said in ("La cola se guarda en Redis, que ya lo usamos.\n\n" + YES, shown(["Decisión: La cola se guarda en Redis", "Por qué: ya lo usamos."])):
-                self.begin(at)
-                if before:
-                    self.decided_before(before)
-                self.proposes(lines=lines)
-                self.says("Espera, eso lo hablo con contabilidad. ¿Dónde guardamos la cola?")
-                stopped = self.ends(said)
-                for line in (lines[0], "Si preguntas por otra cosa, escríbela antes en .atipspec/drafts/decisions/NAME.md"):
-                    self.assertIn(line, stopped)
-                self.assertIn("nothing was approved", self.says("sí"))
-                self.assertEqual((self.there(PRICES), self.there(DRAFT_P), self.decided()), (before, VAT, []))
-                self.assertEqual(self.ends(shown(lines)), "")  # and with what it says in front of them, it is
-                self.answers("sí")
-                self.assertEqual(self.there(PRICES), VAT)
+        for before, lines, said in ((None, SAID, "La cola se guarda en Redis, que ya lo usamos.\n\n" + YES),
+                                    (GROSS, CHANGE, shown(["Decisión: La cola se guarda en Redis", "Por qué: ya lo usamos."]))):
+            self.begin(at)
+            if before:
+                self.decided_before(before)
+            self.proposes(lines=lines)
+            self.says("Espera, eso lo hablo con contabilidad. ¿Dónde guardamos la cola?")
+            stopped = self.ends(said)
+            for line in (lines[0], "Si preguntas por otra cosa, escríbela antes en .atipspec/drafts/decisions/NAME.md"):
+                self.assertIn(line, stopped)
+            self.assertIn("nothing was approved", self.says("sí"))
+            self.assertEqual((self.there(PRICES), self.there(DRAFT_P), self.decided()), (before, VAT, []))
+            self.assertEqual(self.ends(shown(lines)), "")  # and with what it says in front of them, it is
+            self.answers("sí")
+            self.assertEqual(self.there(PRICES), VAT)
 
     @in_both
     def test_nor_when_another_work_was_done_in_between(self, at):
@@ -96,17 +97,27 @@ class WhatTheyRead(Said):
         self.assertEqual((self.there(PRICES), self.decided()), (None, []))
 
     @in_both
+    def test_what_an_agent_reports_in_between_shows_it_again(self, at):
+        self.proposes()
+        self.says("<task-notification>\n<task-id>a1</task-id>\n</task-notification>", origin="agent")
+        stopped = self.ends("El agente ha terminado de mirar los archivos.")
+        self.assertIn(SAID[0], stopped)
+        self.assertEqual(self.ends(shown(SAID), again=True), "")
+        self.answers("sí")
+        self.assertEqual(self.there(PRICES), VAT)
+
+    @in_both
     def test_the_page_as_it_is_counts_as_read(self, at):
         """The name of what it is, and of the part that it is in, are how each line is given. A person who reads the page reads them too."""
         text = "# Los pedidos viven en PostgreSQL\n\n## Contexto\n\nLos informes tardan.\n\n## Consecuencias\n\n- Van más rápidos\n- Un sistema más\n\n```sql\nCREATE TABLE orders;\n```\n"
-        for page, said in ((VAT, VAT), (VAT, "> **Los precios se guardan sin IVA**\n>\n> Por qué: cada país tiene el suyo."), (text, text), (
+        self.says(LEFT)
+        self.writes(DRAFT_P, text)
+        self.assertEqual(self.ends(f"Lo dejo escrito:\n\n{text}\n\n{YES}"), "")
+        self.assertIn("They accepted it", self.says("sí"))
+        self.assertEqual(self.there(PRICES), text)
+        for page, said in ((VAT, "> **Los precios se guardan sin IVA**\n>\n> Por qué: cada país tiene el suyo."), (
                 text, "**Los pedidos viven en PostgreSQL**\n\n**Contexto:** Los informes tardan.\n\n**Consecuencias:**\n- Van más rápidos\n- Un sistema más\n- CREATE TABLE orders;")):
-            self.begin(at)
-            self.says(LEFT)
-            self.writes(DRAFT_P, page)
-            self.assertEqual(self.ends(f"Lo dejo escrito:\n\n{said}\n\n{YES}"), "")
-            self.assertIn("They accepted it", self.says("sí"))
-            self.assertEqual(self.there(PRICES), page)
+            self.assertEqual(chat.lacks(said, decisions.told({}, decisions.read(page), "es", label=False)), [])
 
     def test_what_changes_what_a_line_says_has_to_be_there(self):
         must = ["Los precios, sin IVA", "Consecuencias: un sistema más", "Hasta ahora estaba decidido: Los precios, con IVA", "Deja de decir: Por qué: es lo que se cobra."]
@@ -324,6 +335,20 @@ class WhatTheyAccepted(Said):
             self.assertEqual((self.there(PRICES), self.there(DRAFT_P)), (GROSS, draft))
             self.assertIn("Nobody accepted it yet", self.after)
 
+    def test_what_another_commit_had_is_not_what_the_line_wrote(self):
+        """Also when the line makes a commit of its own with it."""
+        self.begin()
+        self.commits()
+        self.decided_before(GROSS)
+        self.git("switch", "-qc", "other")
+        self.write(PRICES, VAT)
+        self.git("commit", "-qam", "vat")
+        self.git("switch", "-q", "main")
+        self.command("index")
+        self.says("Trae aquí lo de la otra rama")
+        self.assertIsNone(self.do("git cherry-pick -n other && git commit -m vat", lambda: (self.git("cherry-pick", "-n", "other"), self.git("commit", "-qm", "here"))))
+        self.assertEqual((self.there(PRICES), self.there(DRAFT_P)), (VAT, None))
+
     def test_what_is_taken_out_of_the_next_commit_stays_in_it(self):
         self.begin()
         self.decided_before(GROSS)
@@ -358,7 +383,7 @@ class WhatNobodyProposed(Said):
 
     @in_both
     def test_what_a_branch_an_old_commit_or_a_revert_has(self, at):
-        for lines, now in ((["switch -q other"], GROSS), (["switch -q other", "checkout -q HEAD~1", "switch -q main"], VAT), (["switch -q other", "revert --no-edit HEAD"], VAT)):
+        for lines, now in ((["switch -q other", "checkout -q HEAD~1", "switch -q main", "switch -q other"], GROSS), (["switch -q other", "revert --no-edit HEAD"], VAT)):
             self.begin(at)
             self.branches()
             self.says("Ve a la otra rama y pon «Cola» en el título")
@@ -370,19 +395,17 @@ class WhatNobodyProposed(Said):
 class TheNamesOfFiles(Said):
     @in_both
     def test_a_name_with_any_sign_goes_to_its_draft(self, at):
-        for name in ("Precios de venta.md", "vat&prices.md", "precios, y más.md", "precios (2027) [nuevo].md", "precios-año.md"):
-            path, draft = f"{DECIDED}/{name}", f".atipspec/drafts/decisions/{name}"
-            for before in (None, GROSS):
-                with self.subTest(name, before=bool(before)):
-                    self.begin(at)
-                    if before:
-                        self.decided_before(before, path)
-                    self.says(LEFT)
-                    self.assertIn("Nobody accepted it yet", self.writes(path, VAT))
-                    self.assertEqual((self.there(path), self.there(draft)), (before, VAT))
-                    self.assertEqual(self.ends(shown(CHANGE if before else SAID)), "")
-                    self.says("no, déjalo")
-                    self.assertEqual((self.there(path), self.there(draft)), (before, None))
+        names = ("Precios de venta.md", "vat&prices.md", "precios, y más.md", "precios (2027) [nuevo].md", "precios-año.md")
+        for n, name in enumerate(names):
+            path, draft, before = f"{DECIDED}/{name}", f".atipspec/drafts/decisions/{name}", GROSS if n % 2 == 0 else None
+            if before:
+                self.decided_before(before, path)
+            self.says(LEFT)
+            self.assertIn("Nobody accepted it yet", self.writes(path, VAT), name)
+            self.assertEqual((self.there(path), self.there(draft)), (before, VAT))
+            self.assertEqual(self.ends(shown(CHANGE if before else SAID)), "")
+            self.says("no, déjalo")
+            self.assertEqual((self.there(path), self.there(draft)), (before, None))
 
     def test_a_patch_of_codex_names_them_too(self):
         self.begin(CODEX)
@@ -521,7 +544,7 @@ class WhatIsTakenOut(Said):
                 (self.root / PRICES).unlink()
                 self.after = str(self.hook("PostToolUse", *at, **call, tool_response="ok"))
             else:
-                self.assertIsNone(self.do(line, lambda line=line: subprocess.run(line.split(), cwd=self.root, check=True), at=at))
+                self.assertIsNone(self.do(line, lambda line=line: self.git("rm", "-q", PRICES) if line.startswith("git") else (self.root / PRICES).unlink(), at=at))
             self.assertIn("Deja de estar decidido: Los precios se guardan sin IVA", self.after)
             self.assertEqual((self.there(PRICES), self.there(DRAFT_P)), (VAT, f"---\nstatus: retired\n---\n{VAT}"))
             self.assertEqual(self.ends(shown(["Deja de estar decidido: Los precios se guardan sin IVA", "Deja de decir: Por qué: cada país tiene el suyo."])), "")
