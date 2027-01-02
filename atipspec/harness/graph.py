@@ -653,8 +653,9 @@ def walk(db, start: str, *, direction="out", depth=1, limit=80, relation=None, h
     filters = ("" if structure else " AND type != 'contains'") + ("" if history else CURRENT_ENDS)
     kinds = stored_types(relation) if relation else []
     filters += f" AND type IN ({','.join('?' for _ in kinds)})" if relation else ""
-    pending = deque([(start, 0)])
-    seen = {start}
+    others = [gone(start)] if start.startswith("file:") and "#" not in start and not _entity(db, start) else []  # a deleted file, for who imports it
+    pending = deque((key, 0) for key in (start, *others))
+    seen = {start, *others}
     edges = {}
     truncated = False
     while pending and not truncated:
@@ -676,7 +677,7 @@ def walk(db, start: str, *, direction="out", depth=1, limit=80, relation=None, h
                 neighbor = row["target" if column == "source" else "source"]
                 if neighbor not in seen:
                     seen.add(neighbor)
-                    if not neighbor.startswith(OUTSIDE):  # to use the same library ties no two files
+                    if not neighbor.startswith((OUTSIDE, UNRESOLVED)):  # to import the same library ties no two files
                         pending.append((neighbor, distance + 1))
             if truncated:
                 break

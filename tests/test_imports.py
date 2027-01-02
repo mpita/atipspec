@@ -12,7 +12,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from atipspec.harness import index
-from atipspec.harness.graph import impact
+from atipspec.harness.graph import around, impact
 from atipspec.harness.modules import Modules
 from atipspec.harness.policy import assessment
 from atipspec.harness.store import connect
@@ -383,6 +383,23 @@ class WhatIsAnswered(Outside, Fixture):
         edges = self.command("graph", start="file:root:app/a.py")
         self.assertEqual({(e["target"], e["type"], e["evidence"]) for e in edges["edges"]},
                          {("unresolved:root:settings", "imports", "unknown"), ("file:root:one/settings.py", "could-import", "unknown"), ("file:root:two/settings.py", "could-import", "unknown")})
+
+    def test_what_ties_no_two_files(self):
+        """A library, or a name that is known only while it runs."""
+        self.write("a.py", "import json\nimport_module(x)\n")
+        self.write("b.py", "import json\nimport_module(y)\n")
+        found = self.command("graph", start="file:root:a.py", direction="both", depth=3, relation="depends_on")
+        self.assertNotIn("file:root:b.py", {node["id"] for node in found["nodes"]})
+        with connect(self.ws) as db:
+            drawn = around(db, "file:root:a.py", depth=3)
+            self.assertEqual({node["id"]: node["kind"] for node in drawn["nodes"]},
+                             {"file:root:a.py": "file", "external:py:json": "library", "unresolved:root:*": "missing"})
+            self.assertEqual({node["title"] for node in around(db, "external:py:json", direction="in")["nodes"]}, {"json", "a.py", "b.py"})
+
+    def test_a_deleted_file_has_the_links_of_who_imports_it(self):
+        self.write("a.ts", "import './gone.js'\n")
+        found = self.command("graph", start="file:root:gone.ts", direction="in")
+        self.assertEqual([(e["source"], e["target"]) for e in found["edges"]], [("file:root:a.ts", "unresolved:root:gone")])
 
     def asked_after_index(self, path):
         self.command("index")
