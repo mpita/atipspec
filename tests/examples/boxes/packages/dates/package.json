@@ -1,0 +1,12 @@
+{
+  "name": "@boxes/dates",
+  "version": "1.4.0",
+  "type": "module",
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" }
+  },
+  "scripts": {
+    "holidays": "node scripts/holidays.js",
+    "test": "node --test dist"
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "name": "@boxes/pricing",
+  "version": "2.0.1",
+  "type": "module",
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
+    "./vat": { "types": "./dist/vat.d.ts", "default": "./dist/vat.js" }
+  },
+  "scripts": { "test": "node --test dist" },
+  "dependencies": { "@boxes/dates": "*" }
+}

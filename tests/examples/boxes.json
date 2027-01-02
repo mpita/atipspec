@@ -1,0 +1,175 @@
+{
+ "about": "Boxes of vegetables for each week. A monorepo in TypeScript with nothing written in .atipspec/: an existing project on its first day.",
+ "imports": {
+  "apps/drivers/src/main.ts": [[3, "~/today.js", "apps/drivers/src/today.ts"]],
+  "apps/drivers/src/orders-api.ts": [[1, "@boxes/dates", "packages/dates/src/index.ts"], [2, "@boxes/routes", "packages/routes/src/index.ts"]],
+  "apps/drivers/src/plan.ts": [[2, "@boxes/routes", "packages/routes/src/index.ts"]],
+  "apps/drivers/src/today.ts": [
+   [1, "@boxes/dates", "packages/dates/src/index.ts"],
+   [2, "@boxes/routes", "packages/routes/src/index.ts"],
+   [4, "~/orders-api.js", "apps/drivers/src/orders-api.ts"],
+   [6, "./plan.js", "apps/drivers/src/plan.ts"]
+  ],
+  "apps/shop/src/basket/index.ts": [[1, "./total", "apps/shop/src/basket/total.ts"]],
+  "apps/shop/src/basket/total.ts": [[1, "@boxes/pricing", "packages/prices/src/index.ts"], [2, "@boxes/pricing/vat", "packages/prices/src/vat.ts"]],
+  "apps/shop/src/main.ts": [[4, "@boxes/dates", "packages/dates/src/index.ts"], [5, "@shop/orders", "apps/shop/src/orders.ts"]],
+  "apps/shop/src/orders.ts": [[1, "@boxes/dates", "packages/dates/src/index.ts"], [4, "./basket", "apps/shop/src/basket/index.ts"]],
+  "packages/dates/src/index.ts": [[1, "./week.js", "packages/dates/src/week.ts"], [2, "./holidays.js", "packages/dates/src/holidays.ts"]],
+  "packages/dates/src/week.test.ts": [[4, "./week.js", "packages/dates/src/week.ts"]],
+  "packages/dates/src/week.ts": [[1, "./holidays.js", "packages/dates/src/holidays.ts"]],
+  "packages/prices/src/box.test.ts": [[4, "./index.js", "packages/prices/src/index.ts"], [7, "./vat.js", "packages/prices/src/vat.ts"]],
+  "packages/prices/src/box.ts": [[1, "@boxes/dates", "packages/dates/src/index.ts"], [3, "./vat.js", "packages/prices/src/vat.ts"]],
+  "packages/prices/src/index.ts": [[1, "./box.js", "packages/prices/src/box.ts"], [2, "./box.js", "packages/prices/src/box.ts"]],
+  "packages/routes/src/distance/index.ts": [[1, "./table.js", "packages/routes/src/distance/table.ts"]],
+  "packages/routes/src/index.ts": [[1, "./plan.js", "packages/routes/src/plan.ts"]],
+  "packages/routes/src/plan.ts": [[1, "@boxes/dates", "packages/dates/src/index.ts"], [4, "./distance/index.js", "packages/routes/src/distance/index.ts"]]
+ },
+ "external": {
+  "@boxes/map-icons": ["apps/drivers/src/plan.ts"],
+  "date-fns": ["apps/drivers/src/main.ts"],
+  "lodash-es": ["packages/routes/src/plan.ts"],
+  "node:assert": ["packages/dates/src/week.test.ts", "packages/prices/src/box.test.ts"],
+  "node:fs": ["packages/dates/scripts/holidays.js"],
+  "node:http": ["apps/shop/src/main.ts"],
+  "node:test": ["packages/dates/src/week.test.ts", "packages/prices/src/box.test.ts"],
+  "zod": ["apps/shop/src/orders.ts"]
+ },
+ "unknown": [
+  {"file": "packages/dates/src/holidays.ts", "line": 1, "says": "./generated/holidays.json", "why": "a command writes that file, and it is not in the repository", "could_be": []},
+  {
+   "file": "apps/shop/src/main.ts",
+   "line": 8,
+   "says": "`./messages/${language}.ts`",
+   "why": "the name is worked out while it runs",
+   "could_be": ["apps/shop/src/messages/en.ts", "apps/shop/src/messages/es.ts"]
+  }
+ ],
+ "not_imports": [],
+ "rules": [],
+ "questions": [
+  {
+   "kind": "where",
+   "asks": "Where is it that the boxes go out on Thursday, or the day after a holiday?",
+   "about": "docs/how-it-is-built.md#the-day-of-the-boxes",
+   "code": ["packages/dates/src/week.ts"]
+  },
+  {
+   "kind": "covers",
+   "asks": "Which requirements does boxPrice cover?",
+   "about": "packages/prices/src/box.ts::boxPrice",
+   "names_it": [],
+   "names_its_file": [],
+   "unknown": "no page names it"
+  },
+  {
+   "kind": "contract",
+   "asks": "What depends on apps/shop/openapi.json?",
+   "about": "apps/shop/openapi.json",
+   "named_in": ["apps/drivers/src/orders-api.ts", "docs/how-it-is-built.md"],
+   "unknown": "who calls it over HTTP"
+  },
+  {
+   "kind": "tests",
+   "asks": "Which tests back the day of the boxes?",
+   "about": "docs/how-it-is-built.md#the-day-of-the-boxes",
+   "tests": [],
+   "unknown": "no page names a test; packages/dates/src/week.test.ts imports that file"
+  },
+  {
+   "kind": "why",
+   "asks": "Why is there a table of distances and not a service of maps?",
+   "about": "docs/how-it-is-built.md#distances",
+   "date": null,
+   "written": [["docs/how-it-is-built.md", "There are nineteen villages and they do not move, so nobody pays for a service of maps."]]
+  },
+  {
+   "kind": "impact",
+   "asks": "What does a change of the VAT touch?",
+   "about": "packages/prices/src/vat.ts",
+   "used_by": ["apps/shop/src/basket/total.ts", "packages/prices/src/box.test.ts", "packages/prices/src/box.ts"],
+   "tests": ["packages/prices/src/box.test.ts"],
+   "named_by": []
+  },
+  {
+   "kind": "impact",
+   "asks": "Who uses the folder of the dates from outside?",
+   "about": "packages/dates/",
+   "used_by": [
+    "apps/drivers/src/orders-api.ts",
+    "apps/drivers/src/today.ts",
+    "apps/shop/src/main.ts",
+    "apps/shop/src/orders.ts",
+    "packages/prices/src/box.ts",
+    "packages/routes/src/plan.ts"
+   ],
+   "tests": [],
+   "named_by": ["docs/how-it-is-built.md"]
+  },
+  {
+   "kind": "impact",
+   "asks": "Does anybody use the Spanish messages of the shop?",
+   "about": "apps/shop/src/messages/es.ts",
+   "used_by": [],
+   "tests": [],
+   "named_by": [],
+   "unknown": "apps/shop/src/main.ts works out the name of the file while it runs"
+  }
+ ],
+ "requirements": {"documents": [], "each": [], "cited_and_in_no_document": {}, "repeated": {}, "added": {}},
+ "architecture": [
+  {"kind": "components", "asks": "Which components are there?", "answer": ["apps/drivers", "apps/shop", "packages/dates", "packages/prices", "packages/routes"]},
+  {
+   "kind": "for",
+   "asks": "What is packages/routes for?",
+   "about": "packages/routes",
+   "written": [["README.md", "`packages/routes` puts the stops of a day in order, so that a van drives as little as it can."]]
+  },
+  {
+   "kind": "for",
+   "asks": "What is packages/dates for?",
+   "about": "packages/dates",
+   "written": [
+    ["packages/dates/README.md", "The days on which the boxes go out."],
+    ["docs/how-it-is-built.md", "That day is worked out in `packages/dates/src/week.ts` and nowhere else."]
+   ]
+  },
+  {"kind": "for", "asks": "What is packages/prices for?", "about": "packages/prices", "nobody": ["packages/prices", "@boxes/pricing"]},
+  {"kind": "for", "asks": "What is apps/drivers for?", "about": "apps/drivers", "nobody": ["apps/drivers"]},
+  {
+   "kind": "depends_on",
+   "asks": "What does apps/shop depend on?",
+   "about": "apps/shop",
+   "answer": ["packages/dates", "packages/prices"],
+   "never": ["apps/drivers", "packages/routes"]
+  },
+  {
+   "kind": "depends_on",
+   "asks": "What does apps/drivers depend on?",
+   "about": "apps/drivers",
+   "answer": ["packages/dates", "packages/routes"],
+   "never": ["apps/shop"],
+   "written": [["docs/how-it-is-built.md", "Neither of the two imports the other."]]
+  },
+  {"kind": "used_by", "asks": "Who uses packages/dates?", "about": "packages/dates", "answer": ["apps/drivers", "apps/shop", "packages/prices", "packages/routes"]},
+  {"kind": "cycles", "asks": "Do any of them depend on each other?", "answer": []},
+  {
+   "kind": "technologies",
+   "asks": "What is it built with?",
+   "answer": {
+    "@boxes/map-icons": ["apps/drivers/package.json"],
+    "date-fns": ["apps/drivers/package.json"],
+    "lodash-es": ["packages/routes/package.json"],
+    "zod": ["apps/shop/package.json"]
+   },
+   "for_development": {"@types/node": ["package.json"], "typescript": ["package.json"], "vite": ["apps/shop/package.json"]}
+  },
+  {
+   "kind": "why",
+   "asks": "Why zod?",
+   "about": "zod",
+   "date": null,
+   "written": [["docs/how-it-is-built.md", "What arrives at the shop is checked with zod, because a wrong quantity once left forty boxes at one door."]]
+  },
+  {"kind": "why", "asks": "Why lodash-es?", "about": "lodash-es", "nobody": ["lodash"]}
+ ]
+}

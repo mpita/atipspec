@@ -1,0 +1,42 @@
+{
+  "openapi": "3.0.3",
+  "info": {"title": "Town libraries", "version": "2.3.0"},
+  "paths": {
+    "/books": {
+      "get": {
+        "operationId": "findBooks",
+        "parameters": [
+          {"name": "X-Town", "in": "header", "required": true, "schema": {"type": "string"}},
+          {"name": "text", "in": "query", "schema": {"type": "string"}}
+        ],
+        "responses": {"200": {"description": "The books that have that word"}}
+      }
+    },
+    "/loans": {
+      "post": {
+        "operationId": "lendBook",
+        "parameters": [
+          {"name": "X-Town", "in": "header", "required": true, "schema": {"type": "string"}},
+          {"name": "X-Card", "in": "header", "required": true, "schema": {"type": "string"}}
+        ],
+        "responses": {
+          "201": {"description": "The day to bring it back"},
+          "403": {"description": "The card is not of somebody who works there"},
+          "409": {"description": "The reader has five books, or the book is out"}
+        }
+      }
+    },
+    "/reports/{year}/{month}": {
+      "get": {
+        "operationId": "monthlyReport",
+        "parameters": [
+          {"name": "X-Town", "in": "header", "required": true, "schema": {"type": "string"}},
+          {"name": "X-Card", "in": "header", "required": true, "schema": {"type": "string"}},
+          {"name": "year", "in": "path", "required": true, "schema": {"type": "integer"}},
+          {"name": "month", "in": "path", "required": true, "schema": {"type": "integer"}}
+        ],
+        "responses": {"200": {"description": "How many books went out, and the money of the fines"}}
+      }
+    }
+  }
+}
