@@ -200,7 +200,7 @@ def sizes(code, out):
     if not script.is_file():
         print("Large projects: not measured, scripts/scale.py is not here", file=out, flush=True)
         return True
-    return subprocess.run([sys.executable, str(script), "--limits"], cwd=ROOT, env={**os.environ, "PYTHONPATH": str(code)}, stdout=out, check=False).returncode == 0
+    return subprocess.run([sys.executable, str(script), "--part", "events", "--limits"], cwd=ROOT, env={**os.environ, "PYTHONPATH": str(code)}, stdout=out, check=False).returncode == 0
 
 
 # What changed

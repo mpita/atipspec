@@ -285,6 +285,21 @@ class Limits(unittest.TestCase):
                 self.assertEqual(measure.main(["--against", str(file)]), ends, out.getvalue())
 
 
+class LargeProjects(unittest.TestCase):
+    def test_their_own_command_says_whether_they_are_inside(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(measure, "ROOT", Path(folder)):
+            script, said = Path(folder) / "scripts/scale.py", Path(folder) / "said"
+            with said.open("w", encoding="utf-8", newline="\n") as out:
+                self.assertTrue(measure.sizes(Path(folder), out))
+            self.assertIn("not measured", said.read_text(encoding="utf-8"))
+            script.parent.mkdir()
+            for ends in (0, 1):
+                script.write_text(f"import os, sys\nprint(sys.argv[1:], os.environ['PYTHONPATH'])\nsys.exit({ends})\n", encoding="utf-8")
+                with said.open("w", encoding="utf-8", newline="\n") as out:
+                    self.assertEqual(measure.sizes(Path(folder), out), not ends)
+                self.assertIn("--limits", said.read_text(encoding="utf-8"))
+
+
 class TheRecord(unittest.TestCase):
     def test_those_kept_hold_every_conversation_and_no_time(self):
         for version in ("1.0.0", "1.0.1"):
