@@ -591,5 +591,22 @@ class EveryUse(Outside, Fixture):
         self.assertEqual({len(h["used_by"]) + h.get("used_by_more", 0) for h in hits}, {1})
 
 
+class WhatOneAnswerReads(Outside, Fixture):
+    """An answer opens who writes what was asked, and not the whole project; and two of them are the same text."""
+
+    run_cli = CodeMap.run_cli
+
+    def test_the_map_of_the_start_has_one_order(self):
+        names = [f"folder_{letter}" for letter in "qzmbxaktwcor"]
+        for name in names:
+            self.write(f"{name}/one.py", "x = 1\n")
+        self.write("zz_most/one.py", "x = 1\n")
+        self.write("zz_most/two.py", "x = 2\n")
+        self.run_cli("index")
+        with connect(self.ws) as db:
+            line = next(line for line in graph.project_map(db, self.ws).split("\n") if "folders: " in line)
+        self.assertEqual(line.strip(), "folders: zz_most/ (2), " + ", ".join(f"{name}/ (1)" for name in sorted(names)))
+
+
 if __name__ == "__main__":
     unittest.main()

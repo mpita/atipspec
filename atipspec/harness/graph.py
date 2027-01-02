@@ -591,7 +591,7 @@ def project_map(db, ws, room=MAP):
     for repo, names in sorted(files.items()):
         entries, commands = _declared(ws, repo, names)
         label = "" if len(ws.repos) == 1 else f"{repo} ({ws.repos[repo]['path']}) "
-        folders = Counter(name.split("/")[0] for name in names if "/" in name).most_common()
+        folders = sorted(Counter(name.split("/")[0] for name in names if "/" in name).items(), key=lambda one: (-one[1], one[0]))
         for title, values, width, rest in (
             ("folders", [f"{folder}/ ({count})" for folder, count in folders], share // 2,
              f"folders: atipspec graph repo:{repo} --relation contains"),
