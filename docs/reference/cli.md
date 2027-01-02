@@ -491,7 +491,8 @@ is not taken for the import: the use is `by name`. A name defined several times 
 When a definition is repeated in a file (overloads, a property and its setter), the line range is the
 last one that runs and the others follow as `also at`. Under `Could use it, by what they import` are the
 places whose import could be that file and nobody can know by reading. `used by: no mention in the indexed files`
-is said only when it was looked for and there is none of them. It also says when nothing matches and which
+is said only when it was looked for: no import is that file or could be it, and no other indexed file writes a name that it
+defines, nor its own, with its extension or, of a module of Python, with its folders (`apps.users.urls`). It also says when nothing matches and which
 files could not be analysed, and it counts what it leaves out.
 
 `--json` gives every hit with the earlier fields plus `path`, `line`, `end`, `also` when there is one
@@ -523,14 +524,15 @@ imports mean something else are read again.
 
 | What it is | How it is stored | What is followed |
 |---|---|---|
-| A file of the project | `file:REPOSITORY:PATH` | In Python, first the folder where the package of who imports starts; then those that the nearest `pyproject.toml` declares (`pythonpath` of pytest, `package-dir` and `packages.find.where` of setuptools); then those above, the nearest first; and then the only package with `__init__.py` that has that name. In JavaScript and TypeScript, the relative path with its extensions and `index`, `paths`, `baseUrl` and `extends` of the nearest `tsconfig.json` or `jsconfig.json`, and what each `package.json` of the repository exports, from `dist/` to its source. With no `paths`, `@/` and `~/` are `src/` or the folder of `package.json`, if only one of them has the file. Also `import()`, `require()` and `import_module()` with a fixed text, and the script of `.vue`, `.svelte` and `.astro`. Then the other repositories of the workspace |
-| A library | `external:py:NAME`, `external:js:NAME` | No file has that name, or `pyproject.toml`, a `requirements.txt` or a `package.json` asks for it |
-| Not known | `unresolved:REPOSITORY:PATH` | The file is not in the index, there are two that it could be, or part of the name is put together while it runs. Those that it could be are linked as `could-import`, with the evidence `unknown`, and they count for the risk |
+| A file of the project | `file:REPOSITORY:PATH` | In Python, first the folder where the package of who imports starts; then, from there upwards, in each folder what its `pyproject.toml` declares (`pythonpath` of pytest, `package-dir` and `packages.find.where` of setuptools) and the folder itself; and then the only package with `__init__.py` that has that name. In JavaScript and TypeScript, the relative path with its extensions, the `main` of the `package.json` of a folder or its `index`; `paths`, `baseUrl` and `extends` of the nearest `tsconfig.json` or `jsconfig.json`; and what each `package.json` of the repository exports, from `dist/` to its source. Of several with one name, the code goes before a `.vue`, and that before a `.json`. With no `paths`, `@/` and `~/` are `src/` or the folder of `package.json`, if only one of them has the file. Also `import()`, `require()` and `import_module()` with a fixed text, and the script of `.vue`, `.svelte` and `.astro`. Then the other repositories of the workspace |
+| A library | `external:py:NAME`, `external:js:NAME` | The language has it, or `pyproject.toml`, a `requirements.txt` or a `package.json` asks for it with that name; or no folder where it would be looked for has one, and all the repositories of the workspace are here |
+| Not known | `unresolved:REPOSITORY:PATH` | The file is not in the index, there are two that it could be (`x.ts` and `x.js`, or a package in a near folder and in one that is declared above), or part of the name is put together while it runs, as in `import.meta.glob`. In Python also a module that is found only if the program starts in its folder: one inside of the package of who imports, or one with the name of a library in a folder that nobody declares and has no `manage.py`. Those that it could be are linked as `could-import`, with the evidence `unknown`, and they count for the risk |
 
 Not followed: other names that only the settings of a build tool give (Vite, webpack), `imports` of `package.json`,
 settings that a library has (`extends` of a package), folders added with `sys.path` or `PYTHONPATH`,
-`import.meta.glob`, `require.resolve`, and a relative path that leaves its repository. When another file ends like
-the path that is written, it is given as one that it could be.
+`require.resolve`, and a relative path that leaves its repository. When another file ends like
+the path that is written, it is given as one that it could be. After a file is deleted, so is it for who imports
+something with its name that nobody asks for. A `#` that an alias starts with is stored as `%23`.
 
 ### `atipspec graph`
 
