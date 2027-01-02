@@ -331,6 +331,8 @@
   "repeated": {},
   "added": {
    "accepted": [
+    ".atipspec/specs/catalogue.md AC-001",
+    ".atipspec/specs/catalogue.md AC-002",
     ".atipspec/specs/loans.md AC-001",
     ".atipspec/specs/loans.md AC-002",
     ".atipspec/specs/loans.md AC-003",
@@ -339,7 +341,8 @@
     ".atipspec/specs/loans.md AC-006",
     ".atipspec/specs/loans.md AC-007",
     ".atipspec/specs/loans.md AC-008",
-    ".atipspec/decisions/DEC-001-one-database.md"
+    ".atipspec/decisions/DEC-001-one-database.md",
+    ".atipspec/decisions/DEC-002-flask.md"
    ],
    "later": {
     ".atipspec/specs/loans.md": [
