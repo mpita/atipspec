@@ -83,7 +83,6 @@
    "kind": "contract",
    "asks": "What depends on what the recipe service answers?",
    "about": null,
-   "named_in": [],
    "unknown": "nobody wrote that contract here; src/api/client.ts calls it over HTTP"
   },
   {

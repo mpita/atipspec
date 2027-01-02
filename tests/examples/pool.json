@@ -18,8 +18,8 @@
    "cited_in": [],
    "unknown": "nothing is built"
   },
-  {"kind": "covers", "asks": "Which requirements does the function that books a lane cover?", "about": null, "names_it": [], "names_its_file": [], "unknown": "there is no code"},
-  {"kind": "contract", "asks": "What depends on what the booking service answers?", "about": null, "named_in": [], "unknown": "nobody wrote that contract"},
+  {"kind": "covers", "asks": "Which requirements does the function that books a lane cover?", "about": null, "unknown": "there is no code"},
+  {"kind": "contract", "asks": "What depends on what the booking service answers?", "about": null, "unknown": "nobody wrote that contract"},
   {"kind": "tests", "asks": "Which tests back that a late cancellation is paid?", "about": ".atipspec/specs/lane-booking.md AC-005", "tests": []},
   {
    "kind": "why",
@@ -126,14 +126,12 @@
    "kind": "depends_on",
    "asks": "What will the web page depend on?",
    "about": null,
-   "answer": [],
    "written": [["docs/how-it-will-be-built.md", "it asks the booking service for everything"]]
   },
   {
    "kind": "depends_on",
    "asks": "Will the door depend on the booking service to open?",
    "about": null,
-   "answer": [],
    "written": [
     ["docs/how-it-will-be-built.md", "The door never waits for the booking service"],
     [".atipspec/decisions/DEC-002-the-door-has-its-own-list.md", "Each night the door takes the bookings of the next day and opens with that list."]
