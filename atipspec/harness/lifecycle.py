@@ -2669,6 +2669,9 @@ def _ready(db, ws, stage, needed):
     return not left
 
 
+REPEATED = 10  # seconds in which the same words are one message that came twice, when the client does not number them
+
+
 def handle_event(
     ws: Workspace, name, stage, session, goal="", files=(), action="edit", factors=(), event_id=None, **extra
 ):
@@ -2719,8 +2722,8 @@ def _handle(db, ws, name, session, stage, goal, files, action, factors, key, rea
             }
             signature = digest(canonical(about))
         if key:
-            row = db.execute("SELECT result FROM receipts WHERE key=?", (key,)).fetchone()
-            if row:
+            row = db.execute("SELECT result,at FROM receipts WHERE key=?", (key,)).fetchone()
+            if row and not (extra.get("inferred_identity") and not 0 <= (date_time(timestamp()) - date_time(row["at"])).total_seconds() < REPEATED):
                 previous = json.loads(row[0])
                 recorded = previous.pop("_signature", None)
                 if stage == "pre_action" and (
@@ -2757,7 +2760,7 @@ def _handle(db, ws, name, session, stage, goal, files, action, factors, key, rea
         if key:
             # Never persist injected context or raw requests in the idempotency ledger.
             db.execute(
-                "INSERT INTO receipts VALUES(?,?,?)",
+                "INSERT OR REPLACE INTO receipts VALUES(?,?,?)",
                 (key, json.dumps({**result, "text": "", "notice": "", "go_on": None, "_signature": signature}), timestamp()),
             )
             db.execute(

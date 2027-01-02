@@ -20,7 +20,7 @@ from atipspec.harness.graph import search
 from atipspec.harness.memory import remember
 from atipspec.harness.service import execute
 from atipspec.harness.store import connect, get, transaction
-from atipspec.harness.workspace import MANIFEST, Workspace, decode, discover, save
+from atipspec.harness.workspace import MANIFEST, Workspace, decode, discover, local, save
 from atipspec.install import init_project
 from tests.enterprise_workspace import workspace_temp
 
@@ -102,6 +102,17 @@ class WorkspaceTests(Fixture):
         with self.assertRaises(AtipSpecError):
             self.entity(transcript="never store")
         self.assertIn("Unsafe", self.cli("remember", "../outside", code=1))
+
+    def test_a_file_that_goes_while_it_is_looked_at_is_not_outside(self):
+        """In Windows, one that another process is deleting has for a moment a name that begins another way."""
+        inside, outside = self.root / "a.db", self.root.parent / "other" / "a.db"
+        for answers, allowed in (((inside,), True), ((outside, inside), True), ((outside, outside), False)):
+            with self.subTest(answers), patch.object(Path, "resolve", side_effect=answers):
+                if allowed:
+                    self.assertEqual(local(self.root, "a.db"), inside)
+                else:
+                    with self.assertRaisesRegex(AtipSpecError, "Outside workspace"):
+                        local(self.root, "a.db")
 
     def test_symlink_sidecars_and_memory_refused(self):
         target = self.write("target", "preserved")
