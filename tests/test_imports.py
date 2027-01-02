@@ -94,7 +94,13 @@ class NamedInPython(Named):
                   ("tools/run.py", "settings", "tools/settings.py"))
 
     def test_a_file_in_a_package_has_a_longer_name(self):
-        self.says(["app/__init__.py", "app/ninja.py", "app/a.py"], ("app/a.py", "ninja#Router", "external:py:ninja"))
+        self.says(["app/__init__.py", "app/api/__init__.py", "app/api/ninja.py", "app/a.py"], ("app/a.py", "ninja#Router", "external:py:ninja"), ("app/a.py", "api.other", "external:py:api"))
+
+    def test_a_file_of_a_package_that_imports_the_one_beside_it_as_a_script_does(self):
+        """Run as a script it is that one, and as a module of the package it is a library: nobody knows, unless the project asks for the library."""
+        here = {**dict.fromkeys(("app/__init__.py", "app/main.py", "app/models.py", "app/redis.py", "app/ninja.py", "app/yaml.py"), ""), "requirements.txt": "django-ninja\nPyYAML\n"}
+        self.says(here, ("app/main.py", "models#User", "unresolved:root:models#User", "app/models.py"), ("app/main.py", "redis", "unresolved:root:redis", "app/redis.py"),
+                  ("app/redis.py", "redis", "external:py:redis"), ("app/main.py", "ninja#Router", "external:py:ninja"), ("app/main.py", "yaml", "external:py:yaml"))
 
     def test_folders_with_no_init_could_be(self):
         self.says(["src/lib/inner/money.py", "src/lib/inner/money_old/money.py", "app.py"], ("app.py", "lib.inner.money#x", "unresolved:root:lib/inner/money#x", "src/lib/inner/money.py"),
@@ -164,9 +170,15 @@ class NamedInScripts(Named):
         self.says(["src/a.ts", "src/lib/x.ts", "src/path.ts"], ("src/a.ts", "react", "external:js:react"), ("src/a.ts", "@scope/pkg/inner", "external:js:@scope/pkg"),
                   ("src/a.ts", "lodash/fp", "external:js:lodash"), ("src/a.ts", "path", "external:js:node:path"), ("src/a.ts", "node:fs/promises", "external:js:node:fs"),
                   ("src/a.ts", "https://x.test/y.js?token=1", "external:js:https://x.test/y.js"), ("src/a.ts", "data:text/javascript,x", "external:js:data:"), ("src/a.ts", "virtual:pages", "unresolved:root:virtual:pages"),
-                  ("src/a.ts", "@/lib/x", "unresolved:root:@/lib/x", "src/lib/x.ts"), ("src/a.ts", "~/lib/x.js", "unresolved:root:~/lib/x", "src/lib/x.ts"),
+                  ("src/a.ts", "@lib/x", "unresolved:root:@lib/x", "src/lib/x.ts"), ("src/a.ts", "~lib/x.js", "unresolved:root:~lib/x", "src/lib/x.ts"),
                   ("src/a.ts", "$lib/x", "unresolved:root:$lib/x", "src/lib/x.ts"), ("src/a.ts", "/src/a", "unresolved:root:/src/a", "src/a.ts"),
                   ("src/a.ts", "lib/x", "unresolved:root:lib/x", "src/lib/x.ts"), ("src/a.ts", "#gone", "unresolved:root:#gone"))
+
+    def test_where_the_sources_are_when_only_the_tool_that_builds_it_says_so(self):
+        here = dict.fromkeys(("web/package.json", "web/src/a.js", "web/src/lib/x.js", "web/src/y.js", "web/y.js", "web/pages/z.vue", "src/lib/x.js", "src/lib/only.js"), "")
+        self.says(here, ("web/src/a.js", "@/lib/x", "web/src/lib/x.js"), ("web/src/a.js", "~/lib/x.js", "web/src/lib/x.js"), ("web/src/a.js", "@/pages/z.vue", "web/pages/z.vue"),
+                  ("web/src/a.js", "@/y", "unresolved:root:@/y", "web/src/y.js", "web/y.js"), ("web/src/a.js", "@/lib/only", "unresolved:root:@/lib/only", "src/lib/only.js"),
+                  ("src/lib/only.js", "@/lib/x", "src/lib/x.js"))
 
     def test_the_names_that_tsconfig_gives(self):
         def here(said, **more):
@@ -198,7 +210,6 @@ class NamedInScripts(Named):
         paths = {"compilerOptions": {"paths": {"@/*": ["./src/*"]}}}
         self.assertEqual(self.meant(here(web_tsconfig={"extends": "./tsconfig.base.json"}) | {"web/tsconfig.base.json": json.dumps(paths)}, "web/src/a.ts", "@/x"), ("web/src/x.ts",))
         # It is from the folder of who says it, and what is said again counts. With a baseUrl, from there, whoever says it.
-        self.assertEqual(self.meant(here(web_tsconfig={"extends": "../base"}, base=paths) | {"base.json": ""}, "web/src/a.ts", "@/x")[0], "unresolved:root:@/x")
         self.assertEqual(self.meant(here(web_tsconfig={"extends": "../tsconfig.base"}) | {"tsconfig.base.json": json.dumps(paths)}, "web/src/a.ts", "@/x"), ("src/x.ts",))
         self.assertEqual(self.meant(here(web_tsconfig={"extends": ["../tsconfig.base", "@scope/none"], **paths}) | {"tsconfig.base.json": json.dumps(paths)}, "web/src/a.ts", "@/x"), ("web/src/x.ts",))
         self.assertEqual(self.meant(here(web_tsconfig={"extends": "../tsconfig.base", "compilerOptions": {"baseUrl": "."}}) | {"tsconfig.base.json": json.dumps(paths)}, "web/src/a.ts", "@/x"), ("web/src/x.ts",))

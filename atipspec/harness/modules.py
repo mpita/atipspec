@@ -82,7 +82,8 @@ class Modules:
         Python ``spec`` is `module`, or `module#name` for a name that is taken from it. In both languages * is what is only known while
         it runs."""
         folder, _, name = owner.rpartition("/")
-        key = folder or owner.rpartition(":")[0], spec, name.endswith(".py")
+        itself = name if name.partition(".")[0] == spec.partition("#")[0] else ""  # redis.py imports redis, and that is not itself
+        key = folder or owner.rpartition(":")[0], spec, name.endswith(".py"), itself
         if key not in self.known:
             _, repo, path = owner.split(":", 2)
             target, could = self._meant(repo, dirname(path), *key[1:])
@@ -104,9 +105,9 @@ class Modules:
                 return None
         return set().union(*words.values()) if words else None
 
-    def _meant(self, repo, folder, spec, python):
+    def _meant(self, repo, folder, spec, python, itself):
         own = self.repos.get(repo) or Files({})
-        found, could, otherwise = (own.python if python else own.script)(folder, spec)
+        found, could, otherwise = own.python(folder, spec, itself) if python else own.script(folder, spec)
         found, could = _nodes(repo, found), _nodes(repo, could)
         if otherwise.startswith(OUTSIDE) and not could:  # another repository of the workspace can have it
             for name, other in self.repos.items():
@@ -211,6 +212,11 @@ class Files:
         return {_plain(name) for name in found} - self.distributions - {""}
 
     @cached_property
+    def library_words(self):
+        """What those distributions can be imported as: django-ninja as ninja, and PyYAML as yaml."""
+        return {part.removeprefix("py") for name in self.libraries for part in name.split("-")} | self.libraries
+
+    @cached_property
     def python_folders(self):
         """{folder: the modules in it}"""
         found = {}
@@ -275,7 +281,7 @@ class Files:
             packages = {one for one in self.tops.get(top, ()) if f"{one}/{top}/__init__.py".lstrip("/") in self.files}
             yield packages.union(*self.declared.values())
 
-    def python(self, folder, spec):
+    def python(self, folder, spec, itself=""):
         dots = len(spec) - len(spec.lstrip("."))
         module, _, name = spec[dots:].partition("#")
         parts = module.split(".") if module else []
@@ -303,9 +309,10 @@ class Files:
         if found := next(filter(None, (self._modules(way, parts, name) for way in ways)), {}):
             return found, {}, place("")
         could = {}
-        if not library:  # a script in a folder apart, as nobody knows how it is run, or what ends like it. One word alone is the name of a library
-            ends = [way for way in ([*parts, name] if name else [], parts) if len(way) > 1]
-            could = next(filter(None, (self._modules(folders, parts, name), *(self._ending("/".join(way), True) for way in ends))), {})
+        if not library:  # a script in a folder apart, one beside who imports it, as nobody knows how they are run, or what ends like it
+            beside = {} if top in self.library_words or f"{top}.py" == itself else self._modules([folder], parts, name)
+            ends = [way for way in ([*parts, name] if name else [], parts) if len(way) > 1]  # one word alone is the name of a library
+            could = next(filter(None, (self._modules(folders, parts, name), beside, *(self._ending("/".join(way), True) for way in ends))), {})
         homes = next(filter(None, (way & folders for way in ways)), set())  # those that have the package, and not that module
         if could or homes:
             return {}, could, place(homes.pop() if len(homes) == 1 else "")
@@ -419,6 +426,12 @@ class Files:
         if name and (name[0] in self.asked or own):
             return {}, {}, library
         first, _, rest = spec.partition("/")
+        if first in ("@", "~") and not aliased:  # no library has that name: it is where the sources are, and only the tool that builds it says so
+            while folder and folder + "/package.json" not in self.files:
+                folder = dirname(folder)
+            found = {**self._file(_at(folder, "src/" + rest)), **self._file(_at(folder, rest))}
+            if len(found) == 1:
+                return found, {}, stem(spec)
         could = self._ending(stem(rest if first[:1] in ("", *"@~#$") else spec), False) if rest else {}
         return {}, could, library if library and not aliased and not could else stem(place)
 
