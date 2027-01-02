@@ -91,7 +91,7 @@ def shape(ws, ref):
     return {} if text is None else living(text, ref.split(":", 2)[2])
 
 
-def _naming(db, files):
+def pages_naming(db, files):
     """The specifications whose criteria name one of these files, or something in it."""
     return {row[0] for path in files for row in db.execute(
         "SELECT owner FROM edges WHERE provenance=? AND (target=? OR (target>=? AND target<?))", (CRITERION, path, path + "#", path + "$"))}
@@ -102,10 +102,11 @@ def named_in(db, ref):
     return {row[0].partition("#")[0] for row in db.execute("SELECT target FROM edges WHERE owner=? AND provenance=?", (ref, CRITERION))}
 
 
-def naming_file(db, ws, file):
-    """The specifications that name a file as a test or as code of a criterion, and which criteria do. While a draft waits, those that are
-    accepted, which are in force until it is, and apart those that the draft has in another way or has alone."""
-    found, drafted, named = [], waiting(ws), _naming(db, [file])
+def naming_file(db, ws, *files, most=None):
+    """The specifications that name one of these files as a test or as code of a criterion, and which criteria do: of the first ``most``, as
+    each one is read. While a draft waits, those that are accepted, which are in force until it is, and apart those that the draft has in
+    another way or has alone."""
+    found, drafted, named, files = [], waiting(ws), sorted(pages_naming(db, files))[:most], {*files}
 
     def criteria(ref, name=None):
         """Those of one file, or the ones in force. Which is the draft of which is known already: to ask again for each page goes through all of them."""
@@ -117,7 +118,7 @@ def naming_file(db, ws, file):
             return {}
 
     def naming(ref, its):
-        return [ac for ac, one in its.items() if any(linked(ref.split(":")[1], name).partition("#")[0] == file for name in [*one["tests"], *one["code"]])]
+        return [ac for ac, one in its.items() if any(linked(ref.split(":")[1], name).partition("#")[0] in files for name in [*one["tests"], *one["code"]])]
 
     for ref in sorted({*named, *drafted}):
         page = ref.split(":", 2)[2]
@@ -704,7 +705,7 @@ def sensitive(guard, lang, *, accepting=False):
 def beside(db, ws, task, files):
     """The specifications half done that this work may be part of, when nobody has said it: those that name its files and,
     if it has none of its own, those that its session left. See half()."""
-    refs = _naming(db, {*task["files"], *files})
+    refs = pages_naming(db, {*task["files"], *files})
     if not _own(task)[0]:
         refs |= {ref for (body,) in db.execute("SELECT body FROM tasks WHERE provider=? AND session=? AND status NOT IN ('completed','cancelled')",
                                                (task["provider"], task["session"])) for ref in json.loads(body).get("_specs") or ()}
@@ -1452,7 +1453,7 @@ def _drift(db, ws, start, found, changed):
     """What this change left without its test or its code, and the code named by a specification that is another
     one while the specification stayed the same. In doubt, nothing: a false warning costs a good specification."""
     lost, moved = [], []
-    for ref in sorted(_naming(db, changed) | set(found)):
+    for ref in sorted(pages_naming(db, changed) | set(found)):
         name = _named(ws, ref, "")
         gone = [said for said, link in _gone(ws, ref) if ref in {*found, *changed} or link.partition("#")[0] in changed]
         old, now = (start.get("specs") or {}).get(ref, {}).get("held") or {}, _held(db, ref)

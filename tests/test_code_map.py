@@ -727,14 +727,150 @@ class OnlyWhoTakesIt(Outside, Fixture):
         self.assertEqual(self.users("run", "core.py"), {"perhaps.py": (7, "name"), "use.js": (1, "name"), "use.py": (2, "name")})
 
 
+PAGE = "# Prices\n\n## Requirements\n\n### REQ-001: The price\n\n- AC-001: given a box, it has a price\n  - Code: `app/prices/vat.py::rate`\n- AC-002: given no box, nothing is paid\n"
+
+
+class AWholeFolder(Outside, Fixture):
+    """Who uses a folder from outside, with the tests that get to it, its criteria and what was decided about it. Nothing of what is inside."""
+
+    run_cli = CodeMap.run_cli
+
+    def project(self):
+        self.write("app/__init__.py")
+        self.write("app/prices/__init__.py")
+        self.write("app/prices/vat.py", "def rate():\n    return 21\n")
+        self.write("app/prices/total.py", "from app.prices.vat import rate\n\n\ndef total():\n    return rate()\n")
+        self.write("app/prices/inner/deep.py", "def deep():\n    return 1\n")
+        self.write("app/shop.py", "from app.prices.total import total\nfrom app.prices.inner.deep import deep\n\n\ndef shop():\n    return total() + deep()\n")
+        self.write("app/words.py", "# of app/prices/\nrate = total = deep = 'app/prices/vat.py'\n")
+        self.write("tests/test_vat.py", "from app.prices.vat import rate\n\n\ndef test_rate():\n    rate()\n")
+        self.write("tests/test_shop.py", "from app.shop import shop\n\n\ndef test_shop():\n    shop()\n")
+
+    def impact(self, path, *argv):
+        return json.loads(self.run_cli("impact", path, "--json", *argv))
+
+    def test_what_it_says(self):
+        self.project()
+        self.write(".atipspec/specs/prices.md", PAGE)
+        text = self.run_cli("impact", "app/prices/")
+        self.assertEqual(text, "app/prices/  (4 files)\nCriteria in .atipspec/specs/prices.md: AC-001\nUsed from outside by (1 files):\n  app/shop.py:1  total.py, inner/deep.py\n"
+                               "Tests (2):\n  tests/test_vat.py\n  tests/test_shop.py  (through other files)\n")
+        data = self.impact("app/prices/")
+        self.assertEqual((data["start"], data["path"], data["inside"], data["tests"], data["tests_through"]),
+                         ("dir:root:app/prices", "app/prices/", 4, [{"path": "tests/test_vat.py", "by": "link"}], ["tests/test_shop.py"]))
+        self.assertEqual({(user["path"], user["by"], user["of"]) for user in data["users"]},
+                         {("app/shop.py", "link", "app/prices/total.py"), ("app/shop.py", "link", "app/prices/inner/deep.py"), ("tests/test_vat.py", "link", "app/prices/vat.py")})
+        self.assertLessEqual({"nodes", "edges", "unresolved", "cycles", "truncated", "depth", "users", "could_use", "not_looked_for", "symbols"}, set(data))
+        self.assertEqual(mcp.call(self.root, "graph", {"start": "app/prices/", "direction": "in"}), data)
+        self.assertEqual(self.run_cli("impact", "app/prices/inner").split("\n")[1:3], ["Used from outside by (1 files):", "  app/shop.py:2  deep.py"])
+        self.write("app/prices/inner/back.py", "from app.shop import shop\n\n\ndef back():\n    return shop()\n")
+        self.assertEqual({user["path"] for user in self.impact("app/prices/inner", "--depth", "2")["users"]}, {"app/shop.py", "tests/test_shop.py"})  # and not back.py
+
+    def test_the_ways_to_name_it(self):
+        self.project()
+        said = self.run_cli("impact", "app/prices/")
+        for path in ("app/prices", "./app/prices/", "dir:root:app/prices", str(self.root / "app/prices")):
+            self.assertEqual(self.run_cli("impact", path), said)
+        for cwd, path in (("app", "prices/"), ("app/prices", "."), ("tests", "../app/prices"), ("tests", "app/prices/")):
+            self.assertEqual(self.run_cli("impact", path, cwd=self.root / cwd), said)
+        self.write("app/prices.py", "x = 1\n")
+        self.assertEqual(self.impact("app/prices.py")["start"], "file:root:app/prices.py")
+        self.assertIn("  (", self.run_cli("impact", ".").split("\n")[0])
+        self.assertIn("not in the index", self.run_cli("impact", "app/nothing/"))
+        self.assertEqual(self.impact("app/shop.py/")["start"], "file:root:app/shop.py")
+
+    def test_each_repository_has_its_folders(self):
+        for name in ("api", "web"):
+            self.write(f"{name}/shared/__init__.py")
+            self.write(f"{name}/shared/util.py", "def helper():\n    return 1\n")
+            self.register(name)
+        self.write("api/only/__init__.py")
+        self.write("api/only/thing.py", "def thing():\n    return 1\n")
+        self.write("web/main.py", "from only.thing import thing\nfrom shared.util import helper\n\nthing(helper())\n")
+        text = self.run_cli("impact", "shared/", code=1)
+        self.assertIn("atipspec impact dir:api:shared", text)
+        self.assertIn("atipspec impact dir:web:shared", text)
+        self.assertIn("  web/main.py:2  util.py", self.run_cli("impact", "web/shared/"))
+        self.assertIn("Used from outside by: no file outside of it imports it", self.run_cli("impact", "api/shared/"))
+        for path in ("api/only/", "only/", "api/"):  # the last one is the whole repository
+            self.assertEqual({user["path"] for user in self.impact(path)["users"]}, {"web/main.py"}, path)
+
+    def test_one_that_is_gone_is_told_with_who_still_imports_it(self):
+        self.project()
+        self.run_cli("index")
+        for path in sorted((self.root / "app/prices").rglob("*.py")):
+            path.unlink()
+        self.write("main.py", "from app.prices import total\n\ntotal.total()\n")
+        text = self.run_cli("impact", "app/prices/")
+        self.assertIn("app/prices/: not in the index", text)
+        self.assertIn("  app/shop.py:1", text)
+        self.assertIn("  main.py:1", text)
+
+    def test_what_cannot_be_known_is_said(self):
+        self.write("svc/main.go", "package main\n")
+        self.assertIn("Used from outside by: not known, as the imports of .go files are not read", self.run_cli("impact", "svc/"))
+        self.write("svc/tool.py", "def tool():\n    return 1\n")
+        self.write("use.py", "from svc.tool import tool\n")
+        text = self.run_cli("impact", "svc/")
+        self.assertIn("  use.py:1  tool.py", text)
+        self.assertIn("There can be more users: the imports of .go files are not read", text)
+        self.write("docs/a.md", "# A\n")
+        self.assertIn("Used from outside by: nothing is linked to it. Who names a document is not looked for", self.run_cli("impact", "docs/"))
+        self.write("words/es.ts", "export const yes = 'sí'\n")
+        self.write("words/pt.ts", "export const yes = 'sim'\n")
+        self.write("page.ts", "export const said = (lang: string) => import(`./words/${lang}.ts`)\n")
+        text = self.run_cli("impact", "words/")
+        self.assertIn("Used from outside by: not known\nCould use it, by what they import:\n  page.ts:1  (words/*)", text)
+        self.write("any.ts", "export const any = (name: string) => import(name)\n")
+        self.write("alone/a.py", "x = 1\n")
+        self.write("alone/README.md", "# Alone\n")
+        self.assertIn("Used from outside by: no file outside of it imports it", self.run_cli("impact", "alone/"))  # no script imports what is in Python
+
+    def test_what_was_decided_about_it(self):
+        self.project()
+        self.entity("no-floats", "constraint", text="Money is never a float", links=[{"type": "affects", "to": "file:root:app/prices/vat.py"}])
+        self.entity("whole-app", "decision", text="One process", links=[{"type": "affects", "to": "dir:root:app"}])
+        self.entity("by-name", "decision", text="What is paid is worked out in `app/prices/total.py`")
+        self.entity("other", "decision", text="Nothing of my-app/prices/ nor of app/prices-old is kept", links=[{"type": "affects", "to": "file:root:app/shop.py"}])
+        self.entity("old", "decision", text="app/prices/ is a service", state="superseded")
+        self.entity("any-word", "decision", text="The app is in two languages")
+        self.write(".atipspec/specs/prices.md", PAGE)
+        self.write(".atipspec/decisions/rounding.md", "---\ntitle: Rounded at the end\nstatus: accepted\naffects: [prices]\n---\n\n# Rounded at the end\n")
+        data = self.impact("app/prices/")
+        self.assertEqual([(one["title"], one["agreed"]) for one in data["decisions"]], [("What is paid is worked out in `app/prices/total.py`", True), ("Money is never a float", True), ("One process", True), ("Rounded at the end", False)])
+        text = self.run_cli("impact", "app/prices/")
+        self.assertIn("Decided in .atipspec/memory/no-floats.json: Money is never a float\n", text)
+        self.assertIn("Decided in .atipspec/decisions/rounding.md: Rounded at the end  (no yes of a person is on record)\n", text)
+        self.assertEqual({user["path"] for user in data["users"]}, {"app/shop.py", "tests/test_vat.py"})
+        self.assertEqual([Path(one["path"]).stem for one in self.impact("app/")["decisions"]], ["by-name", "no-floats", "other", "whole-app", "rounding"])
+
+    def test_a_long_answer_is_cut_and_counted(self):
+        self.write("core/__init__.py")
+        self.write("core/it.py", "def it():\n    return 1\n")
+        for n in range(130):
+            self.write(f"callers/module_{n:03}.py", "from core.it import it\n\ndef go():\n    return it()\n")
+            self.write(f".atipspec/specs/page-{n:03}.md", PAGE.replace("app/prices/vat.py::rate", "core/it.py::it"))
+            self.entity(f"rule-{n:03}", "constraint", text="Read core/it.py first")
+        text = self.run_cli("impact", "core/")
+        self.assertLessEqual(len(text), 1500)
+        for more in (r"\+\d+ more specifications\n", r"\+\d+ more decisions\n", r"\+\d+ more: atipspec impact core/ --json"):
+            self.assertRegex(text, more)
+        self.assertIn("Used from outside by (130 files):", text)
+        data = self.impact("core/")
+        self.assertEqual((len(data["users"]), len(data["criteria"]) + data["criteria_more"], len(data["decisions"]) + data["decisions_more"]), (260, 130, 130))
+        cut = mcp.call(self.root, "graph", {"start": "core/", "direction": "in"})
+        self.assertEqual((len(cut["criteria"]), cut["criteria_more"], len(cut["decisions"]), cut["decisions_more"]), (mcp.MOST, 130 - mcp.MOST) * 2)
+
+
 class TheLengthOfAnAnswer(unittest.TestCase):
     def test_it_is_never_over_its_limit(self):
         """With no tests, and whatever the length of each path is."""
         for length in range(8, 60):
-            users = [{"path": f"{'x' * length}{n:03}.py", "line": 1, "symbol": "", "uses": "it", "how": "calls", "by": "link"} for n in range(200)]
-            text = render.impacted({"start": "core", "path": "core.py", "nodes": [{"id": "core", "state": "observed"}], "symbols": [], "users": users, "could_use": [], "not_looked_for": None, "tests": []}, "core.py", [])
-            self.assertLessEqual(len(text) + 1, 1500)
-            self.assertTrue(text.endswith("\nTests: none linked to it"))
+            for holds in ({}, {"inside": 3}):
+                users = [{"path": f"{'x' * length}{n:03}.py", "line": 1, "symbol": "", "uses": "it", "how": "calls", "by": "link", "of": "core/it.py"} for n in range(200)]
+                text = render.impacted({"start": "core", "path": "core/", "nodes": [{"id": "core", "state": "observed"}], "symbols": [], "users": users, "could_use": [], "not_looked_for": None, "tests": [], **holds}, "core/", [])
+                self.assertLessEqual(len(text) + 1, 1500)
+                self.assertTrue(text.endswith("\nTests: none linked to it"))
 
 
 class WhatOneAnswerReads(Outside, Fixture):

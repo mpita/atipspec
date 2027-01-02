@@ -14,7 +14,7 @@ from pathlib import Path, PurePosixPath
 
 from ..errors import AtipSpecError
 from ..trust import read_regular
-from .given import accepted, telling, waiting
+from .given import BINDS, accepted, telling, waiting
 from .modules import DEPENDENCIES, OUTSIDE, UNRESOLVED, Modules, gone
 from .reader import SCRIPT
 from .store import clean_text, get
@@ -187,7 +187,28 @@ def _shown(ws, repo, name):
     return name if folder == "." else f"{folder}/{name}"
 
 
+def holds(key):
+    """(repository, how what is inside of it starts) of a folder, or of a whole repository, else None."""
+    kind, _, rest = key.partition(":")
+    repo, _, name = rest.partition(":")
+    return (repo, name + "/" if name else "") if kind in ("dir", "repo") else None
+
+
+def after(start):
+    """Where what starts like this ends, in the order of its text."""
+    return start[:-1] + chr(ord(start[-1]) + 1)
+
+
+def inside(db, key):
+    """The files that a folder has, with those of the folders in it. None when it is no folder."""
+    if not (folder := holds(key)):
+        return None
+    return [row[0] for row in db.execute("SELECT id FROM files WHERE repo=? AND substr(path,1,?)=? ORDER BY path", (folder[0], len(folder[1]), folder[1]))]
+
+
 def _place(db, ws, key):
+    if folder := holds(key):
+        return {"path": _shown(ws, *folder) or "./", "line": None, "end": None}
     row = db.execute("SELECT owner,payload FROM nodes WHERE id=?", (key,)).fetchone()
     where = _file(row["owner"] if row else key)
     span = (json.loads(row["payload"]) or {}) if row and "#" in key else {}
@@ -213,7 +234,7 @@ class _Map:
     """What one answer looks up once, however many definitions it is about. It opens only the files that write what is looked for."""
 
     def __init__(self, db, ws, history):
-        self.db = db
+        self.db, self.ws = db, ws
         self.files = {row["id"]: _shown(ws, row["repo"], row["path"])
                       for row in db.execute("SELECT id,repo,path FROM files ORDER BY repo,path")}
         self.refs = {path: ref for ref, path in self.files.items()}
@@ -524,19 +545,54 @@ def _written(m, home, symbol, names, own, linked, types):
     return found, reach
 
 
+def _from_outside(m, key, types):
+    """Who uses a folder, or something in it, from another place: by a link only, as no name says of which folder it is. One row for a file
+    and what it uses, that is ``uses`` of the file ``of``. The criteria and the decisions about it are told apart."""
+    repo, start = holds(key)
+    wanted = f"type NOT IN ({','.join('?' for _ in NOT_A_USE)})" + f" AND type IN ({','.join('?' for _ in types)})" * bool(types) + m.live
+    select, rows, own = "SELECT source,target,type,provenance,owner FROM edges WHERE ", [], f"file:{repo}:{start}"
+    for kind in ("file:", "dir:", UNRESOLVED):  # others can import what is gone from it
+        low = f"{kind}{repo}:{start}"
+        rows += m.db.execute(f"{select} target>=? AND target<? AND NOT (owner>=? AND owner<?) AND {wanted}", (low, after(low), own, after(own), *NOT_A_USE, *types))
+    for whole in (key, f"{UNRESOLVED}{repo}:{start[:-1]}"):  # a folder can be imported, also when no file stands for it
+        rows += m.db.execute(f"{select} target=? AND {wanted}", (whole, *NOT_A_USE, *types))
+    apart = {row[0] for row in m.db.execute(f"SELECT id FROM nodes WHERE kind IN ({','.join('?' for _ in BINDS)},'requirement','specification')", BINDS)}
+    found = {}
+    for row in sorted(rows, key=lambda row: (len(row["provenance"]), *row)):  # the first line of each one
+        by = row["owner"] if row["owner"] in m.files and ":.atipspec/" not in row["owner"] else row["source"]
+        if row["source"] not in apart and not row["owner"].startswith(own) and "*" not in row["target"]:  # with a *, it is one of those that could use it
+            found.setdefault((by, row["target"]), row)
+    users = [{**_link(m, row), "of": _shown(m.ws, *target.partition("#")[0].split(":", 2)[1:]) if target.count(":") > 1 else None}
+             for (_, target), row in found.items()]
+    return sorted(users, key=lambda user: (user["path"] or "", user["line"] or 0, user["of"] or "", user["uses"]))
+
+
+def _reaching(m, files):
+    """(the files that import one of these, those that get to one through them, however far)"""
+    levels, found, every = [], set(files), set()
+    while found:
+        found = {row[0] for row in m.db.execute(f"SELECT DISTINCT owner FROM json_each(?) CROSS JOIN edges ON target=value WHERE edges.type='imports'{m.live}", (json.dumps(sorted(found)),))} - every
+        levels.append(found)
+        every |= found
+    return levels[0] if levels else set(), every - (levels[0] if levels else set())
+
+
 def _could_use(m, key, users):
-    """Who imports something that could be this file, and nobody can know by reading: [{path, line, what it imports}]. If nobody uses
-    it, also who imports what has no name until it runs, that can be any file."""
-    where = _file(key)
-    if not where:
+    """Who imports something that could be this file, or one of this folder, and nobody can know by reading: [{path, line, what it imports}].
+    If nobody uses it, also who imports what has no name until it runs, that can be any file."""
+    where, folder = _file(key), holds(key)
+    if not where and not folder:
         return []
-    home, linked = key.partition("#")[0], {user["path"] for user in users if user["by"] == "link"}
-    any_file = f"{UNRESOLVED}{where[0]}:*"
-    rows = m.db.execute("""SELECT c.owner,c.provenance,i.target FROM edges c JOIN edges i ON i.owner=c.owner AND i.type='imports'
-        AND i.provenance=c.provenance WHERE c.target=? AND c.type='could-import' ORDER BY c.owner,c.provenance""", (home,)).fetchall()
+    repo, name = where or folder
+    homes = [key.partition("#")[0]] if where else inside(m.db, key)
+    linked = {user["path"] for user in users if user["by"] == "link"}
+    rows = m.db.execute("""SELECT c.owner,c.provenance,i.target FROM json_each(?) CROSS JOIN edges c ON c.target=value JOIN edges i ON i.owner=c.owner AND i.type='imports'
+        AND i.provenance=c.provenance WHERE c.type='could-import' ORDER BY c.owner,c.provenance""", (json.dumps(homes),)).fetchall()
     if not rows and not users:
-        rows = m.db.execute("SELECT owner,provenance,target FROM edges WHERE target=? AND type='imports' ORDER BY owner", (any_file,)).fetchall()
-        rows = [row for row in rows if row["owner"] != home and row["owner"].endswith(".py") == where[1].endswith(".py")]
+        rows = m.db.execute("SELECT owner,provenance,target FROM edges WHERE target=? AND type='imports' ORDER BY owner", (f"{UNRESOLVED}{repo}:*",)).fetchall()
+        python = {home.endswith(".py") for home in homes if where or home.endswith(CODE)}  # one language does not import the other
+        rows = [row for row in rows if row["owner"].endswith(".py") in python]
+    rows = [row for row in rows if row["owner"] not in homes]
     found = {m.files[owner]: {"path": m.files[owner], "line": int(origin.rpartition(":")[2]), "imports": target.split(":", 2)[2]}
              for owner, origin, target in rows if owner in m.files and m.files[owner] not in linked}
     return list(found.values())
@@ -546,9 +602,15 @@ def _not_looked_for(m, key, types):
     """What can be said of something when no use of it was found, or None: no indexed file writes its name."""
     from .quality import PROGRAM
 
-    where = _file(key)
+    where, files = _file(key), inside(m.db, key)
     if types:
         return "nothing with that relation"
+    if files:
+        read = any(file.endswith((".py", *SCRIPT)) for file in files)
+        others = sorted({PurePosixPath(file).suffix.lower() for file in files if PROGRAM.search(file) and not file.endswith((".py", *SCRIPT))})
+        if others:
+            return f"not known, as the imports of {', '.join(others)} files are not read"
+        return "no file outside of it imports it" if read else "nothing is linked to it. Who names a document is not looked for"
     if not where:
         return "nothing is linked to it" if m.db.execute("SELECT 1 FROM nodes WHERE id=?", (key,)).fetchone() else "not known, as it is not in the index"
     suffix = PurePosixPath(where[1]).suffix.lower()
@@ -616,17 +678,22 @@ def impact(db, ws, start, *, depth=1, relation=None, history=False):
 
     types = stored_types(relation) if relation else ()
     m = _Map(db, ws, history)
-    users, seen, frontier = {}, {start}, [start]
+    folder, held = holds(start), set(inside(db, start) or ())
+    users, seen, frontier = {}, {start, *held}, [start]
     for step in range(depth):
         for key in frontier:
-            users.update((tuple(user.values()), user) for user in _uses(m, key, types=types, by_name=not step))
+            found = _from_outside(m, key, types) if folder and not step else _uses(m, key, types=types, by_name=not step)
+            if folder:  # who uses it is who does from outside of it
+                found = [user for user in found if m.refs.get(user["path"]) not in held]
+                m.near.update((m.refs[user["path"]], None) for user in found if user["path"] in m.refs)
+            users.update((tuple(user.values()), user) for user in found)
         frontier = [key for key in m.near if key not in seen]
         seen.update(frontier)
     users = list(users.values())
     tests = {u["path"]: u["by"] for u in sorted(users, key=lambda u: u["by"], reverse=True)  # a link wins
              if u["path"] and TEST_PATH.search(u["path"])}
     where = _file(start)
-    symbols, missing = [], False
+    symbols, missing, more = [], False, {}
     if where:
         stem = PurePosixPath(where[1]).stem.lower()
         named = {f"test_{stem}", f"{stem}_test", f"{stem}.test", f"{stem}.spec", f"{stem}test"}
@@ -638,18 +705,23 @@ def impact(db, ws, start, *, depth=1, relation=None, history=False):
             symbols.append({"title": row["title"], "line": span.get("line"), "end": span.get("end")})
         file = start.partition("#")[0]
         missing = file != start and file in m.files and not db.execute("SELECT 1 FROM nodes WHERE id=?", (start,)).fetchone()
+    elif folder:  # also the tests inside of it, as they are the first that a change of it can break
+        near, far = ({path for ref in refs if TEST_PATH.search(path := m.files[ref])} for refs in _reaching(m, held))
+        tests.update(dict.fromkeys(near, "link"))
+        more = {"inside": len(held), "tests_through": sorted(far - tests.keys())}
     could = _could_use(m, start, users)
-    why = None if users or could else _not_looked_for(m, start, types)
+    why = None if (users or could) and not folder else _not_looked_for(m, start, types)
+    why = why if not folder or not (users or could) or why.startswith("not known") else None  # of a folder, a part may not be known
     vars(m).clear()  # as in find()
     return {"start": start, "path": _place(db, ws, start)["path"], "symbols": sorted(symbols, key=lambda s: s["line"] or 0),
             "users": users, "could_use": could, "not_looked_for": why,
-            "tests": [{"path": path, "by": by} for path, by in sorted(tests.items())],
+            "tests": [{"path": path, "by": by} for path, by in sorted(tests.items())], **more,
             **({"missing_symbol": start.partition("#")[2]} if missing else {})}
 
 
 def resolve(db, ws, start, cwd=None):
-    """``start`` as a node ID. A plain path may be relative to the current folder, to the workspace or, when it
-    is neither, to any repository; two files are never chosen between."""
+    """``start`` as a node ID. A plain path, of a file or of a folder, may be relative to the current folder, to the workspace or, when it
+    is neither, to any repository; two are never chosen between."""
     if not Path(start).is_absolute() and (":" in start or db.execute("SELECT 1 FROM nodes WHERE id=?", (start,)).fetchone()):
         return start
     name, mark, symbol = start.partition("#")
@@ -667,14 +739,24 @@ def resolve(db, ws, start, cwd=None):
                 found.append(f"file:{repo}:{path.relative_to(roots[repo]).as_posix()}")
         return list(dict.fromkeys(found))
 
+    def folder(key):
+        repo, path = _file(key)
+        return f"repo:{repo}" if path == "." else f"dir:{repo}:{path}"
+
+    def files(keys):
+        return [k for k in keys if db.execute(known, (k,)).fetchone()]
+
+    def folders(keys):
+        return [] if mark else [k for k in map(folder, keys) if db.execute("SELECT 1 FROM nodes WHERE id=?", (k,)).fetchone()]
+
     near = candidates([Path(cwd) if cwd else ws.root, ws.root])
-    inside = candidates(roots.values())
-    for found in (
-        [k for k in near if db.execute(known, (k,)).fetchone()],
-        [k for k in inside if db.execute(known, (k,)).fetchone()],
-        # A file that is gone is still what others import.
-        [k for k in [*near, *inside] if any(db.execute(linked, (t, t + "#", t + "$")).fetchone() for t in (k, gone(k)))],
-    ):
+    others = candidates(roots.values())
+    # What is gone is still what others import.
+    gone_file = [k for k in [*near, *others] if any(db.execute(linked, (t, t + "#", t + "$")).fetchone() for t in (k, gone(k)))]
+    gone_folder = [folder(k) for k in [*near, *others] if any(db.execute(linked, ("", t + "/", t + "0")).fetchone() for t in (k, k.replace("file:", UNRESOLVED, 1)))]
+    near_folder = folders(near[:1] if name.startswith(".") else near)
+    for found in (near_folder, folders(others), gone_folder, files(near), files(others), gone_file) if name.endswith(("/", os.sep)) else (
+            files(near), near_folder, files(others), folders(others), gone_file, gone_folder):
         found = list(dict.fromkeys(found))
         require(len(found) < 2, f"{start} is ambiguous. Name one of:\n" + "\n".join(
             f"  atipspec impact {shlex.quote(k + mark + symbol)}" for k in found))

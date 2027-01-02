@@ -519,7 +519,8 @@ en las definiciones, `used_by`, completo, `could_use`, con `path`, `line` y lo q
 (`*` es lo que solo se sabe mientras se ejecuta), y `not_looked_for`, lo que se puede decir cuando no hay ninguno;
 `workspace search` sigue imprimiendo JSON.
 
-Por MCP, `search` y `graph` recortan las listas largas `used_by`, `users`, `could_use`, `tests` y `symbols`:
+Por MCP, `search` y `graph` recortan las listas largas `used_by`, `users`, `could_use`, `tests`, `tests_through`, `symbols`,
+`criteria` y `decisions`:
 `..._more` cuenta lo que queda y `all` es la orden que lo imprime,
 con los mismos `--depth`, `--limit`, `--relation` y `--history`. Las definiciones de un `search`
 se reparten 40 entradas de `used_by`.
@@ -599,8 +600,8 @@ atipspec impact ID [--root DIR] [--depth D] [--direction in|out|both] [--limit N
 ```
 
 Empieza por las aristas entrantes para identificar los consumidores afectados. `ID` es el ID de un
-nodo o una ruta normal, relativa a la carpeta actual o al workspace (con varios repositorios,
-también a uno de ellos cuando ningún otro tiene ese archivo); una ruta ambigua lista los
+nodo o la ruta normal de un archivo o de una carpeta, relativa a la carpeta actual o al workspace (con varios
+repositorios, también a uno de ellos cuando ningún otro la tiene); una ruta ambigua lista los
 candidatos. `graph` admite lo mismo. La respuesta, de 1500 caracteres como máximo, lista lo que
 define el archivo, los archivos que lo usan con los nombres que usan, y sus pruebas (`by name`
 cuando solo las une el nombre del archivo de prueba). Además de los enlaces del grafo, lista quien toma con un
@@ -612,6 +613,19 @@ diciendo quién lo importa. Cuando no encuentra ningún uso, dice por qué si no
 programa en un lenguaje cuyos imports no se leen. `--json` da el registro del grafo más `start`, `path`,
 `symbols`, `users`, `could_use`, `not_looked_for` (ese motivo, o null), `tests` y, para un símbolo que el archivo ya no tiene, `missing_symbol`. Con
 `--direction out` imprime el registro del grafo. Valen los límites de `search`.
+
+**De una carpeta** (`atipspec impact src/prices/`, o `.`) dice quién la usa desde fuera, y no lo que se usa dentro:
+
+- cada archivo de fuera, con los archivos de la carpeta que usa. Solo cuentan los imports y los enlaces, y ningún nombre;
+- las pruebas que importan algo de ella, también las que están dentro, y después las que llegan a ella a través de otros archivos (`through other files`);
+- los criterios cuyo `Code:` o `Test:` nombra un archivo suyo;
+- lo que se decidió sobre ella: lo enlazado a ella, a algo de dentro o a una carpeta en la que está; lo que la nombra por su ruta; y lo que
+  afecta (`affects`) a una de esas especificaciones. Dice cuándo no consta el sí de una persona.
+
+De las especificaciones y de las decisiones se leen hasta 100 de cada, y el resto se cuenta. La carpeta de un repositorio registrado es el
+repositorio entero, y quienes lo usan son los demás. En `--json` una carpeta tiene además `inside` (cuántos archivos tiene), `tests_through`,
+`criteria`, `decisions` (`title`, `path` y `agreed`), `criteria_more`, `decisions_more` y, en cada usuario, `of`: el archivo que usa. Ahí
+`not_looked_for` puede venir con usuarios, cuando una parte de la carpeta está en un lenguaje cuyos imports no se leen.
 
 ### `atipspec approve`
 

@@ -500,7 +500,8 @@ and, for definitions, `used_by`, whole, `could_use`, with the `path`, the `line`
 (`*` is what is known only while it runs), and `not_looked_for`, what can be said when there is none of them;
 `workspace search` keeps printing JSON.
 
-Over MCP, `search` and `graph` cut long `used_by`, `users`, `could_use`, `tests` and `symbols` lists: `..._more` counts what is left and `all` is the command that prints it, with the same `--depth`, `--limit`,
+Over MCP, `search` and `graph` cut long `used_by`, `users`, `could_use`, `tests`, `tests_through`, `symbols`, `criteria`
+and `decisions` lists: `..._more` counts what is left and `all` is the command that prints it, with the same `--depth`, `--limit`,
 `--relation` and `--history`. The definitions of one `search` share 40 `used_by` entries.
 
 Known limits of these uses:
@@ -575,9 +576,9 @@ does not have; an entity that the memory or a decision has as proposed, inferred
 atipspec impact ID [--root DIR] [--depth D] [--direction in|out|both] [--limit N] [--relation TYPE] [--history] [--json]
 ```
 
-Start with incoming edges to identify affected consumers. `ID` is a node ID or a plain path,
-relative to the current folder or to the workspace (with several repositories, also to one of
-them when no other has that file); an ambiguous path lists the candidates. `graph` takes the same.
+Start with incoming edges to identify affected consumers. `ID` is a node ID or the plain path of a file or of
+a folder, relative to the current folder or to the workspace (with several repositories, also to one of
+them when no other has it); an ambiguous path lists the candidates. `graph` takes the same.
 The answer, at most 1500 characters, lists what the file defines, the files that use it with the
 names they use, and its tests (`by name` when only the test file's name links them). Besides the
 graph's links, it lists who takes by an import a name the file defines or, when it is no JavaScript or TypeScript
@@ -588,6 +589,19 @@ is still told with who imports it. When no use is found it says why if it was no
 program in a language whose imports are not read. `--json` gives the graph record plus `start`, `path`,
 `symbols`, `users`, `could_use`, `not_looked_for` (that reason, or null), `tests` and, for a symbol the file no longer has, `missing_symbol`. With
 `--direction out` it prints the graph record. The limits of `search` apply.
+
+**Of a folder** (`atipspec impact src/prices/`, or `.`) it says who uses it from outside, and not what is used inside:
+
+- each file from outside, with the files of the folder that it uses. Only imports and links count, and no name;
+- the tests that import something of it, also those that are in it, and then those that get to it `through other files`;
+- the criteria whose `Code:` or `Test:` names a file of it;
+- what was decided about it: what is linked to it, to something in it or to a folder that it is in; what names it by its path; and what
+  `affects` one of those specifications. It says when no yes of a person is on record.
+
+The specifications and the decisions are read up to 100 of each, and the rest is counted. The folder of a registered repository is the
+whole repository, and who uses it are the others. In `--json` a folder also has `inside` (how many files it has), `tests_through`,
+`criteria`, `decisions` (`title`, `path` and `agreed`), `criteria_more`, `decisions_more` and, in each user, `of`: the file that it uses. There
+`not_looked_for` can come with users, when a part of the folder is in a language whose imports are not read.
 
 ### `atipspec approve`
 

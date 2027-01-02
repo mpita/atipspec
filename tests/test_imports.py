@@ -376,7 +376,7 @@ class WhatIsAnswered(Outside, Fixture):
         self.write("src/a.py", "x = 1\n")
         self.write("src/b.py", "import a\n")
         for path, said in (("main.go", "no file writes its name. Who uses it is not known: the imports of .go files are not read"), ("notes.md", "nothing is linked to it. Who names a document is not looked for"),
-                           ("src", "not known, as it is not in the index"), ("gone.py", "not known, as it is not in the index")):
+                           ("src", "no file outside of it imports it"), ("nowhere/", "not known, as it is not in the index"), ("gone.py", "not known, as it is not in the index")):
             with self.subTest(path):
                 self.assertRegex(self.run_cli("impact", path), rf"Used (?:from outside )?by: {re.escape(said)}\n")
         self.assertIn("Used by: nothing with that relation\n", self.run_cli("impact", "src/a.py", "--relation", "calls"))
@@ -464,6 +464,8 @@ class InAConversation(Work):
                 self.assertEqual((task["provider"], task["risk"]), (client, "MODERATE"))
                 self.assertEqual([c["status"] for c in task["checks"] if c["name"] == "behavioral tests"], ["BLOCKED"])
                 self.assertIn("  backend/shop/cart.py:1  current\n", self.agent("impact", "backend/core/tenant.py", session=session, name=client)[1])
+                self.assertIn("backend/core/  (2 files)\nUsed from outside by (2 files):\n  backend/manage.py:1  __init__.py\n  backend/shop/cart.py:1  tenant.py\n",
+                              self.agent("impact", "backend/core/", session=session, name=client)[1])
 
 
 def everything(db):

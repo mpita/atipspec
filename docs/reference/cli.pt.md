@@ -520,7 +520,8 @@ e, nas definições, `used_by`, completo, `could_use`, com `path`, `line` e o qu
 (`*` é o que só se sabe enquanto roda), e `not_looked_for`, o que se pode dizer quando não há nenhum;
 `workspace search` continua a imprimir JSON.
 
-Por MCP, `search` e `graph` cortam as listas longas `used_by`, `users`, `could_use`, `tests` e `symbols`:
+Por MCP, `search` e `graph` cortam as listas longas `used_by`, `users`, `could_use`, `tests`, `tests_through`, `symbols`,
+`criteria` e `decisions`:
 `..._more` conta o que sobra e `all` é o comando que o imprime,
 com os mesmos `--depth`, `--limit`, `--relation` e `--history`. As definições de um `search`
 dividem 40 entradas de `used_by`.
@@ -599,8 +600,8 @@ atipspec impact ID [--root DIR] [--depth D] [--direction in|out|both] [--limit N
 ```
 
 Comece pelas arestas de entrada para identificar os consumidores afetados. `ID` é o ID de um nó ou
-um caminho normal, relativo à pasta atual ou ao workspace (com vários repositórios, também a um
-deles quando nenhum outro tem esse arquivo); um caminho ambíguo lista os candidatos. `graph` aceita
+o caminho normal de um arquivo ou de uma pasta, relativo à pasta atual ou ao workspace (com vários repositórios,
+também a um deles quando nenhum outro o tem); um caminho ambíguo lista os candidatos. `graph` aceita
 o mesmo. A resposta, de no máximo 1500 caracteres, lista o que o arquivo define, os arquivos que o
 usam com os nomes que usam, e os seus testes (`by name` quando só o nome do arquivo de teste os
 liga). Além das ligações do grafo, lista quem toma com um import um nome que o arquivo define ou, quando não é um módulo de
@@ -613,6 +614,19 @@ numa linguagem cujos imports não são lidos. `--json` dá
 o registro do grafo mais `start`, `path`, `symbols`, `users`, `could_use`, `not_looked_for` (esse motivo, ou null), `tests` e, para um símbolo que o
 arquivo já não tem, `missing_symbol`. Com `--direction out` imprime o registro do grafo. Valem os
 limites de `search`.
+
+**De uma pasta** (`atipspec impact src/prices/`, ou `.`) diz quem a usa de fora, e não o que se usa dentro:
+
+- cada arquivo de fora, com os arquivos da pasta que usa. Só contam os imports e as ligações, e nenhum nome;
+- os testes que importam algo dela, também os que estão dentro, e depois os que chegam a ela através de outros arquivos (`through other files`);
+- os critérios cujo `Code:` ou `Test:` nomeia um arquivo seu;
+- o que se decidiu sobre ela: o ligado a ela, a algo de dentro ou a uma pasta em que está; o que a nomeia pelo seu caminho; e o que
+  afeta (`affects`) uma dessas especificações. Diz quando não consta o sim de uma pessoa.
+
+Das especificações e das decisões são lidas até 100 de cada, e o resto é contado. A pasta de um repositório registrado é o
+repositório inteiro, e quem o usa são os outros. Em `--json` uma pasta tem também `inside` (quantos arquivos tem), `tests_through`,
+`criteria`, `decisions` (`title`, `path` e `agreed`), `criteria_more`, `decisions_more` e, em cada usuário, `of`: o arquivo que usa. Aí
+`not_looked_for` pode vir com usuários, quando uma parte da pasta está numa linguagem cujos imports não são lidos.
 
 ### `atipspec approve`
 
