@@ -1,0 +1,10 @@
+{
+  "name": "boxes",
+  "private": true,
+  "workspaces": ["packages/*", "apps/*"],
+  "scripts": {
+    "build": "tsc --build packages/dates packages/prices packages/routes",
+    "test": "npm test --workspaces --if-present"
+  },
+  "devDependencies": { "typescript": "^5.6.0", "@types/node": "^22.0.0" }
+}

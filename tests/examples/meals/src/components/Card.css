@@ -1,0 +1,7 @@
+.card .back {
+  display: none;
+}
+
+.card:hover .back {
+  display: block;
+}
