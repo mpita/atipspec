@@ -601,7 +601,8 @@ program in a language whose imports are not read. `--json` gives the graph recor
 
 **Of a folder** (`atipspec impact src/prices/`, or `.`) it says who uses it from outside, and not what is used inside:
 
-- each file from outside, with the files of the folder that it uses. Only imports and links count, and no name;
+- each file from outside, with the files of the folder that it uses, also when it takes them from another file outside that hands them on
+  (an `index.ts`, an `__init__.py`). Only imports and links count, and never a name alone;
 - the tests that import something of it, also those that are in it, and then those that get to it `through other files`;
 - the criteria whose `Code:` or `Test:` names a file of it;
 - what was decided about it: what is linked to it, to something in it or to a folder that it is in; what names it by its path; and what

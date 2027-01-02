@@ -868,6 +868,29 @@ class AWholeFolder(Outside, Fixture):
         self.assertIn("not in the index", self.run_cli("impact", "app/nothing/"))
         self.assertEqual(self.impact("app/shop.py/")["start"], "file:root:app/shop.py")
 
+    def test_who_takes_it_from_a_file_outside_that_hands_it_on_uses_it(self):
+        self.write("web/parts/button/button.tsx", "export function Button() {}\nexport interface Props {}\n")
+        self.write("web/parts/button/index.ts", "export * from './button'\n")
+        self.write("web/parts/index.ts", "export * from './button'\nexport * from './row'\n")
+        self.write("web/parts/row.tsx", "export function Row() {}\n")
+        self.write("web/index.ts", "export * from './parts'\nexport * as parts from './parts'\n")
+        for name, text in {"a": "import { Button } from './parts'\n", "b": "import {\n  Row,\n  Button,\n} from '.'\n", "c": "import { Row } from './parts'\n", "d": "import { parts } from '.'\n\nhold(parts.Button)\n", "a.test": "import { Props } from './parts'\n"}.items():
+            self.write(f"web/{name}.ts", text)
+        text = self.run_cli("impact", "web/parts/button/")
+        self.assertEqual(text, "web/parts/button/  (2 files)\nUsed from outside by (4 files):\n  web/a.ts:1  button.tsx\n  web/b.ts:4  button.tsx\n  web/parts/index.ts:1  index.ts\n  web/d.ts:1  button.tsx  (by name)\n"
+                               "Tests (1):\n  web/a.test.ts\n")
+        self.assertEqual({(user["path"], user["of"]) for user in self.impact("web/parts/")["users"]} - {("web/index.ts", "web/parts/index.ts")},
+                         {(f"web/{name}.ts", f"web/parts/{of}.tsx") for name, of in (("a", "button/button"), ("b", "row"), ("b", "button/button"), ("c", "row"), ("d", "button/button"), ("a.test", "button/button"))} | {(f"web/{name}.ts", "web/parts/index.ts") for name in ("a", "c", "a.test")})
+        self.project()
+        self.write("app/__init__.py", "from app.prices.total import total, ROUND\n")
+        self.write("app/menu.py", "from app.prices.vat import rate\n")  # what it takes is for itself
+        self.write("main.py", "from app import total\n\ntotal()\n")
+        self.write("other.py", "from app.menu import rate\n")
+        self.write("round.py", "from app import ROUND\n")
+        self.write("whole.py", "import app\n\napp.total()\n")
+        self.write("nothing.py", "import app\n\napp.shop()\n")
+        self.assertEqual({user["path"] for user in self.impact("app/prices/")["users"]}, {"app/__init__.py", "app/menu.py", "app/shop.py", "main.py", "round.py", "whole.py", "tests/test_vat.py"})
+
     def test_each_repository_has_its_folders(self):
         for name in ("api", "web"):
             self.write(f"{name}/shared/__init__.py")

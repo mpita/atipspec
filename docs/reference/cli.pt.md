@@ -626,7 +626,8 @@ limites de `search`.
 
 **De uma pasta** (`atipspec impact src/prices/`, ou `.`) diz quem a usa de fora, e não o que se usa dentro:
 
-- cada arquivo de fora, com os arquivos da pasta que usa. Só contam os imports e as ligações, e nenhum nome;
+- cada arquivo de fora, com os arquivos da pasta que usa, também quando os toma de outro arquivo de fora que os repassa (um
+  `index.ts`, um `__init__.py`). Só contam os imports e as ligações, e nunca um nome sozinho;
 - os testes que importam algo dela, também os que estão dentro, e depois os que chegam a ela através de outros arquivos (`through other files`);
 - os critérios cujo `Code:` ou `Test:` nomeia um arquivo seu;
 - o que se decidiu sobre ela: o ligado a ela, a algo de dentro ou a uma pasta em que está; o que a nomeia pelo seu caminho; e o que

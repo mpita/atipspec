@@ -683,7 +683,39 @@ def _from_outside(m, key, types):
             found.setdefault((by, row["target"]), row)
     users = [{**_link(m, row), "of": _shown(m.ws, *target.partition("#")[0].split(":", 2)[1:]) if target.count(":") > 1 else None}
              for (_, target), row in found.items()]
+    users += _through(m, repo, own) if not types or "imports" in types else []
     return sorted(users, key=lambda user: (user["path"] or "", user["line"] or 0, user["of"] or "", user["uses"]))
+
+
+def _through(m, repo, start):
+    """Who takes something of a folder, whose files start like this, from a file outside of it that hands it on, as an `index.ts` or an
+    `__init__.py` does. Of who takes all of that one, only its name says what it uses."""
+    homes, pending = defaultdict(set), []  # {file of the folder: what is taken of it, to hand it on}
+
+    def handing(ref):
+        for _, file, its in m.hands(ref) if not ref.endswith(".py") or _file(ref)[1].rpartition("/")[2] == "__init__.py" else ():
+            if file.startswith(start):
+                if file not in homes:
+                    pending.append(file)
+                homes[file].update([its] if its[:1] != "*" else [])
+
+    outside = m.db.execute(f"SELECT DISTINCT owner FROM edges CROSS JOIN names USING(owner) WHERE target>=? AND target<? AND type='imports' AND NOT (owner>=? AND owner<?) AND given!='[]'{m.live}", (start, after(start)) * 2)
+    for (ref,) in outside.fetchall():
+        handing(ref)
+    while pending:
+        handing(pending.pop())
+    for home in homes:
+        homes[home] |= _handed(m, home, {row[0] for row in m.db.execute(f"SELECT title FROM nodes WHERE owner=? AND {SYMBOL} AND kind!='test' AND instr(title,'.')=0", (home,))})
+    m.writing(_words(set().union(*homes.values())))  # asked once for all
+    found = []
+    for home, names in sorted(homes.items()):
+        every, reach, known = m.reach(home, names)
+        for ref in sorted(ref for ref in reach - m.importers(home) if not ref.startswith(start)):
+            for file, its in dict.fromkeys((file, its) for file, its, _ in m.ways(ref) if file in known) or [(file, "*") for file in sorted(known) if ref in m.importers(file)]:
+                sure, held = its in known[file], its == "*" or "*" + its in known[file]
+                if name := its if sure else next((name for name in sorted(_words(every)) if held and ref in m.writing({name})[name]), None):
+                    found.append({"path": m.files[ref], "line": m.line(ref, file), "symbol": "", "uses": name, "how": "imports", "by": "link" if sure else "name", "of": _shown(m.ws, repo, _file(home)[1])})
+    return found
 
 
 def _reaching(m, files):

@@ -696,6 +696,19 @@ class InAConversation(Work):
                 self.assertIn("backend/core/  (2 files)\nUsed from outside by (2 files):\n  backend/manage.py:1  __init__.py\n  backend/shop/cart.py:1  tenant.py\n",
                               self.agent("impact", "backend/core/", session=session, name=client)[1])
 
+    def test_who_uses_what_two_files_hand_on_is_known_before_it_is_changed(self):
+        """A hook in its folder, handed on by the index.ts of each folder, as none of them writes its name."""
+        for session, client in (CLAUDE, CODEX):
+            with self.subTest(client):
+                self.setUp()
+                for name, text in {"src/hooks/use-auth.ts": "export const useAuth = () => 1\n", "src/hooks/index.ts": "export * from './use-auth'\n", "src/index.ts": "export * from './hooks'\n",
+                                   "src/Login.tsx": "import { useAuth } from '.'\n\nexport const Login = () => useAuth()\n", "tests/auth.test.ts": "import { useAuth } from '../src'\n\nuseAuth()\n"}.items():
+                    self.write(name, text)
+                self.prompt("What does useAuth change?", session, client)
+                self.assertIn("  used by:\n    src/Login.tsx:3\n    tests/auth.test.ts:3\n", self.agent("search", "useAuth", session=session, name=client)[1])
+                self.assertIn("  src/Login.tsx:3  useAuth\n  src/hooks/index.ts:1  imports\nTests (1):\n  tests/auth.test.ts\n", self.agent("impact", "src/hooks/use-auth.ts", session=session, name=client)[1])
+                self.assertIn("  src/Login.tsx:1  use-auth.ts\n", self.agent("impact", "src/hooks/", session=session, name=client)[1])
+
 
 def everything(db):
     """All that reading the files leaves, but when it was."""

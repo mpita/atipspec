@@ -625,7 +625,8 @@ programa en un lenguaje cuyos imports no se leen. `--json` da el registro del gr
 
 **De una carpeta** (`atipspec impact src/prices/`, o `.`) dice quién la usa desde fuera, y no lo que se usa dentro:
 
-- cada archivo de fuera, con los archivos de la carpeta que usa. Solo cuentan los imports y los enlaces, y ningún nombre;
+- cada archivo de fuera, con los archivos de la carpeta que usa, también cuando los toma de otro archivo de fuera que los pasa (un
+  `index.ts`, un `__init__.py`). Solo cuentan los imports y los enlaces, y nunca un nombre solo;
 - las pruebas que importan algo de ella, también las que están dentro, y después las que llegan a ella a través de otros archivos (`through other files`);
 - los criterios cuyo `Code:` o `Test:` nombra un archivo suyo;
 - lo que se decidió sobre ella: lo enlazado a ella, a algo de dentro o a una carpeta en la que está; lo que la nombra por su ruta; y lo que
