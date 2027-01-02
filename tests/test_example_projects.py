@@ -67,6 +67,17 @@ class Example:
                 found[self.part(file)].add(self.part(target))
         return found
 
+    def reaching(self, files):
+        """The files that import one of these, and the others that get to one through them."""
+        near = {file for file, target in self.pairs if target in files}
+        every, left = set(near), list(near)
+        while left:
+            one = left.pop()
+            new = {file for file, target in self.pairs if target == one} - every
+            every |= new
+            left += new
+        return near, every - near
+
     def criteria(self, pages=None):
         return {f"{page} {one.id}": one for page, text in (pages or self.pages).items() for one in parse_spec(text).criteria}
 
@@ -117,6 +128,9 @@ class Example:
         row = ("a page names it" if by else "only a test names it" if cited and all(map(is_test, cited)) else "only the code names it" if cited
                else "nothing names it" if own else "not known")
         return row, by, criteria, cited
+
+    def rule(self, page, ident):
+        return next(rule for rule in self.said["rules"] if (rule["at"][0], rule["id"]) == (page, ident))
 
     def section(self, about):
         """The text under a heading, as `docs/page.md#the-heading` names it."""
@@ -227,11 +241,14 @@ class TheTruth(unittest.TestCase):
     def test_where_it_is_done(self):
         for one, question in asked("where"):
             with self.subTest(question["asks"]):
-                if "#" in question["about"]:
-                    code = [path for path in one.files if path.endswith(CODE) and path in one.section(question["about"])]
+                about, _, ident = question["about"].partition(" ")
+                if criterion := one.criteria().get(question["about"]):
+                    code = criterion.code
                 else:
-                    code = one.criteria()[question["about"]].code
+                    said = one.section(about) if "#" in about else one.files[about].split("\n")[one.rule(about, ident)["at"][1] - 1]
+                    code = [path for path in one.files if path.endswith(CODE) and path in said]
                 self.assertEqual(question["code"], code)
+                self.assertEqual(question["cited_in"], one.citing(ident) if ident else [])
 
     def test_what_a_function_covers(self):
         for one, question in asked("covers"):
@@ -258,11 +275,21 @@ class TheTruth(unittest.TestCase):
     def test_what_a_change_touches(self):
         for one, question in asked("impact"):
             with self.subTest(question["asks"]):
-                about, folder = question["about"], question["about"].endswith("/")
-                users = {file for file, target in one.pairs if target == about or folder and target.startswith(about) and not file.startswith(about)}
-                self.assertEqual(question["used_by"], sorted(users))
-                self.assertEqual(question["tests"], sorted(filter(is_test, users)))
+                about = question["about"]
+                inside = {path for path in one.files if path == about or about.endswith("/") and path.startswith(about)}
+                near, far = one.reaching(inside)
+                self.assertEqual(question["used_by"], sorted(near - inside))
+                self.assertEqual(question["tests"], sorted(filter(is_test, near)))
+                replaced = {row["file"] for row in one.said["not_imports"] if row["names"] == about}  # by the test, with something else
+                self.assertEqual(question["tests_through"], sorted(filter(is_test, far - replaced)))
+                self.assertEqual(question.get("may_also", []), sorted(filter(is_test, far & replaced)))
                 self.assertEqual(question["named_by"], [path for path, text in one.documents.items() if about in text])
+                if "#" in about:
+                    wanted = next(each for each in one.said["requirements"]["each"] if f"{each['document']}#{address(each['title'])}" == about)
+                    criteria = one.known(wanted, one.pages)[2]
+                else:
+                    criteria = [key for key, criterion in one.criteria().items() if inside & {code.partition("::")[0] for code in criterion.code}]
+                self.assertEqual(question["criteria"], sorted(criteria))
                 if "never" in question:  # they write its name, and do not use it
                     name = PurePosixPath(about).stem
                     users = {path for path, text in one.files.items() if path.endswith(CODE) and re.search(rf"\b{name}\b", text)}
@@ -304,6 +331,8 @@ class TheTruth(unittest.TestCase):
                         self.assertIn(about, one.criteria())
                     elif about and "#" in about:
                         self.assertTrue(one.section(about).strip())
+                    elif about and " " in about:
+                        self.assertTrue(one.rule(*about.split(" ")))
                     elif about:
                         path, _, name = about.partition("::")
                         self.assertIn(path.rstrip("/"), {*one.files, *one.depends(), *one.technologies()[0]})

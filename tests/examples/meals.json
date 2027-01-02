@@ -71,7 +71,7 @@
  ],
  "rules": [],
  "questions": [
-  {"kind": "where", "asks": "Where is it that the list has each thing once?", "about": ".atipspec/specs/shopping-list.md AC-001", "code": ["src/lib/quantities.ts::addUp"]},
+  {"kind": "where", "asks": "Where is it that the list has each thing once?", "about": ".atipspec/specs/shopping-list.md AC-001", "code": ["src/lib/quantities.ts::addUp"], "cited_in": []},
   {
    "kind": "covers",
    "asks": "Which requirements does addUp cover?",
@@ -115,6 +115,8 @@
    "about": "src/components/Card.tsx",
    "used_by": ["src/components/RecipeList.tsx"],
    "tests": [],
+   "tests_through": [],
+   "criteria": [],
    "named_by": [],
    "never": [
     "src/components/MealSlot.tsx",
@@ -126,13 +128,26 @@
     "src/types/index.ts"
    ]
   },
-  {"kind": "impact", "asks": "Who uses WeekChart?", "about": "src/components/WeekChart.tsx", "used_by": [], "tests": [], "named_by": [], "never": ["src/pages/WeekPage.tsx"]},
+  {
+   "kind": "impact",
+   "asks": "Who uses WeekChart?",
+   "about": "src/components/WeekChart.tsx",
+   "used_by": [],
+   "tests": [],
+   "tests_through": [],
+   "criteria": [],
+   "named_by": [],
+   "never": ["src/pages/WeekPage.tsx"]
+  },
   {
    "kind": "impact",
    "asks": "What does a change of what is kept touch?",
    "about": "src/lib/storage.ts",
    "used_by": ["src/api/recipes.ts", "src/hooks/useWeek.ts", "src/pages/SettingsPage.tsx"],
    "tests": [],
+   "tests_through": [],
+   "may_also": ["src/hooks/useWeek.test.ts"],
+   "criteria": [],
    "named_by": [".atipspec/decisions/DEC-001-kept-in-the-browser.md"]
   }
  ],

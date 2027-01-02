@@ -7,7 +7,9 @@ NAME/ is a project as a person would have it, with no index. NAME.json, beside i
 - ``external``: {module or package: the files that import it}. ``unknown``: what nobody can know by reading, and why; ``could_be``
   are the files it can reach. ``not_imports``: what looks like an import and is none.
 - ``rules``: what docs/ numbers, where, in which form, and the code that cites it.
-- ``questions``: the six of every day. ``about`` is a file, ``file::name``, ``folder/``, ``document#section`` or ``page AC-001``.
+- ``questions``: the six of every day. ``about`` is a file, ``file::name``, ``folder/``, ``document#section`` or ``document AC-001``.
+  Of a change, ``tests`` are those that import it and ``tests_through`` those that get to it through other files. One that gets to it
+  and puts something else in its place is in ``may_also``.
 - ``requirements``: what is known of each thing that the documents ask for. ``added`` is what 1.0 cannot write or Git never has,
   for a copy of the project: the criteria that somebody accepted, those for later and a draft. ``before`` is the row without it.
 - ``architecture``: twelve questions. ``written`` is where the answer is, word for word; ``nobody``, words that no document has,

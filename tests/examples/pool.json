@@ -15,6 +15,7 @@
    "asks": "Where is it that two members cannot book the same lane and hour?",
    "about": ".atipspec/specs/lane-booking.md AC-002",
    "code": [],
+   "cited_in": [],
    "unknown": "nothing is built"
   },
   {"kind": "covers", "asks": "Which requirements does the function that books a lane cover?", "about": null, "names_it": [], "names_its_file": [], "unknown": "there is no code"},
@@ -37,6 +38,8 @@
    "about": "docs/what-we-want.md#the-door-opens-by-itself",
    "used_by": [],
    "tests": [],
+   "tests_through": [],
+   "criteria": [".atipspec/specs/door.md AC-001", ".atipspec/specs/door.md AC-002", ".atipspec/specs/door.md AC-003"],
    "named_by": [".atipspec/specs/door.md"]
   }
  ],
