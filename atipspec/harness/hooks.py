@@ -774,9 +774,14 @@ def _action(ws, name, tool, args, cwd, session, ended=False, alone=lambda: False
     if tool in SHELLS and not ended and (spec := _commits_page(ws, cwd, str(command_of(args)))):
         folder = ws.repos[spec.split(":")[1]]["path"]
         draft, decided = f"{folder}/" * (folder != ".") + draft_of(spec.split(":", 2)[2]), is_decision(spec)
+        if clashes(ws, spec) and decided:
+            raise Refused("What resolves a conflict of Git in what is decided is not written and committed in one line. Write it, show it, and commit in another one after their yes.")
         if clashes(ws, spec):
-            raise Refused(f"What resolves a conflict of Git in {'what is decided' if decided else 'a specification'} is not written and committed in one line. Write it, show it, and commit in another one after their yes.")
-        raise Refused(f"{'What is decided' if decided else 'A specification'} is not written and committed in one line. Write it in one and commit in the next: what nobody has to accept stays, and the "
+            raise Refused("What resolves a conflict of Git in a specification is not written and committed in one line. Write it, show it, and commit in another one after their yes.")
+        if decided:
+            raise Refused(f"What is decided is not written and committed in one line. Write it in one and commit in the next: what nobody has to accept stays, and the "
+                          f"rest waits in {draft} for their yes.")
+        raise Refused(f"A specification is not written and committed in one line. Write it in one and commit in the next: what nobody has to accept stays, and the "
                       f"rest waits in {draft} for their yes.")
     known = ()
     if tool not in NATIVE and command_of(args):

@@ -1534,9 +1534,11 @@ def checks(db, ws, task, start, found, risk, changed, reports, new_tests):
     gets none that it did not ask for, but the security review of a change that a person decides on."""
     key, decided, found = task["id"][:12], {ref: its for ref, its in found.items() if is_decision(ref)}, {ref: its for ref, its in found.items() if not is_decision(ref)}
     if pending(task) and (task.get("beside") or holding(task) or only(ws, changed)):
-        yield "decision" if asks_for(task) == "decision" and not task.get("beside") else "specification", "BLOCKED", risk.get("missing") or (
-            f"A person has to say: {risk['reason']}" if risk.get("beside") else "A person has to agree what it asks for" if asks_for(task) == "spec" else
-            "A person has to say whether it is decided") + f": {tracking.ask_with(task)}", True, None
+        if asks_for(task) == "decision" and not task.get("beside"):
+            yield "decision", "BLOCKED", risk.get("missing") or f"A person has to say whether it is decided: {tracking.ask_with(task)}", True, None
+        else:
+            yield "specification", "BLOCKED", risk.get("missing") or (
+                f"A person has to say: {risk['reason']}" if risk.get("beside") else "A person has to agree what it asks for") + f": {tracking.ask_with(task)}", True, None
         if only(ws, changed):
             return  # there is no code yet: the rest is asked of it
     elif left := [ref for ref in pending(task) if ref in decided]:
