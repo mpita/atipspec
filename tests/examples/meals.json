@@ -209,7 +209,7 @@
     [".atipspec/decisions/DEC-001-kept-in-the-browser.md", "What a person chooses is kept in the browser, through `src/lib/storage.ts`, and is sent nowhere."]
    ]
   },
-  {"kind": "for", "asks": "What is src/components for?", "about": "src/components", "nobody": ["src/components"]},
+  {"kind": "for", "asks": "What is src/components for?", "about": "src/components", "nobody": ["components"]},
   {"kind": "depends_on", "asks": "What does src/hooks depend on?", "about": "src/hooks", "answer": ["src/api", "src/lib", "src/types"], "never": ["src/pages"]},
   {"kind": "used_by", "asks": "Who uses src/lib?", "about": "src/lib", "answer": ["src/api", "src/hooks", "src/pages"]},
   {"kind": "cycles", "asks": "Do any of them depend on each other?", "answer": [["src", "src/components", "src/pages"]]},

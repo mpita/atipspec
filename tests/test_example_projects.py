@@ -60,6 +60,13 @@ class Example:
         """The component of a file: the package it is in, or its folder."""
         return next((part for part in self.parts if file.startswith(part + "/")), dirname(file) or ".")
 
+    def is_about(self, path, words, part):
+        """Whether the component says these words of itself, their line names it, or they are of a page that names its code."""
+        line = next(line for line in self.files[path].split("\n") if words in line)
+        code = [code for criterion in self.criteria({path: self.files[path]}).values() for code in criterion.code] if path in self.pages else ()
+        return bool(self.part(path) == part or re.search(rf"\b{PurePosixPath(part).name}\b", line)
+                    or any(one.startswith(part + "/") for one in code))
+
     def depends(self):
         found = {self.part(path): set() for path in self.files if path.endswith(CODE)}
         for file, target in self.pairs:
@@ -302,12 +309,14 @@ class TheTruth(unittest.TestCase):
                     self.assertNotEqual(bool(question.get("written")), bool(question.get("nobody")))
                     for path, words in question.get("written", ()):
                         self.assertIn(words, one.files[path])
+                        if question["kind"] == "for" and question["about"]:
+                            self.assertTrue(one.is_about(path, words, question["about"]), words)
                     if question.get("date"):
                         self.assertIn(f"\ndate: {question['date']}\n", one.files[question["written"][0][0]])
                     for words in question.get("nobody", ()):
                         self.assertEqual([path for path, text in one.documents.items() if words.lower() in text.lower()], [], words)
                     if "nobody" in question and question["kind"] == "for":  # nor does the component say it of itself
-                        self.assertIn(question["about"], question["nobody"])
+                        self.assertIn(PurePosixPath(question["about"]).name, question["nobody"])
                         own = [text for path, text in one.files.items() if one.part(path) == question["about"]]
                         self.assertEqual([text for text in own if re.match(r'\s*(?:"""|#|/\*|//)', text) or '"description"' in text], [])
         for one in examples():
