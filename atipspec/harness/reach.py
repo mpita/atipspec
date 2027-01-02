@@ -19,8 +19,10 @@ from .gives import AS_READ, CODE, GIVES, LOADS, PAGES, STAR, TYPE, reading
 from .modules import Modules, gone
 from .policy import MANY, name_of, unproven
 from .quality import TEST_PATH, committed
+from .store import get
 from .workspace import local
 
+FEW = 8
 # What tests are made of: nobody is asked to prove it.
 OF_TESTS = re.compile(TEST_PATH.pattern + r"|(?:^|/)(?:conftest\.py$|(?:e2e|cypress|playwright)/)")
 
@@ -183,6 +185,7 @@ class _Work:
         # One that was not there has as users those that are written with it. Any other already had that name for another thing.
         self.new = {ref: its for ref in proven if ref in self.there and ref not in before and (its := self.as_they_were(self.using(ref)))}
         self.readings, self.held = {}, cache(lambda: committed(ws, start, self.changed[:MANY]))
+        self.text = cache(lambda ref: (read(ref) or b"").decode("utf-8", "replace"))
 
     def using(self, ref):
         """Who imports a file, or could. That a test uses what only tests are made of says nothing."""
@@ -204,15 +207,19 @@ class _Work:
             self.readings[ref] = (was, now, *_altered(was, now)) if was and now else (None, now, {LOADS}, set(), set())
         return self.readings[ref]
 
-    def text(self, ref):
-        return (self.read(ref) or b"").decode("utf-8", "replace")
-
     def takes(self, ref, every):
         """{who: [what it takes of what changed in this file]}"""
+        found, users = {}, sorted(self.users[ref])
+        for some in (users,) if every else (users[:FEW], users[FEW:]):  # most times one of the first ones already says it
+            if some and (every or not found):
+                found.update(self._takes(ref, some, every))
+        return found
+
+    def _takes(self, ref, users, every):
         found, (was, now, *its) = {}, self.altered(ref)
         if not any(its):
             return found
-        links = {who: [] for who in sorted(self.users[ref])}
+        links = {who: [] for who in users}
         for who, spec, target, could in _imports(self.db, [*links], ref) if was else ():
             file, _, name = target.partition("#")
             if file == ref or ref in could:
@@ -255,6 +262,18 @@ class _Work:
         for repo, path in [*self.db.execute("SELECT repo,path FROM files"), *(ref.split(":", 2)[1:] for ref in self.changed)]:
             listed.setdefault(repo, {})[path] = self.ws.repository(repo) / path
         return Modules(lambda: listed)
+
+
+_LAST = {}  # an event of a client asks it more than once of the same files
+
+
+def any_reached(db, ws, start, files, read):
+    """Whether there is one: it stops at the first. See reached()."""
+    asked = str(ws.root), get(db, "snapshot"), start.get("task_id"), start.get("at"), tuple(files)
+    if None in asked or asked not in _LAST:
+        _LAST.clear()
+        _LAST[asked] = bool(reached(db, ws, start, files, read, every=False))
+    return _LAST[asked]
 
 
 def reached(db, ws, start, files, read, *, every=True):

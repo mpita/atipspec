@@ -194,10 +194,7 @@ def _contents(db, roots, start, files, graded, *, final, future=None):
 def _reached(db, ws, roots, start, files, factors, final):
     """What the change alters of what others used, see reach.py. While the work goes on, one is enough to know that it needs its tests, and
     none is looked for when something else says it."""
-    from .reach import reached
-
-    if not final and any(RANKS.index(FACTORS[factor]) >= RANKS.index("MODERATE") for factor in factors):
-        return {}
+    from .reach import any_reached, reached
 
     def read(ref):
         try:
@@ -205,7 +202,9 @@ def _reached(db, ws, roots, start, files, factors, final):
         except (KeyError, OSError, AtipSpecError):
             return None
 
-    return reached(db, ws, start, files, read, every=final)
+    if final:
+        return reached(db, ws, start, files, read)
+    return not any(RANKS.index(FACTORS[factor]) >= RANKS.index("MODERATE") for factor in factors) and any_reached(db, ws, start, files, read)
 
 
 # To change who gets in is only known by what is written.
