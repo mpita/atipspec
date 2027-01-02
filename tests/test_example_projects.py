@@ -66,8 +66,10 @@ class Example:
             return []
         shape = re.sub(r"\$?\{.+?\}", "*", re.search(r"""(["`])(.+)\1""", says)[2])
         called = re.search(re.escape(says) + r"\.(\w+)\(", self.files[file])
-        names = [join(root, shape.replace(".", "/") + ".py") for root in self.said["roots"]] if file.endswith(".py") else [join(dirname(file), shape)]
-        names = [re.escape(normpath(name)).replace(r"\*", "[^/]+") for name in names]
+        ways = [join(dirname(file), shape)]
+        if file.endswith(".py"):
+            ways = [join(root, shape.replace(".", "/") + ".py") for root in self.said["roots"]]
+        names = [re.escape(normpath(way)).replace(r"\*", "[^/]+") for way in ways]
         return [path for path, text in self.files.items() if any(re.fullmatch(name, path) for name in names)
                 and (not called or f"def {called[1]}(" in text)]
 

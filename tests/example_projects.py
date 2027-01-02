@@ -5,12 +5,13 @@ NAME/ is a project as a person would have it, with no index. NAME.json, beside i
 - ``imports``: {file: [[line, what it says, the file it reaches]]}. In Python the line where the statement starts; in TypeScript
   the one that has the name of the module. A statement that reaches two files is there twice.
 - ``external``: {module or package: the files that import it}. ``unknown``: what nobody can know by reading, and why; ``could_be``
-  are the files that fit what it says, and have what is asked of them there. ``not_imports``: what looks like an import and is none.
+  are the files whose name fits and, in Python, that have the function called on it. ``not_imports``: what looks like an import and
+  is none.
 - ``rules``: what docs/ numbers, where, in which form, and the code that cites it.
 - ``questions``: the six of every day. ``about`` is a file, ``file::name``, ``folder/``, ``document#section`` or ``document AC-001``.
-  It is null when there is nothing to name yet: then there is no answer to compare, only what is ``written``, what ``nobody`` wrote or why it is ``unknown``.
-  Of a change, ``tests`` are those that import it and ``tests_through`` those that get to it through other files. One that gets to it
-  and puts something else in its place is in ``may_also``.
+  It is null when there is nothing to name yet: then there is no answer to compare, only what is ``written``, what ``nobody`` wrote
+  or why it is ``unknown``. Of a change, ``tests`` are those that import it and ``tests_through`` those that get to it through other
+  files. One that gets to it and puts something else in its place is in ``may_also``.
 - ``requirements``: what is known of each thing that the documents ask for. ``added`` is what 1.0 cannot write or Git never has,
   for a copy of the project: the criteria and decisions that somebody accepted, that are all but the draft; those for later and the
   draft. ``before`` is the row without it.
