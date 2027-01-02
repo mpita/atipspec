@@ -495,6 +495,44 @@ class WhatIsAnswered(Outside, Fixture):
         self.write("user.py", "from alone import alone\n")
         self.assertNotIn("Could use it", self.run_cli("impact", "alone.py"))
 
+    def test_nobody_uses_it_is_not_said_when_its_name_is_written(self):
+        """The settings of a program name its modules by their folders, and no import says so."""
+        for name in ("apps/__init__.py", "apps/users/__init__.py", "apps/users/urls.py", "apps/users/jobs.py", "apps/users/more.py", "config/settings.py"):
+            self.write(name, "def run_it():\n    return 1\n" if "jobs" in name else "items = []\n")
+        self.write("config/urls.py", "from django.urls import include\n\n# include('apps.users.more')\nitems = [include('apps.users.urls')]\nother = 'their.apps.users.more'\n")
+        self.write("run.py", "import os\n\nos.environ['SETTINGS'] = 'settings'\nJOBS = ['apps.users.jobs:run']\n")
+        self.write("web.py", "app = 1\n")
+        self.write("Procfile", "web: serve web:app\n")
+        for path, said in (("apps/users/urls.py", "config/urls.py:4  apps.users.urls"), ("apps/users/jobs.py", "run.py:4  apps.users.jobs"), ("config/settings.py", "run.py:3  settings"), ("web.py", "Procfile:1  web")):
+            with self.subTest(path):
+                self.assertIn(f"Used by (1 files, 1 only by name):\n  {said}  (by name)\n", self.run_cli("impact", path))
+        self.assertIn("Used by: no mention in the indexed files\n", self.run_cli("impact", "apps/users/more.py"))
+
+    def test_an_import_has_its_link_and_is_no_mention(self):
+        """Two services with the same names: who imports the one of its own does not write the name of the other."""
+        for one in "ab":
+            self.write(f"{one}/app/__init__.py", "")
+            self.write(f"{one}/app/config.py", "LIMIT = 1\n")
+        self.write("a/app/main.py", "from app.config import LIMIT\n")
+        self.assertIn("Used by (1 files, 0 only by name):\n  a/app/main.py:1", self.run_cli("impact", "a/app/config.py"))
+        self.assertIn("Used by: no mention in the indexed files\n", self.run_cli("impact", "b/app/config.py"))
+
+    def test_an_import_with_no_name_is_offered_for_what_it_can_load(self):
+        self.write("load.js", "const name = process.argv[2]\nconst found = require(name)\n")
+        for name in ("main.go", "db/schema.sql", "docs/a.md", "Dockerfile", "a.css", "a.py", "b.js", "b.json", "b.vue"):
+            self.write(name, "x\n" if not name.endswith(".json") else "{}\n")
+        for name in ("b.js", "b.json", "b.vue"):
+            self.assertEqual([one["path"] for one in self.asked_after_index(name)["could_use"]], ["load.js"], name)
+        for name in ("main.go", "db/schema.sql", "docs/a.md", "Dockerfile", "a.css", "a.py"):
+            self.assertEqual(self.asked_after_index(name)["could_use"], [], name)
+        self.assertIn("the imports of .go files are not read", self.run_cli("impact", "main.go"))
+
+    def test_an_alias_is_told_as_it_is_written(self):
+        self.write("src/a.ts", "import { q } from '#db/query'\n")
+        self.write("src/db/query.ts", "const q = 1\n")
+        self.assertIn("  src/a.ts:1  (#db/query)\n", self.run_cli("impact", "src/db/query.ts"))
+        self.assertEqual(self.command("graph", start="file:root:src/a.ts")["unresolved"], ["unresolved:root:%23db/query"])
+
     def test_why_it_is_not_known(self):
         self.write("main.go", "package main\n")
         self.write("notes.md", "# Notes\n")
@@ -537,6 +575,24 @@ class WhatIsAnswered(Outside, Fixture):
         self.write("a.ts", "import './gone.js'\n")
         found = self.command("graph", start="file:root:gone.ts", direction="in")
         self.assertEqual([(e["source"], e["target"]) for e in found["edges"]], [("file:root:a.ts", "unresolved:root:gone")])
+
+    def test_a_deleted_module_that_leaves_no_trace_could_be_what_they_import(self):
+        """Alone in its folder, or in one that is run from inside: nothing tells it from a library that nobody asks for."""
+        for path, user, text, more in (("money.py", "user.py", "from money import add\n", {}), ("shop/cart.py", "user.py", "import shop.cart\n", {}), ("backend/rates.py", "backend/api/user.py", "import rates\n", {"backend/__init__.py": "", "backend/api/__init__.py": ""}),
+                                       ("src/parts/one.ts", "src/user.ts", "import 'parts/one'\n", {"tsconfig.json": '{"compilerOptions": {"baseUrl": "src"}}'})):
+            with self.subTest(path):
+                for name, said in {**more, path: "", user: text}.items():
+                    self.write(name, said)
+                self.assertIn("dependencies", self.factors(path))
+                (self.root / path).unlink()
+                self.assertIn("dependencies", self.factors(path))
+                self.assertEqual([one["path"] for one in self.asked(path)["could_use"]], [user])
+                self.assertIn(f"Used by: not known\nCould use it, by what they import:\n  {user}:1", self.run_cli("impact", path))
+                (self.root / user).unlink()
+        self.write("requirements.txt", "stripe\n")
+        self.write("user.py", "import stripe, json\n")
+        for path in ("stripe.py", "json.py", "stripe/notes.txt"):  # these are libraries for sure
+            self.assertNotIn("dependencies", self.factors(path))
 
     def asked_after_index(self, path):
         self.command("index")
@@ -593,6 +649,22 @@ class InAConversation(Work):
                     task = self.current(session)
                     self.assertEqual((task["provider"], task["risk"]), (client, "HIGH"))
                     self.assertEqual({c["status"] for c in task["checks"] if c["name"] in ("behavioral tests", "security review")}, {"BLOCKED"})
+
+    def test_a_module_that_others_import_is_not_deleted_without_a_test(self):
+        for session, client in (CLAUDE, CODEX):
+            with self.subTest(client):
+                self.setUp()
+                self.prompt("Take the fees out", session, client)  # pay.py imports them
+                body = {"claude": {"command": "rm fees.py"}, "codex": {"command": "*** Begin Patch\n*** Delete File: fees.py\n*** End Patch"}}[client]
+                call = {"tool_name": "Bash" if client == "claude" else "apply_patch", "tool_input": body}
+                while (said := self.hook("PreToolUse", session, client, **call, tool_use_id=(number := self.call_id())).get("hookSpecificOutput", {})).get("permissionDecision") == "deny":
+                    if self.tasks(session):  # the first time Codex is only told how to ask for it
+                        self.cli_as(["approve", self.current(session)["id"]], person=True)
+                self.assertEqual(said.get("permissionDecision"), {"claude": "ask"}.get(client))
+                (self.root / "fees.py").unlink()
+                self.hook("PostToolUse", session, client, **call, tool_use_id=number, tool_response={})
+                self.agent("finish", session=session, name=client)
+                self.assertEqual([c["status"] for c in self.current(session)["checks"] if c["name"] == "behavioral tests"], ["BLOCKED"])
 
     def test_what_half_of_the_project_imports_is_not_changed_without_a_test(self):
         """It is in backend/, and who uses it says only core.tenant. Before, nobody was seen to use it, and the work ended with nothing proven."""
