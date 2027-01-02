@@ -163,8 +163,9 @@ def specification(rng, number, tested):
 
 def decision(rng, number, modules):
     area, part, thing = place(rng.choice(modules))
-    return ["---", f"affects: [app/{area}/{part}]", "---", f"# The {part} of each {thing} in {area} are kept in {rng.choice(WHERE)}",
-            f"Why: {rng.choice(WHY)}.", f"Instead of: {rng.choice(WHERE)}, which {rng.choice(AREAS)} used before."]
+    where, before = rng.sample(WHERE, 2)
+    return ["---", f"affects: [app/{area}/{part}]", "---", f"# The {part} of each {thing} in {area} are kept in {where}",
+            f"Why: {rng.choice(WHY)}.", f"Instead of: {before}, which {rng.choice(AREAS)} used before."]
 
 
 def make(root, files, specs, decisions, seed=7):

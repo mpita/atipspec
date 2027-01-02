@@ -33,7 +33,7 @@ class MadeUpProjects(unittest.TestCase):
         files = written(self.folder)
         said = b"".join(name.encode() + b"\n" + files[name] for name in sorted(files))
         # It is another one only when the generator changes: then what was measured before cannot be compared.
-        self.assertEqual(hashlib.sha256(said).hexdigest()[:16], "14097da05950dd24")
+        self.assertEqual(hashlib.sha256(said).hexdigest()[:16], "1ec198286bf6a09c")
         self.assertNotEqual(files["app/billing/rules/account.py"], written(self.folder, 8)["app/billing/rules/account.py"])
 
     def test_it_has_what_a_project_has(self):
@@ -75,6 +75,10 @@ class Limits(unittest.TestCase):
 
     def test_what_is_refused_is_no_answer(self):
         self.assertEqual(scale.over([self.row(refused=["It is busy."])]), ["medium, request: 1 of 20 refused, such as: It is busy."])
+    def test_a_decision_does_not_discard_what_it_chooses(self):
+        for number in range(50):
+            text = "\n".join(scale.decision(scale.random.Random(number), number, [0, 1, 2]))
+            self.assertNotEqual(*re.search(r"are kept in (.*)\n[^\n]*\nInstead of: (.*), which", text).groups())
 
     def test_with_drafts_or_more_sessions_only_the_longest_counts(self):
         self.assertEqual(scale.over([self.row(part="drafts-20", p95=4.0, worst=4.0, **{"with": "20 drafts"})]), [])
