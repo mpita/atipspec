@@ -146,7 +146,7 @@ def as_it_is(db, ws):
         "before": {**before, CONFIG: digest(canonical(ws.config))},
         "access": access_profiles(db), "access_format": access.FORMAT,
         "tests": quality.initial_tests(ws, names & before.keys()),
-        "revisions": tracking.revisions(db), "specs": specs.shapes(db, ws), "links": get(db, "links", []),
+        "revisions": tracking.revisions(db), **specs.begins(db, ws), "links": get(db, "links", []),
     }
 
 
@@ -380,7 +380,7 @@ def begin(db, ws, *, session=None, criteria=(), automatic=False, **options):
     start, left = as_it_is(db, ws), unsettled(db, ws)
     config, (base, loose) = start["before"].pop(CONFIG), left["loose"]
     start["config"] = config if config == get(db, AGREED) else left.get("config") or config
-    start.update({field: base[field] for field in ("config", "specs", "revisions") if field in base})
+    start.update({field: base[field] for field in ("config", "specs", "held", "revisions") if field in base})
     task["_config"] = start["config"] if start["config"] != config else None
     task["_came"] = {p: left["of"][p] for p in files if p in left["of"]}
     taken = {p: left["outside"][p] for p in {*files, *loose} if p in left["outside"]}

@@ -369,10 +369,12 @@ def knowledge(graph: Graph, ws: Workspace, owner: str, path: Path, text: str, re
     kind = {"decisions": "decision", "specs": "specification"}.get(
         path.parent.name, "contract" if path.name == "contract.md" else "product"
     )
-    graph.node(owner, key, kind, str(meta.get("title", path.stem)), body=body, state=state, scope="repo:" + repo)
-    if kind == "specification":
-        from .specs import CRITERION, linked
-
+    page = kind == "specification"
+    if page:
+        from .specs import CRITERION, linked, mark_of
+    graph.node(owner, key, kind, str(meta.get("title", path.stem)), body=body, state=state, scope="repo:" + repo,
+               payload={"asks": mark_of(text, path.as_posix())} if page else None)
+    if page:
         spec = parse_spec(text)
         graph.repeated += [key for key, times in Counter(c.id for c in spec.criteria).items() if times > 1]
         for requirement in spec.requirements:

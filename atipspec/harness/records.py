@@ -10,12 +10,12 @@ from ..errors import AtipSpecError
 from ..junit import MAX_REPORT_BYTES, read_report
 from ..trust import canonical, digest, read_regular, timestamp
 from .graph import Graph
-from .index import SEEN, file_stamp, refresh
+from .index import SEEN, refresh
 from .policy import Told
 from .quality import BASIS, SETTLED, compared, entry
 from .store import conflicts, created, emit, get, transaction, unseen
 from .tracking import footprint
-from .workspace import Workspace, decode, local, require, save, strings
+from .workspace import Workspace, decode, file_stamp, local, require, save, strings
 
 AREA = ".atipspec/state/records"
 

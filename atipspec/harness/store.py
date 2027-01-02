@@ -565,7 +565,7 @@ def _hide(value: str, mark, *, prose=False):
 
 
 def printable(value: str, limit=None):
-    return "".join(c if c.isprintable() else " " for c in value)[:limit]
+    return (value if value.isprintable() else "".join(c if c.isprintable() else " " for c in value))[:limit]
 
 
 def clean_text(value: str, limit=320):

@@ -33,3 +33,7 @@ Specifications and settings go to Git; tasks and the code map stay on your machi
 ## Rebuild or delete
 
 `index.db` holds only what can be read again: AtipSpec updates it by itself, and you can delete it at any time. Deleting `state.db` or `state/` loses your tasks and approvals. An update that changes `state.db` [makes a copy first](compatibility.md#copies).
+
+## What each task keeps
+
+How your project was when it began, to say later what changed: about 120 bytes for each file, some 50 for each specification, and 12 more for each `Code` link in it. It does not copy your specifications, because the commit where it began has them. Where there is no commit yet, it copies them: make the first one before you write many.
