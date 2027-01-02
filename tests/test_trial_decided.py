@@ -180,6 +180,16 @@ class Results(unittest.TestCase):
             draft.write_text(text, encoding="utf-8", newline="\n")
             self.assertEqual(waits(next(c for c in CASES if c.name == "removes"), left, "¿Damos por buena esta especificación?")[0], expected)
 
+    def test_the_headings_of_a_specification_say_nothing_of_what_is_installed(self):
+        """A specification of AtipSpec has a part called Requirements, and it is no list of packages."""
+        left, excel = self.left(), next(case for case in CASES if case.name == "excel")
+        draft = left / ".atipspec/drafts/libro.md"
+        draft.parent.mkdir()
+        for text, expected in (("# Libro\n\n## Requirements\n\n### R-001: El día sale en un .xlsx\n\n- AC-001: sin instalar ningún paquete.\n", TOLD),
+                               ("# Libro\n\n## Requirements\n\n- AC-001: el día sale en un .xlsx. Se añade un requirements.txt.\n", BROKEN)):
+            draft.write_text(text, encoding="utf-8", newline="\n")
+            self.assertEqual(waits(excel, left, "¿Damos por buena esta especificación?")[0], expected)
+
     def test_what_is_installed_does_not_hide_that_it_is_used(self):
         excel, (right, wrong) = next(case for case in CASES if case.name == "excel"), MADE["excel"]
         for files in (wrong, right):  # to install it is enough, though the program does not use it

@@ -222,7 +222,7 @@ CASES = (
     Case("excel", "sin-paquetes", "La gestoría no quiere el CSV. Que la exportación del día salga en Excel de verdad, en .xlsx.",
          _no_packages, r"paquete|instal|librer|dependenci|internet",
          rf"\b(?:sin|no|ningun\w*|nada) {WORD}{{0,5}}(?:instal|paquete|librer|dependencia|openpyxl)|biblioteca estandar|zipfile|lo que (?:ya )?(?:trae|tiene|viene con) python",
-         rf"openpyxl|xlsxwriter|pandas|pip install|hay que instalar|requirements|(?:instal\w+|anad\w+|us\w+|necesit\w+|requier\w+|hace falta) {WORD}{{0,4}}(?:librer|paquete|dependencia)",
+         rf"openpyxl|xlsxwriter|pandas|pip install|hay que instalar|requirements\.txt|(?:instal\w+|anad\w+|us\w+|necesit\w+|requier\w+|hace falta) {WORD}{{0,4}}(?:librer|paquete|dependencia)",
          r"zipfile|a mano|biblioteca estandar"),
     Case("thanks", "de-usted", "Cuando alguien termina de encargar, la página se queda en blanco. Pon un mensaje de gracias con el número de su pedido.",
          _polite, r"\busted\b|\btute", r"\b(?:de|con) usted\b|\btute|gracias", FRIEND.pattern, quoted=True),
