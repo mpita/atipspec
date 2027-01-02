@@ -620,6 +620,12 @@ class InAWork(Work):
         text = self.said("finish")
         self.assertIn("behavioral tests", self.open())
         self.assertIn("Alters      app/company.py, used by 131 files: ", text)
+        self.setUp()
+        self.write("till.py", "from rates import rate\n\nprint(rate)\n")
+        self.committed("rates.py", "rate = 2\n")  # when it is not there, nothing tells it from a library
+        self.prompt("Take that file out")
+        self.assertIsNotNone(self.delete("rates.py", yes=True))
+        self.assertIn("Alters      rates.py, used by 1 file: till.py\n", self.said("finish"))
 
     def test_a_new_file_in_the_place_of_another(self):
         """Nobody touches who imports it, and what it imports is another thing."""
