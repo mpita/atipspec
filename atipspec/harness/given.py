@@ -172,7 +172,7 @@ def of_folder(db, ws, key, pages, most):
     affecting = {row[0] for row in db.execute("SELECT source FROM edges WHERE type='affects' AND target IN (SELECT value FROM json_each(?))",
                                               (json.dumps([f"legacy:{page.split(':')[1]}:specs:{Path(page).stem}" for page in pages]),))}
     name = start[:-1]
-    said = re.compile(rf"(?<![\w./-]){re.escape(name)}(?:/|(?![\w/-]|\.\w))" if "/" in name else rf"(?<![\w./-]){re.escape(name)}/")  # `app` alone is any word
+    said = re.compile(rf"(?<![\w./-])(?:\.\.?/)*+{re.escape(name)}" + (r"(?:/|(?![\w/-]|\.\w))" if "/" in name else "/"))  # a link says it from its page; `app` alone is any word
     found = []
     for row in db.execute(f"SELECT id,state,owner,title,substr(body,1,200) AS begins,CASE WHEN instr(body,?) THEN body END AS body FROM nodes WHERE kind IN ({','.join('?' for _ in BINDS)}) "
                           "AND state IN ('current','observed') AND (id GLOB 'mem:*' OR id GLOB 'legacy:*:decisions:*') ORDER BY id", (name, *BINDS)):

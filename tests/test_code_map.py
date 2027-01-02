@@ -835,14 +835,15 @@ class AWholeFolder(Outside, Fixture):
         self.entity("old", "decision", text="app/prices/ is a service", state="superseded")
         self.entity("any-word", "decision", text="The app is in two languages")
         self.write(".atipspec/specs/prices.md", PAGE)
+        self.write(".atipspec/decisions/cents.md", "---\ntitle: In cents\nstatus: accepted\n---\n\n# In cents\n\nSee [it](../../app/prices/total.py), and not ../../my-app/prices/.\n")
         self.write(".atipspec/decisions/rounding.md", "---\ntitle: Rounded at the end\nstatus: accepted\naffects: [prices]\n---\n\n# Rounded at the end\n")
         data = self.impact("app/prices/")
-        self.assertEqual([(one["title"], one["agreed"]) for one in data["decisions"]], [("What is paid is worked out in `app/prices/total.py`", True), ("Money is never a float", True), ("One process", True), ("Rounded at the end", False)])
+        self.assertEqual([(one["title"], one["agreed"]) for one in data["decisions"]], [("In cents", False), ("What is paid is worked out in `app/prices/total.py`", True), ("Money is never a float", True), ("One process", True), ("Rounded at the end", False)])
         text = self.run_cli("impact", "app/prices/")
         self.assertIn("Decided in .atipspec/memory/no-floats.json: Money is never a float\n", text)
         self.assertIn("Decided in .atipspec/decisions/rounding.md: Rounded at the end  (no yes of a person is on record)\n", text)
         self.assertEqual({user["path"] for user in data["users"]}, {"app/shop.py", "tests/test_vat.py"})
-        self.assertEqual([Path(one["path"]).stem for one in self.impact("app/")["decisions"]], ["by-name", "no-floats", "other", "whole-app", "rounding"])
+        self.assertEqual([Path(one["path"]).stem for one in self.impact("app/")["decisions"]], ["cents", "by-name", "no-floats", "other", "whole-app", "rounding"])
 
     def test_a_long_answer_is_cut_and_counted(self):
         self.write("core/__init__.py")
