@@ -218,24 +218,37 @@ def shapes(ws, refs):
     return {ref: shape(ws, ref, said) for ref in refs}
 
 
-MARK = 12  # characters of a digest: enough to say that something is not as it was
+MARK = 6  # characters of a digest: enough to tell one from the few that a specification names, and that something is not as it was
+
+
+def _which(link):
+    """The mark of a link, in the place of its name."""
+    return digest(link.encode())[:MARK]
+
+
+def _marks(held):
+    """How the code that a specification names is, in little room: {which link: mark}."""
+    return {_which(link): sha[:MARK] for link, sha in held.items()}
 
 
 def begins(db, ws):
     """What a work that starts now keeps of the specifications, as nothing else will say it later: where Git has no commit yet, what each
-    one says; and how the code that each one names is. Where there is a commit, that has the pages: see settled()."""
+    one says; and how the code that each one names is, as the marks of its links one after another. Where there is a commit, that has the
+    pages: see settled()."""
     now, held = tracking.revisions(db), {}
     for repo in ws.repos:
         held.update(_held_by(db, f"file:{repo}:{FOLDER}/", f"file:{repo}:{FOLDER}/\U0010ffff"))
     alone = [ref for ref in pages(db, ws) if not tracking.commit_of(now, ref.split(":")[1])]
-    return {"specs": {ref: its and {**its, "held": held.get(ref, {})} for ref, its in shapes(ws, alone).items()},
-            "held": {ref: {link: sha[:MARK] for link, sha in its.items()} for ref, its in held.items()}}
+    said = {ref: its and {**its, "held": held.pop(ref, {})} for ref, its in shapes(ws, alone).items()}
+    return {"specs": said, "held": {ref: "".join(link + sha for link, sha in _marks(its).items()) for ref, its in held.items()}}
 
 
 def _held_then(start, ref):
-    """How the code that a specification names was when the work began: {link: mark}. An earlier version kept it with what each one said."""
-    held = ((start.get("specs") or {}).get(ref) or {}).get("held") or (start.get("held") or {}).get(ref) or {}
-    return {link: sha[:MARK] for link, sha in held.items()}
+    """How the code that a specification names was when the work began, as _marks(). Where the work kept what each one said, it is with it."""
+    if held := ((start.get("specs") or {}).get(ref) or {}).get("held"):
+        return _marks(held)
+    marks = (start.get("held") or {}).get(ref) or ""
+    return {marks[at:at + MARK]: marks[at + MARK:at + 2 * MARK] for at in range(0, len(marks), 2 * MARK)}
 
 
 def _said(thing):
@@ -268,15 +281,10 @@ def _mark(spec):
 GONE = _mark({})  # a page that was deleted
 
 
-def mark_of(ref, text):
-    """The mark of what a page says: what a person accepts is that, and no later text."""
-    return _mark(read(text, ref.split(":", 2)[2]))
-
-
-def _own(ws, task):
-    """The pages this task answers for, and what a person agreed in it of each one."""
+def _own(task):
+    """The pages this task answers for, and what a person agreed in it of each one. A decision is one once the task took it: see follow()."""
     agreed = {ref: mark for ref, mark in (task.get("specified") or {}).items() if not mark.startswith(APART)}
-    return {ref for ref in {*task["files"], *agreed} if is_page(ws, ref)}, agreed
+    return {ref for ref in {*task["files"], *agreed} if SPEC.fullmatch(ref) or ref in (task.get("_specs") or ())}, agreed
 
 
 def _ledger(db, task):
@@ -287,25 +295,48 @@ def _ledger(db, task):
         if (other := json.loads(body))["id"] != task["id"])]
 
 
+def _notes(tasks):
+    """What these works noted of each specification, in the order of the works: {specification: [(in which field, note)]}."""
+    found = {}
+    for task in tasks:
+        for kept in ("_left", "_specs"):
+            for ref, note in (task.get(kept) or {}).items():
+                if note:
+                    found.setdefault(ref, []).append((kept, note))
+    return found
+
+
+def _last(notes):
+    """The last of these notes of a specification, if there is one, and the marks of what was seen half done since then."""
+    last = max((note for _, note in notes), key=lambda note: note["at"], default=None)
+    return last, {half for _, note in notes if note["at"] == last["at"] for half in note.get("half", ())}
+
+
+def mark_of(text, name):
+    """The mark of what a page says, which is what a person accepts. The index has that of each specification, and who has to know whether it is
+    still the same does not read the page."""
+    return _mark(read(text, name))
+
+
 def noted(db, ref, spec):
     """A content for which nothing was missing, and the commit where Git was then."""
     return {"spec": spec, "at": timestamp(), "revision": tracking.commit_of(tracking.revisions(db), ref.split(":")[1])}
 
 
-def settled(db, ws, ref, now, tasks, start=None):
+def settled(db, ws, ref, now, tasks, start=None, notes=None):
     """The last content of a specification for which nothing was missing, as noted(): what the last task that completed
     left, or what there was before those that did not. With it, the two that say what was changed here since: what there
     was and what there is, both without what others changed. They are the same when all of it is of others, or finished. What
-    was seen half done since then still is, whatever Git says."""
+    was seen half done since then still is, whatever Git says. ``notes``: those of these tasks, for who asks of many pages."""
     _, repo, path = ref.split(":", 2)
-    notes = [note for task in tasks for kept in ("_left", "_specs") if (note := (task.get(kept) or {}).get(ref))]
-    last = max(notes, key=lambda note: note["at"], default=None)
+    its = (_notes(tasks) if notes is None else notes).get(ref, ())
+    last, seen = _last(its)
     root, head, home = ws.repository(repo), tracking.commit_of(tracking.revisions(db), repo), path.rpartition("/")[0]
 
     def at(commit):
-        return its(texts(root, commit, home).get(path)) if commit else {}
+        return says(texts(root, commit, home).get(path)) if commit else {}
 
-    def its(text):
+    def says(text):
         return {} if text is None else read(text, path)
 
     def commits(*span):
@@ -313,7 +344,7 @@ def settled(db, ws, ref, now, tasks, start=None):
         done = history(root, home, head, *span)
         held = blobs(root, frozenset(blob for changed in done.values() for *_, before, after in changed for blob in (*before, after)))
         for _, others, before, after in done.get(path, ()):
-            new, olds = its(held.get(after)), [_things(its(held.get(blob))) for blob in before]
+            new, olds = says(held.get(after)), [_things(says(held.get(blob))) for blob in before]
             now_ = _things(new)
             yield others and _mark(new) not in seen, {k: now_.get(k) for k in {*now_, *(k for old in olds for k in old)}
                            if all(_said(old.get(k)) != _said(now_.get(k)) for old in olds)}, new
@@ -324,7 +355,7 @@ def settled(db, ws, ref, now, tasks, start=None):
     if not last:  # without a commit now, what the work kept when it began or, if there was one then, what that has
         then = tracking.commit_of((start or {}).get("revisions"), repo) if root.is_dir() else None
         last = noted(db, ref, at(head) if head else (start or {}).get("specs", {ref: now}).get(ref) or at(then))
-    mark, seen = _mark(now), {half for note in notes if note["at"] == last["at"] for half in note.get("half", ())}
+    mark = _mark(now)
     if not head or last.get("known") == [head, mark]:  # it was looked at, and nothing of it is of others
         return last, last["spec"], now
     there = at(head)
@@ -335,7 +366,7 @@ def settled(db, ws, ref, now, tasks, start=None):
         # What nobody committed was thrown away, unless it is a draft that says again what Git has: that is a proposal to take it away.
         return (noted(db, ref, there), there, now) if mark == _mark(there) and not _silent(_under(ws, ref), now) else (last, last["spec"], now)
     was, asked, held = map(_things, (last["spec"], now, there))
-    here = [] if _mark(there) in {_mark(task["_left"][ref]["spec"]) for task in tasks if ref in (task.get("_left") or {})} - seen else [
+    here = [] if _mark(there) in {_mark(note["spec"]) for kept, note in its if kept == "_left"} - seen else [
         k for others, changed, _ in done if not others for k in changed]
     brought = {k: thing for others, changed, _ in reversed(done) if others for k, thing in changed.items()}
     mine = {k for k in {**was, **asked, **brought} if not (k in asked and _said(asked[k]) == _said(was.get(k)))
@@ -369,7 +400,7 @@ def unaccepted(ws, task, ref):
     """Whether what waits of a specification says something that nobody accepted in this work: as it is, whole. Who published each part of it,
     or an earlier yes to another text, answers for nothing of it."""
     place, now = _under(ws, ref), shape(ws, ref)
-    return bool(place is not None and _own(ws, task)[1].get(ref) != _wants(place, now) and _silent(place, now))
+    return bool(place is not None and _own(task)[1].get(ref) != _wants(place, now) and _silent(place, now))
 
 
 def _wrong(spec):
@@ -415,12 +446,15 @@ def _open(old, new, agreed):
 def half(db, ws, task, refs, start=None):
     """Of these specifications, those half done: what there was and what there is now, whether a person agreed it or said that
     work here is something else, and the open task to go on in, if there is one."""
-    found, tasks, mine = {}, _ledger(db, task) if refs else [], _own(ws, task)[1]
+    if not refs:
+        return {}
+    found, tasks, mine, waits_, texts_ = {}, _ledger(db, task), _own(task)[1], waiting(ws), Texts(ws)
+    notes = _notes(tasks)
     for ref in sorted(refs):
         _, repo, name = ref.split(":", 2)
-        now = shape(ws, ref)
-        note, old, new = settled(db, ws, ref, now, tasks, start)
-        place, whole = _under(ws, ref), ref in mine and (task.get("_saved") or {}).get(ref) == _mark(now)  # their yes saved it as it is
+        now = shape(ws, ref, texts_)
+        note, old, new = settled(db, ws, ref, now, tasks, start, notes)
+        place, whole = _under(ws, ref) if ref in waits_ else None, ref in mine and (task.get("_saved") or {}).get(ref) == _mark(now)  # their yes saved it as it is
         alone, still = [old, new] == [note["spec"], now], not _open(old, new, None if whole else mine.get(ref))
         asks = place is not None and _silent(place, now)
         if still and (not asks or mine.get(ref) == _wants(place, now)):
@@ -438,7 +472,7 @@ def half(db, ws, task, refs, start=None):
             tracking.commit_of(tracking.revisions(db), repo), mark] if alone else None}}
         from ..merge import delivered
 
-        if _under(ws, ref) is not None or not delivered(ws.repository(repo), name):  # what was delivered is not the draft
+        if place is not None or not delivered(ws.repository(repo), name):  # what was delivered is not the draft
             said = [(other.get("specified") or {}).get(ref) for other in tasks]
             found[ref] = {"old": old, "new": new, "mark": mark, "apart": APART + mark in said, "agreed": whole or mark in said,
                           "task": next((other["id"] for other in tasks[1:] if other["status"] in tracking.OPEN and ref in other["files"]), None)}
@@ -446,18 +480,26 @@ def half(db, ws, task, refs, start=None):
 
 
 def _to_look_at(db, ws, task):
-    """The specifications that may be half done: those that a work noted, those with something that waits and those of which Git has another
-    text, or none. Nothing is missing of any other, and nobody has to read it to know. What is proposed to be decided is not among them: it
-    is no work that somebody left, and whoever finds it is told that it waits."""
-    there, tasks, actual = {*every(db)}, _ledger(db, task), tracking.revisions(db)
-    left, half_ = ({ref for other in tasks for ref in other.get(kept) or () if ref.split(":")[1] in ws.repos} for kept in ("_left", "_specs"))
-    left, half_ = ({ref for ref in its if SPEC.fullmatch(ref)} for its in (left, half_))
-    found = {*half_, *(ref for ref in waiting(ws) if not is_decision(ref))}
+    """The specifications that may be half done: those with something that waits, those of which Git has another text, or none, or was told not
+    to look at, and those that a work noted, unless what they ask for is what it left finished. Nothing is missing of any other, and nobody has
+    to read it to know. What is proposed to be decided is not among them: it is no work that somebody left, and whoever finds it is told that it waits."""
+    there, actual = {*every(db)}, tracking.revisions(db)
+    now = {ref: (json.loads(payload or "null") or {}).get("asks") for ref, payload in db.execute("SELECT owner,payload FROM nodes WHERE kind='specification'")}
+
+    def finished(ref, notes):
+        (last, seen), mark = _last(notes), now.get(ref)
+        return bool(last["spec"]) and mark == _mark(last["spec"]) and mark not in seen
+
+    noted_ = {ref: notes for ref, notes in _notes(_ledger(db, task)).items() if ref.split(":")[1] in ws.repos and not is_decision(ref)}
+    left = {ref for ref, notes in noted_.items() if ref not in there and any(kept == "_left" for kept, _ in notes)}
+    found = {*(ref for ref in waiting(ws) if not is_decision(ref)), *(ref for ref, notes in noted_.items() if not finished(ref, notes))}
     for repo in ws.repos:
         try:
             head, root = tracking.commit_of(actual, repo), ws.repository(repo)
-            found |= {f"file:{repo}:{name}" for asked in (("diff", "-z", "--relative", "--no-renames", "--name-only", head), ("ls-files", "-z", "-o"))
-                      for name in listed(root, *asked, "--", FOLDER)} if head else {ref for ref in there if ref.split(":")[1] == repo}
+            found |= {f"file:{repo}:{name}" for name in (
+                *listed(root, "diff", "-z", "--relative", "--no-renames", "--name-only", head, "--", FOLDER),
+                *(said[2:] for said in listed(root, "ls-files", "-z", "-v", "-c", "-o", "--", FOLDER) if said[0] != "H"),
+            )} if head else {ref for ref in there if ref.split(":")[1] == repo}
         except (OSError, ValueError, AtipSpecError, subprocess.SubprocessError):
             found |= {ref for ref in there if ref.split(":")[1] == repo}  # Git cannot tell: all of them are looked at
     return left | there & found
@@ -467,7 +509,7 @@ def changes(db, ws, task, start):
     """{specification: (settled, now)} of those this task answers for that are not finished."""
     if "specs" not in start:  # the work started before AtipSpec kept them: there is nothing to compare with
         return {}
-    return {ref: (its["old"], its["new"]) for ref, its in half(db, ws, task, _own(ws, task)[0], start).items()}
+    return {ref: (its["old"], its["new"]) for ref, its in half(db, ws, task, _own(task)[0], start).items()}
 
 
 def take(db, ws, task, start, current, refs):
@@ -477,15 +519,16 @@ def take(db, ws, task, start, current, refs):
     from .coordinator import test_baseline, unsettled
 
     tasks, before = _ledger(db, task), task.setdefault("_before", {})
+    notes = _notes(tasks)
     for ref in sorted(refs):
-        base, old, now = settled(db, ws, ref, shape(ws, ref), tasks, start)
+        base, old, now = settled(db, ws, ref, shape(ws, ref), tasks, start, notes)
         task.setdefault("_specs", {})[ref] = base
         if _mark(old) != _mark(now):  # it is a change of this task, even when there is nothing left to write
             before.setdefault(ref, {"sha": _mark(old) if old else None, "revision": base["revision"]})
         others = [other for other in tasks[1:] if other["status"] != "completed" and (
             note := (other.get("_specs") or {}).get(ref)) and _mark(note["spec"]) == _mark(base["spec"])]
-        agreed = sorted((o for o in others if ref in _own(ws, o)[1]), key=lambda o: o["specified"][ref] != _mark(now))
-        if agreed and (ref not in _own(ws, task)[1] or agreed[0]["specified"][ref] == _mark(now)):
+        agreed = sorted((o for o in others if ref in _own(o)[1]), key=lambda o: o["specified"][ref] != _mark(now))
+        if agreed and (ref not in _own(task)[1] or agreed[0]["specified"][ref] == _mark(now)):
             for held in ("specified", "_saved"):  # that yes was used there: see follow()
                 task[held] = {**(task.get(held) or {}), ref: agreed[0]["specified"][ref]}
             task.setdefault("_agreed", {})[ref] = (agreed[0].get("_agreed") or {}).get(ref) or {}
@@ -516,8 +559,8 @@ def asks_more(ref, before, after):
 def save(ws, task, *, ending=False, said=False):
     """What a person accepted is what the specification says from now on: its draft takes its place. At the ``ending`` of the
     work, also one that asks for nothing that they have not accepted. Returns the files."""
-    agreed, open_, saved = _own(ws, task)[1], pending(task), []
-    for ref in sorted(_own(ws, task)[0]):
+    agreed, open_, saved = _own(task)[1], pending(task), []
+    for ref in sorted(_own(task)[0]):
         now, held = shape(ws, ref), _under(ws, ref)
         over = ref not in open_ and (agreed.get(ref) or drafts.resolved(ws, ref)) and not unaccepted(ws, task, ref)
         # A draft that says again what is in force needs no yes to take the place of what resolves a conflict: they said no to that one.
@@ -546,7 +589,7 @@ def plain_no(db, ws, task):
     None when it is not the plainest case: one specification, accepted once, whose text is the one that they accepted, that only
     this task holds and Git does not have, and nothing else changed since the work began, by whoever and wherever."""
     was = task.get("_was") or {}
-    own = {ref for ref in _own(ws, task)[0] if shape(ws, ref) or ((task.get("_specs") or {}).get(ref) or {}).get("spec")}  # a draft that got another name is none
+    own = {ref for ref in _own(task)[0] if shape(ws, ref) or ((task.get("_specs") or {}).get(ref) or {}).get("spec")}  # a draft that got another name is none
     if len(was) != 1 or own != set(was) or pending(task) or task.get("_calls") or get(db, "loose_calls", []) or not task.get("execution"):
         return None
     ref, (kept, accepted) = next(iter(was.items()))
@@ -843,7 +886,7 @@ def beside(db, ws, task, files):
     """The specifications half done that this work may be part of, when nobody has said it: those that name its files and,
     if it has none of its own, those that its session left. See half()."""
     refs = _naming(db, {*task["files"], *files})
-    if not _own(ws, task)[0]:
+    if not _own(task)[0]:
         refs |= {ref for (body,) in db.execute("SELECT body FROM tasks WHERE provider=? AND session=? AND status NOT IN ('completed','cancelled')",
                                                (task["provider"], task["session"])) for ref in json.loads(body).get("_specs") or () if SPEC.fullmatch(ref)}
     placed, mine = task.get("_apart") or {}, {*task["files"], *files}
@@ -852,7 +895,7 @@ def beside(db, ws, task, files):
         other = tracking.load_task(db, its["task"], optional=True) if its["task"] else None
         return placed.get(ref) == its["mark"] and not mine & {*named_in(db, ref), *(other or {"files": ()})["files"]}
 
-    return {ref: its for ref, its in half(db, ws, task, refs - _own(ws, task)[0]).items() if not its["apart"] and not apart(ref, its)}
+    return {ref: its for ref, its in half(db, ws, task, refs - _own(task)[0]).items() if not its["apart"] and not apart(ref, its)}
 
 
 def _added(old, new):
@@ -873,7 +916,7 @@ def _committed(db, ws, task, ref):
 @drafts.still
 def follow(db, ws, task, start, current):
     """Keep in the task what its specifications, its reviews and the last test reports say now."""
-    if "specs" in start and (new := _own(ws, task)[0] - (task.get("_specs") or {}).keys()):
+    if "specs" in start and (new := {ref for ref in {*task["files"], *_own(task)[1]} if is_page(ws, ref)} - (task.get("_specs") or {}).keys()):
         take(db, ws, task, start, current, new)
     for ref, mark in (task.get("_saved") or {}).items():  # a draft that says it again, when it is not there any more, is another proposal
         if ref in (task.get("specified") or {}) and mark == _mark(shape(ws, ref)) and _silent(_under(ws, ref), shape(ws, ref)):
@@ -883,12 +926,12 @@ def follow(db, ws, task, start, current):
     found = changes(db, ws, task, start)
     # One that says again what it said when this work took it is no change of it: its file is compared as any other.
     # Not when a commit has the other text since then: there is something left to commit.
-    back = [ref for ref in _own(ws, task)[0] - found.keys() if ref in current and start["before"].get(ref) == _mark(shape(ws, ref)) and not _committed(db, ws, task, ref)]
+    back = [ref for ref in _own(task)[0] - found.keys() if ref in current and start["before"].get(ref) == _mark(shape(ws, ref)) and not _committed(db, ws, task, ref)]
     if back:
         task["_before"] = {ref: was for ref, was in (task.get("_before") or {}).items() if ref not in back}
         start["before"] = started(ws, task, db)["before"]
     task["specs"] = {ref: _wants(_under(ws, ref), new) for ref, (_, new) in found.items()}
-    for ref in found.keys() & _own(ws, task)[1].keys():  # what their yes saved is accepted as it is, whatever part of it others publish later
+    for ref in found.keys() & _own(task)[1].keys():  # what their yes saved is accepted as it is, whatever part of it others publish later
         if (task.get("_saved") or {}).get(ref) == _mark(shape(ws, ref)):
             task["specified"][ref] = task["specs"][ref]
     task["_free"] = sorted(ref for ref, (old, _) in found.items() if is_decision(ref) and not decisions.in_force(next(iter(_replaced(ws, ref)), old)))
@@ -1579,7 +1622,7 @@ def checks(db, ws, task, start, found, risk, changed, reports, new_tests):
     if lost or moved:
         yield "specifications", "UNKNOWN", "; ".join([*lost, *moved]) + (
             ": update it or retire it (status: retired)" if lost else ": check it"), False, None
-    for ref, its in half(db, ws, task, _to_look_at(db, ws, task) - _own(ws, task)[0]).items():
+    for ref, its in half(db, ws, task, _to_look_at(db, ws, task) - _own(task)[0]).items():
         unsaid = "" if its["agreed"] else " and nobody agreed it"
         here = f": atipspec resume {its['task'][:12]}" if its["task"] else ", edit it and go on"
         yield "specifications", "UNKNOWN", f"{_named(ws, ref, False)} " + (
@@ -1611,7 +1654,7 @@ def _drift(db, ws, start, found, changed):
         name = _named(ws, ref, False)
         gone = [said for said, link in _gone(texts_, ref) if ref in {*found, *changed} or link.partition("#")[0] in changed]
         old, now = _held_then(start, ref), _held(db, ref)
-        other = sorted({p.partition("#")[0].split(":", 2)[2] for p in old if p in now and old[p] != now[p][:MARK]})
+        other = sorted({link.partition("#")[0].split(":", 2)[2] for link, sha in now.items() if old.get(_which(link), sha[:MARK]) != sha[:MARK]})
         if gone:
             lost.append(f"{name}: {', '.join(gone)}")
         elif other and ref not in changed:

@@ -893,7 +893,7 @@ x = 1
             self.assertEqual((decisions.read(out)["said"], out.count("status:")), (decisions.read(text)["said"], 1))
 
     def test_what_is_another_text_for_a_person(self):
-        mark = lambda text: specs.mark_of(f"file:root:{PRICES}", text)  # noqa: E731
+        mark = lambda text: specs.mark_of(text, PRICES)  # noqa: E731
         base = "# Retries stay < 3\n\n## Why\n\nIt is enough.\n"
         for same in (base.replace("\n", "\r\n"), base + "\n\n", "---\naffects: [x]\n---\n" + base, base.replace("It is enough", "It  is\nenough")):
             self.assertEqual(mark(base), mark(same), same)

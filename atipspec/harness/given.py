@@ -160,7 +160,7 @@ def decided(ws, key, state, yes=()):
     ref = f"file:{key.split(':', 3)[1]}:{drafts.DECISIONS}/{key.split(':', 3)[3]}.md"
     if drafts.is_page(ws, ref):
         said = drafts.agreed(ws, ref)
-        mark = None if said is None else specs.mark_of(ref, said.decode("utf-8", "replace"))
+        mark = None if said is None else specs.mark_of(said.decode("utf-8", "replace"), ref.split(":", 2)[2])
         return mark != specs.GONE and (ref, mark) in yes
     from ..accept import contract_subject, digest_without_status, read_contract_record
     from ..project import Project

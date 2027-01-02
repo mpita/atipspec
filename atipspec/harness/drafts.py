@@ -253,7 +253,8 @@ def _files(folder):
 
 
 def _known(ws):
-    """The stamps of each page and of its copy, of when they said the same: {specification: [that of the page, that of the copy]}."""
+    """The stamps of each page and of its copy, of when they said the same: {specification: [that of the page, or nothing when its date does not
+    say yet that it is the same, that of the copy]}."""
     with suppress(OSError, ValueError, AtipSpecError):
         its = json.loads(read_regular(local(ws.root, STAMPS)))
         return its if isinstance(its, dict) else {}
@@ -333,8 +334,8 @@ def keep(ws, asks, named):
                     if not copy.is_file() or read_regular(copy) != said:
                         atomic(copy, said)
                         continue  # the next action looks at both again, and no other one
-                if stamps and _settled(stamps[0]):
-                    left[ref] = stamps
+                if stamps:  # a page that was written a moment ago is read again, and its copy still says how much there was in it
+                    left[ref] = [stamps[0] if _settled(stamps[0]) else "", stamps[1]]
         for name, copy in _files(folder).items():
             if name not in now:
                 copy.unlink(missing_ok=True)

@@ -7,7 +7,7 @@ import os
 import shutil
 import time
 import unittest
-from contextlib import ExitStack, suppress
+from contextlib import ExitStack, nullcontext, suppress
 from pathlib import Path
 from unittest.mock import patch
 
@@ -185,14 +185,22 @@ class WhoReadsThem(Pages):
                 self.assertEqual([path.name for path in folder.glob(".atipspec-half-*")], [])
 
     def test_a_copy_that_the_disk_lost_is_no_page(self):
-        """A machine stopped after the copies were made and before the disk had them: a page does not become empty."""
-        self.old()
-        with patch.object(drafts, "_settled", return_value=True):
-            drafts.keep(self.ws, specs.asks_more, ())
-            (self.root / ".atipspec/state/pages/root/a3.md").write_bytes(b"")
-            self.write(place(3), page(3, MORE))
-            self.assertEqual(drafts.set_aside(self.ws, specs.asks_more), [f"file:root:{place(3)}"])
-        self.assertEqual((self.read(place(3)), self.read(place(3, "drafts"))), (page(3), page(3, MORE)))
+        """A machine stopped after the copies were made and before the disk had them: a page does not become empty. Not even one that was written
+        just before the first copy. One that was empty is."""
+        for age in ("since before", "a moment ago"):
+            for actions in (1, 2):
+                with self.subTest(age, actions=actions):
+                    self.setUp()
+                    self.write(place(4), "")
+                    with patch.object(drafts, "_settled", return_value=True) if age == "since before" else nullcontext():
+                        for _ in range(actions):
+                            drafts.keep(self.ws, specs.asks_more, ())
+                        (self.root / ".atipspec/state/pages/root/a3.md").write_bytes(b"")
+                        for number in (3, 4):
+                            self.write(place(number), page(number, MORE))
+                        self.assertEqual(drafts.set_aside(self.ws, specs.asks_more), [f"file:root:{place(number)}" for number in (3, 4)])
+                    for number, was in ((3, page(3)), (4, "")):
+                        self.assertEqual((self.read(place(number)), self.read(place(number, "drafts"))), (was, page(number, MORE)))
 
     def test_the_first_page_that_one_session_writes_while_another_one_looks(self):
         """It was not there when that action began, and nobody accepted it: who looks meanwhile does not make it what there was."""

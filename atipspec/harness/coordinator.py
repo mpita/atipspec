@@ -687,7 +687,7 @@ def _finish(db, ws, start, task, reports, untested=None, checked=None, evidence=
         task["_unresolved"] = {}
         deciding.without(db, task, beside) if beside else None
         if "specs" in start:  # an earlier version did not ask what its specifications need
-            task["_left"] = {**(task.get("_left") or {}), **{ref: specs.noted(db, ref, specs.shape(ws, ref)) for ref in specs._own(ws, task)[0]}}
+            task["_left"] = {**(task.get("_left") or {}), **{ref: specs.noted(db, ref, specs.shape(ws, ref)) for ref in specs._own(task)[0]}}
         looked.finished(db, ws, task, after)
         earlier, unseen = looked.outdated(db, ws, after, relevant)
         if (earlier or unseen) and checked and evidence:  # they looked at the page again, with this change in it
