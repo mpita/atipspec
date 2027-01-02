@@ -192,25 +192,24 @@ class _Work:
         self.grows = any(ref in self.there and ref not in before for ref in proven)
 
     def using(self, ref):
-        """Who imports a file, or could. That a test uses what only tests are made of says nothing."""
+        """Who imports a file, or could. That a test uses what only tests are made of says nothing, unless it is there no more."""
         targets = [ref, gone(ref), *(() if ref in self.there else unsure(self.db, ref))]
         rows = self.db.execute("SELECT owner FROM edges WHERE target IN (SELECT value FROM json_each(?)) AND type IN ('imports','could-import') AND owner!=?", (json.dumps(targets), ref))
-        return {who for who, in rows if not (self.of_tests(ref) and self.of_tests(who))}
+        return {who for who, in rows if ref not in self.there or not (self.of_tests(ref) and self.of_tests(who))}
 
     def as_they_were(self, refs):
         now = dict(self.db.execute("SELECT id,sha FROM files WHERE id IN (SELECT value FROM json_each(?))", (json.dumps(sorted(refs)),)).fetchall())
         return {ref for ref in refs if self.start["before"].get(ref) == now.get(ref)}
 
     def _of_tests(self, ref):
-        """Whether tests are made of it, and nobody is asked to prove it: it is where tests are, or is called as one and has tests. One that
-        is gone is missed by who names it, and when it checks less than it did, what passes says less."""
+        """Whether tests are made of it, and nobody is asked to prove it: it is where tests are, or is called as one and has tests. Not when it
+        checks less than it did, as what passes says less then."""
         name = name_of(ref)
         if not OF_TESTS.search(name) and not (NAMED.search(name) and DECLARED.search(self.text(ref))):
             return False
-        if ref in self.changed and ref in self.there and _shared(name):
-            before, now = _checked(self.ws, self.start, ref, self.held), asserted(name, self.read(ref))
-            return not any(less < many for its, was in before.items() for less, many in zip(now.get(its, was), was))
-        return ref in self.there or ref not in self.changed
+        before = _checked(self.ws, self.start, ref, self.held) if _shared(name) and ref in self.changed else {}
+        now = asserted(name, self.read(ref)) if before else {}
+        return not any(less < many for its, was in before.items() for less, many in zip(now.get(its, was), was))
 
     def _altered(self, ref):
         """(what it gave, what it gives, and what _altered says of both). None in the place of the first when nothing can tell what changed."""

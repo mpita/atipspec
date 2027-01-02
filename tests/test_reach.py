@@ -1026,6 +1026,27 @@ class WhatIsOpened(Work):
                 self.assertEqual({*opened}, {ref})
 
 
+class WhatTestsShare(Work):
+    def test_it_is_gone_and_who_used_it_says_so(self):
+        uses = "from tests.{0} import made\n\n\ndef test_it():\n    assert made() == 1\n"
+        for path, text in {"tests/__init__.py": "", "tests/shop.py": "def made():\n    return 1\n", "tests/test_a.py": uses.format("shop"), "tests/test_b.py": uses.format("shop")}.items():
+            self.write(path, text)
+        self.committed("z.txt", "1\n")
+        with store.connect(self.ws) as db:
+            start = coordinator.as_it_is(db, self.ws)
+        refs = [f"file:root:tests/{name}.py" for name in ("shop", "test_a", "test_b", "made")]
+        start = {**start, "names": reach.noted(self.ws, refs, start["before"], {})}
+        self.write("tests/made.py", "def made():\n    return 2 - 1\n")
+        (self.root / "tests/shop.py").unlink()
+        for left, others in ((["test_b"], ["file:root:tests/test_b.py"]), ([], [])):
+            for name in {"test_a", "test_b"} - {*left}:
+                self.write(f"tests/{name}.py", uses.format("made"))
+            self.command("index")
+            with store.connect(self.ws) as db:
+                found = reach.reached(db, self.ws, start, refs, lambda ref: path.read_bytes() if (path := self.root / ref.split(":", 2)[2]).is_file() else None)
+            self.assertEqual([its["by"] for its in found.values()], [others] * bool(others))
+
+
 class AsPeopleWriteIt(Ends):
     """What is written in the projects of every day: what has to ask for its tests, and what does not."""
     FILES = {
