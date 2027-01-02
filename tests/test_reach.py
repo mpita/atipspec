@@ -1,0 +1,561 @@
+"""When a test is asked for: a change alters something that another file already used. How many files use it says nothing by itself, and a
+comment, how the code is written or what nobody uses yet ask for nothing. In a doubt a test is asked for. The clients are simulated."""
+
+from __future__ import annotations
+
+import ast
+import io
+import re
+import shutil
+import tempfile
+import tokenize
+import unittest
+from pathlib import Path
+
+from atipspec.harness import coordinator, reach, store
+from atipspec.harness.gives import reading
+from atipspec.harness.service import execute
+from atipspec.harness.store import connect
+from atipspec.harness.workspace import Workspace
+from tests.example_projects import EXAMPLES, LEFT, texts, truth
+from tests.test_without_tests import Work
+
+MONEY = '''"""What an order costs."""
+import json
+import os
+
+from app.rates import rate
+from app.log import log as say
+
+LIMIT = 3
+NAMES = {"a": 1}
+_count = 0
+
+
+def _round(value):
+    """To the cent."""
+    return round(value, 2)  # as the bank does
+
+
+def total(items):
+    return _round(sum(items) * rate)
+
+
+def below(items):
+    return len(items) < LIMIT
+
+
+def alone():
+    say("x")
+    return 1
+
+
+class Order:
+    """One order."""
+    kind = "web"
+
+    def __init__(self, items):
+        self.items = items
+
+    def price(self):
+        return total(self.items)
+
+
+class Urgent(Order):
+    def price(self):
+        return 2 * super().price()
+'''
+USES = {"total": "from app.money import total\n", "Order": "from app.money import Order as One\n", "below": "from app.money import below\n", "LIMIT": "from app.money import (\n    LIMIT,\n)\n",
+        "module": "from app import money\n\nmoney.total([1])\n", "effects": "from app import money  # noqa\n", "given": "from app import money\n\nregister(money)\n", "star": "from app.money import *\n",
+        "dynamic": "from app import money\n\nf = getattr(money, name)\n", "Urgent": "from app.money import Urgent\n", "as": "import app.money as m\n\nm.total(1)\nm.Order([])\n"}
+LINKS = {"module": [("app#money", "")], "effects": [("app#money", "")], "given": [("app#money", "")], "dynamic": [("app#money", "")], "star": [("app.money#", "")], "as": [("app.money", "")]}
+
+
+def asks(path, old, new, user, text, links):
+    """What of a file, changed like this, somebody else used: its names, or None when a test is not asked for."""
+    return reach.counted(reading(path, old.encode()), reading(path, new.encode()), reach.taken(user, lambda: text, links))
+
+
+class Python(unittest.TestCase):
+    def asks(self, new, by, old=MONEY):
+        return asks("app/money.py", old, new, "app/bill.py", USES[by], LINKS.get(by, [(f"app.money#{by}", by)]))
+
+    def test_what_alters_something_that_was_used(self):
+        for case, old, new, by in (
+            ("a function", "sum(items) * rate", "sum(items)", "total"),
+            ("what it uses inside", "round(value, 2)", "round(value, 3)", "total"),
+            ("through two of them, and a class", "round(value, 2)", "round(value, 3)", "Order"),
+            ("and its subclass", "round(value, 2)", "round(value, 3)", "Urgent"),
+            ("a value", "LIMIT = 3", "LIMIT = 4", "LIMIT"),
+            ("a value that a function uses", "LIMIT = 3", "LIMIT = 4", "below"),
+            ("where a name comes from", "from app.rates import rate", "from app.old import rate", "total"),
+            ("another thing with the same name", "import rate\n", "import other as rate\n", "total"),
+            ("a method", "return total(self.items)", "return 0", "Order"),
+            ("the value of a class", 'kind = "web"', 'kind = "shop"', "Order"),
+            ("what a class is made of", "class Urgent(Order)", "class Urgent", "Urgent"),
+            ("a default", "def total(items)", "def total(items=())", "total"),
+            ("it is gone", "def total(items)", "def totals(items)", "total"),
+            ("a method is gone", "    def price(self):\n        return total(self.items)\n", "", "Order"),
+            ("a name of its own in the place of one of the language", "LIMIT = 3\n", "LIMIT = 3\n\n\ndef round(value, n):\n    return 0\n", "total"),
+            ("how two things are compared", "def __init__", "def __eq__(self, other):\n        return True\n\n    def __init__", "Order"),
+            ("through the module", "sum(items) * rate", "sum(items)", "module"),
+            ("through another name of the module", "sum(items) * rate", "sum(items)", "as"),
+            ("what the file does when it is loaded", "_count = 0\n", "_count = 0\nsay('loaded')\n", "total"),
+            ("the same, in a loop", "_count = 0\n", "_count = 0\nfor one in NAMES:\n    say(one)\n", "total"),
+            ("something of a table of the file", "_count = 0\n", "_count = 0\nNAMES['b'] = 2\n", "total"),
+            ("all of it is taken", "return 1\n", "return 2\n", "star"),
+            ("it is given to something else", "return 1\n", "return 2\n", "given"),
+            ("a new one, and which one is used is only known while it runs", "return 1\n", "return 1\n\n\ndef fresh():\n    return 2\n", "dynamic"),
+            ("it is not Python any more", "def total(items):", "def total(items:", "total"),
+        ):
+            with self.subTest(case):
+                self.assertIn(old, MONEY)
+                self.assertIsNotNone(self.asks(MONEY.replace(old, new, 1), by))
+
+    def test_what_alters_nothing_of_what_was_used(self):
+        for case, old, new, by in (
+            ("a comment", "# as the bank does", "# as they asked", "total"),
+            ("what documents a file", "What an order costs.", "Prices.", "total"),
+            ("what documents a function", "To the cent.", "With two decimals.", "total"),
+            ("what documents a class", "One order.", "An order.", "Order"),
+            ("quotes, spaces and lines", 'kind = "web"', "kind = (\n        'web'\n    )", "Order"),
+            ("the order of what is imported", "import json\nimport os\n", "import os\nimport json\n", "total"),
+            ("an import that nobody used is taken out", "import json\n", "", "total"),
+            ("a new import", "import json\n", "import json\nimport re\n", "total"),
+            ("a new function", "LIMIT = 3\n", "LIMIT = 3\n\n\ndef fresh():\n    return total([])\n", "total"),
+            ("a new function, in a module that is used through its name", "LIMIT = 3\n", "LIMIT = 3\n\n\ndef fresh():\n    return total([])\n", "module"),
+            ("a new function, in a module that is loaded for what it does", "LIMIT = 3\n", "LIMIT = 3\n\n\ndef fresh():\n    return total([])\n", "effects"),
+            ("a new value", "LIMIT = 3\n", "LIMIT = 3\nMOST = 9\n", "LIMIT"),
+            ("a new class", "LIMIT = 3\n", "LIMIT = 3\n\n\nclass Fresh(Exception):\n    pass\n", "Order"),
+            ("a new method", "def price(self)", "def taxes(self):\n        return 0\n\n    def price(self)", "Order"),
+            ("a function that nobody else uses", "return 1\n", "return 2\n", "total"),
+            ("a function that nobody else uses, in a module that is used", "return 1\n", "return 2\n", "module"),
+            ("what it does when it is run by itself", "_count = 0\n", "_count = 0\nif __name__ == '__main__':\n    total([])\n", "total"),
+            ("what is only for who checks its types", "import os\n", "import os\nfrom typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    import decimal\n", "total"),
+        ):
+            with self.subTest(case):
+                self.assertIn(old, MONEY)
+                self.assertIsNone(self.asks(MONEY.replace(old, new, 1), by))
+
+    def test_what_is_not_only_for_who_checks_its_types(self):
+        old = "from typing import TYPE_CHECKING\nif not TYPE_CHECKING:\n    def total(x):\n        return x\n"
+        self.assertIsNotNone(self.asks(old.replace("return x", "return 0"), "total", old))
+        old = "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    import a\nelse:\n    def total(x):\n        return x\n"
+        self.assertIsNotNone(self.asks(old.replace("return x", "return 0"), "total", old))
+
+    def test_what_documents_it_counts_when_somebody_reads_it(self):
+        new = MONEY.replace("What an order costs.", "Prices.")
+        self.assertIsNotNone(asks("app/money.py", MONEY, new, "app/help.py", "from app import money\n\nprint(money.__doc__)\n", [("app#money", "")]))
+        old = MONEY + "\n\ndef usage():\n    print(__doc__)\n"
+        self.assertIsNotNone(asks("app/money.py", old, old.replace("What an order costs.", "Prices."), "app/help.py", "from app.money import usage\n", [("app.money#usage", "usage")]))
+
+    def test_what_is_registered_where_it_is_written(self):
+        """A route belongs to the router that others put in the application, and a signal to whoever loads its file."""
+        old = "from fastapi import APIRouter\n\nrouter = APIRouter()\n\n\n@router.get('/a')\ndef a():\n    return 1\n\n\ndef b():\n    return 2\n"
+        router = lambda new: asks("app/a.py", old, new, "app/main.py", "from app.a import router\n", [("app.a#router", "router")])
+        self.assertIsNotNone(router(old.replace("return 1", "return 3")))
+        self.assertIsNotNone(router(old.replace("'/a'", "'/b'")))
+        self.assertIsNotNone(router(old + "\n\n@router.get('/c')\ndef c():\n    return 3\n"))
+        self.assertIsNone(router(old.replace("return 2", "return 3")))
+        old = "from django.dispatch import receiver\n\n\n@receiver('a')\ndef on_a(**given):\n    return 1\n"
+        loaded = lambda new: asks("app/signals.py", old, new, "app/apps.py", "def ready():\n    from app import signals  # noqa\n", [("app#signals", "")])
+        self.assertIsNotNone(loaded(old.replace("return 1", "return 2")))
+        self.assertIsNotNone(loaded(old + "\n\n@receiver('b')\ndef on_b(**given):\n    return 2\n"))
+        self.assertIsNone(loaded(old + "\n\ndef helps():\n    return 2\n"))
+
+    def test_a_package_that_only_gives_what_others_have(self):
+        old = 'from app.impl import total\n\n__all__ = ["total"]\n'
+        given = lambda new, name="total": asks("app/__init__.py", old, new, "web.py", f"from app import {name}\n", [(f"app#{name}", name)])
+        self.assertIsNone(given('from app.impl import total\nfrom app.more import fresh\n\n__all__ = ["fresh", "total"]\n'))
+        through = lambda new: asks("app/__init__.py", old, new, "web.py", "import app\n\napp.total(1)\nrequest.app.state\n", [("app", "")])
+        self.assertIsNone(through('from app.impl import total\nfrom app.more import fresh\n\n__all__ = ["fresh", "total"]\n'))
+        self.assertIsNotNone(through(old.replace("app.impl", "app.other")))
+        every = lambda new: asks("app/__init__.py", old, new, "web.py", "from app import *\n", [("app#", "")])
+        self.assertIsNone(every('from app.impl import total\nfrom app.more import fresh\n\n__all__ = ["fresh", "total"]\n'))
+        self.assertIsNotNone(every("from app.impl import total\n\n__all__ = []\n"))
+        self.assertIsNotNone(given(old.replace("app.impl", "app.other")))
+        self.assertIsNotNone(given("from app.impl import *\n", "total"))
+        old = "from app.impl import *\n"
+        self.assertIsNotNone(given("from app.other import *\n"))
+
+    def test_names_that_are_only_known_while_it_runs(self):
+        old = "def _a():\n    return 1\n\n\ndef run(name):\n    return globals()['_' + name]()\n"
+        run = lambda new: asks("app/a.py", old, new, "b.py", "from app.a import run\n", [("app.a#run", "run")])
+        self.assertIsNotNone(run(old.replace("return 1", "return 2")))
+        self.assertIsNotNone(run("def _b():\n    return 2\n\n\n" + old))
+        old = "class Tree:\n    def read(self, kind):\n        return getattr(self, f'read_{kind}')()\n\n    def read_a(self):\n        return 1\n"
+        self.assertIsNotNone(asks("app/a.py", old, old + "\n    def read_b(self):\n        return 2\n", "b.py", "from app.a import Tree\n", [("app.a#Tree", "Tree")]))
+
+    def test_a_value_that_a_function_keeps(self):
+        old = "_held = None\n\n\ndef keep(value):\n    global _held\n    _held = value\n\n\ndef held():\n    return _held\n"
+        self.assertIsNotNone(asks("a.py", old, old.replace("_held = value", "_held = [value]"), "b.py", "from a import held\n", [("a#held", "held")]))
+        self.assertIsNotNone(asks("a.py", old, old.replace("_held = None\n", ""), "b.py", "from a import held\n", [("a#held", "held")]))
+
+    def test_windows_lines_are_no_change(self):
+        text = MONEY + "\nTEXT = '''a\nb'''\n"
+        self.assertIsNone(asks("app/money.py", text, text.replace("\n", "\r\n"), "b.py", USES["star"], LINKS["star"]))
+
+
+PRICE = """// What a price looks like.
+import { rate } from './rates';
+import type { Money } from './types';
+
+export interface Props { value: number }
+const two = (n: number) => n.toFixed(2);
+/* To the cent. */
+export const total = (xs: number[]) => two(xs.length * rate);
+export const LIMIT = 3, MOST = 9;
+export function alone() {
+  return 1;
+}
+export class Order {
+  kind = 'web';
+  price() { return total([1]); }
+}
+export default function Price({ value }: Props) {
+  return (
+    <p className="big" title="Price">
+      It's {total([value])} now
+    </p>
+  );
+}
+"""
+
+
+class Script(unittest.TestCase):
+    def asks(self, old, new, by="import { total } from './m'\n", path="m.tsx", user="web/bill.ts"):
+        return asks(path, old, new, user, by, [("./m", "")])
+
+    def check(self, whether, cases, text=PRICE):
+        for case, old, new, by in cases:
+            with self.subTest(case):
+                self.assertIn(old, text)
+                (self.assertIsNotNone if whether else self.assertIsNone)(self.asks(text, text.replace(old, new, 1), by))
+
+    def test_what_alters_something_that_was_used(self):
+        self.check(True, (
+            ("a function", "xs.length * rate", "xs.length", "import { total } from './m'\n"),
+            ("what it uses inside", "toFixed(2)", "toFixed(3)", "import { total } from './m'\n"),
+            ("through two of them", "toFixed(2)", "toFixed(3)", "import Price from './m'\n"),
+            ("with another name", "toFixed(2)", "toFixed(3)", "import { total as sum } from './m'\n"),
+            ("the second value of a line", "MOST = 9", "MOST = 8", "import { MOST } from './m'\n"),
+            ("where a name comes from", "./rates", "./old", "import { total } from './m'\n"),
+            ("another thing with the same name", "{ rate }", "{ old as rate }", "import { total } from './m'\n"),
+            ("a method", "total([1])", "0", "import { Order } from './m'\n"),
+            ("a value of a class", "'web'", "'shop'", "import { Order } from './m'\n"),
+            ("how it looks", 'className="big"', 'className="small"', "import Price from './m'\n"),
+            ("the words of a page", "now", "today", "import Price from './m'\n"),
+            ("through the whole module", "toFixed(2)", "toFixed(3)", "import * as m from './m'\n\nm.total([])\n"),
+            ("it is gone", "export function alone", "export function single", "import { alone } from './m'\n"),
+            ("nobody can take it any more", "export const total", "const total", "import { total } from './m'\n"),
+            ("what the file does when it is loaded", "export interface", "register(rate);\nexport interface", "import { total } from './m'\n"),
+            ("something of a function", "export interface", "Price.title = 'x';\nexport interface", "import Price from './m'\n"),
+            ("it is loaded while it runs", "toFixed(2)", "toFixed(3)", "const Page = lazy(() => import('./m'))\n"),
+            ("it is asked for", "toFixed(2)", "toFixed(3)", "const { total } = require('./m')\n"),
+            ("all of it is given", "return 1", "return 2", "export * from './m'\n"),
+            ("one of it is given", "toFixed(2)", "toFixed(3)", "export { total } from './m'\n"),
+            ("all of it goes somewhere", "return 1", "return 2", "import * as m from './m'\n\nshow(m)\n"),
+            ("one that is only known while it runs", "export const LIMIT", "export const fresh = 1;\nexport const LIMIT", "import * as m from './m'\n\nm[name]()\n"),
+            ("its types and something else", "toFixed(2)", "toFixed(3)", "import { type Props, total } from './m'\n"),
+        ))
+        text = PRICE.replace("n.toFixed(2)", "parseFloat(n)")
+        self.check(True, [("a name of its own in the place of one of the language", "const two", "const parseFloat = (x) => 0;\nconst two", "import { total } from './m'\n")], text)
+
+    def test_what_alters_nothing_of_what_was_used(self):
+        self.check(False, (
+            ("a comment of a line", "// What a price looks like.", "// A price.", "import Price from './m'\n"),
+            ("a comment in the middle", "/* To the cent. */", "/* With two decimals. */", "import { total } from './m'\n"),
+            ("a comment beside what a page says", "now\n", "now {total([])}{/* the price */}\n", "import { total } from './m'\n"),
+            ("a comment inside a page", "      It's", "      {/* the price */}\n      It's", "import Price from './m'\n"),
+            ("brackets", "(xs: number[]) => two(xs.length * rate)", "(xs: number[]) => (two(xs.length * rate))", "import { total } from './m'\n"),
+            ("quotes", "'web'", '"web"', "import { Order } from './m'\n"),
+            ("quotes, and one that has to be marked", "title=\"Price\"", "title='Price'", "import Price from './m'\n"),
+            ("semicolons", "* rate);", "* rate)", "import { total } from './m'\n"),
+            ("lines", "two(xs.length * rate)", "two(\n  xs.length * rate,\n)", "import { total } from './m'\n"),
+            ("the order of what is imported", "import { rate } from './rates';\nimport type { Money } from './types';\n", "import type { Money } from './types';\nimport { rate } from './rates';\n", "import { total } from './m'\n"),
+            ("one more thing of the same file", "{ rate }", "{ other, rate }", "import { total } from './m'\n"),
+            ("a type", "value: number }\n", "value: number; more?: string }\n", "import Price from './m'\n"),
+            ("a new function", "export class", "export function fresh() { return total([]); }\nexport class", "import { total } from './m'\n"),
+            ("a new function, in a module that is used through its name", "export class", "export function fresh() { return total([]); }\nexport class", "import * as m from './m'\n\nm.total([])\n"),
+            ("a new value", "export class", "export const fresh = 1;\nexport class", "export * from './m'\n"),
+            ("a new method", "price()", "taxes() { return 0; }\n  price()", "import { Order } from './m'\n"),
+            ("one that was private is given too", "const two", "export const two", "import { total } from './m'\n"),
+            ("a function that nobody else uses", "return 1", "return 2", "import { total } from './m'\n"),
+            ("a function that nobody else uses, in a module that is used", "return 1", "return 2", "import * as m from './m'\n\nm.total([])\n"),
+            ("who uses it only needs its types", "toFixed(2)", "toFixed(3)", "import type { Props } from './m'\n"),
+        ))
+
+    def test_how_things_are_written(self):
+        """Each of these is written in its own way, and the last one is another program."""
+        for case, old, new in (
+            ("a helper that is exported at the end", "function h(n) { return n }\nfunction total(x) { return h(x) }\nexport { total }\n", ("return n ", "return 0 ")),
+            ("exported with another name", "function inner(n) { return n }\nexport { inner as total }\n", ("return n ", "return 0 ")),
+            ("the same thing with another name", "function inner(n) { return n }\nexport const total = inner\n", ("return n ", "return 0 ")),
+            ("module.exports", "function total(x) { return x }\nmodule.exports = { total }\n", ("return x ", "return 0 ")),
+            ("exports.total", "exports.total = (x) => x\nexports.b = 1\n", ("=> x", "=> 0")),
+            ("a class that others complete", "export abstract class total {\n  a() { return 1 }\n}\n", ("return 1", "return 2")),
+            ("a class with a decorator", "@Injectable()\nexport class total {\n  a() { return 1 }\n}\n", ("return 1", "return 2")),
+            ("its decorator", "@Roles('admin')\nexport class total {\n  a() { return 1 }\n}\n", ("'admin'", "'guest'")),
+            ("its decorator, with more", "@Controller({ path: 'x', guards: [A] })\nexport class total {\n  a() { return 1 }\n}\n", ("[A]", "[]")),
+            ("a page with an apostrophe", "export const total = () => (\n  <p>Don't {rate} pay</p>\n);\nexport const b = () => (\n  <p>It's {1}</p>\n);\n", ("{rate}", "{other}")),
+            ("a page with an address", "export const total = () => (\n  <p>See http://a.com {rate} now</p>\n);\n", ("{rate}", "{other}")),
+            ("a regular expression with quotes", "export const total = (s: string) => s.replace(/['\"]/g, '') + one\n", ("one", "two")),
+            ("a regular expression with //", "export const total = (s: string) => /https?:\\/\\//.test(s) && one\n", ("one", "two")),
+            ("a template in another", "export const total = (n) => `a ${n ? `b ${one}` : '}'} c`\n", ("${one}", "${two}")),
+            ("a template that is no template", "export const total = (one) => `${one} euros`\n", ("`${one} euros`", "'${one} euros'")),
+            ("a template in what another one takes", "export const total = (s) => `'${s.replace(/'/g, `'\\\\''`)}'`;\nexport const b = `${one}`;\n", ("s.replace", "s.replaceAll")),
+            ("something that never changes before it", "const A = { a: 1 } as const\n\nexport const total = 1\n", ("total = 1", "total = 2")),
+            ("a page that says where it comes from", "export const total = () => <p>from \"here\" {one}</p>\n", ("{one}", "{two}")),
+            ("an enum", "export enum total { A = 1, B = 2 }\n", ("B = 2", "B = 3")),
+            ("one that is gone when it runs", "export const enum total { A = 1, B = 2 }\n", ("B = 2", "B = 3")),
+            ("several signatures", "export function total(a: string): string\nexport function total(a: any) { return a }\n", ("return a", "return 0")),
+            ("several values", "export const a = 1, total = 2\n", ("total = 2", "total = 3")),
+            ("several values in several lines", "const a = 1,\n  total = 2\nexport { total }\n", ("total = 2", "total = 3")),
+            ("taken out of something", "export const { total, b } = make(1)\n", ("make(1)", "make(2)")),
+            ("taken out with another name", "export const { x: total } = make(1)\n", ("make(1)", "make(2)")),
+            ("taken out, or else", "export const { total = 1 } = make()\n", ("total = 1", "total = 2")),
+            ("changed later", "export let total = f\ntotal = memo(total, 1)\n", ("total, 1", "total, 2")),
+            ("something loose", "export const total = f;\nregister('paid', total);\n", ("register('paid', total);\n", "")),
+            ("a condition", "export const total = f;\nif (process.env.X) {\n  configure(1);\n}\n", ("configure(1)", "configure(2)")),
+            ("from another file", "export { total } from './a';\n", ("./a", "./b")),
+            ("all that another file has", "export * from './a';\n", ("./a", "./b")),
+            ("a schema", "const S = z.object({ a: z.string() });\nexport const total = S.parse;\n", ("z.string()", "z.any()")),
+            ("something that runs at once", "const a = 1\nexport const total = f\n;(function () { g(1) })()\n", ("g(1)", "g(2)")),
+            ("a list with no semicolon", "export const total = 1\n;[1, 2].forEach(reg)\n", ("[1, 2]", "[1, 3]")),
+            ("a quote that is not closed", "import { rate } from './rates';\nexport const total = rate\n", ("'./rates'", "'./rates")),
+            ("any type", "export const total = <T,>(x: T) => one\n", ("one", "two")),
+            ("a number", "export const total = 1_000\n", ("1_000", "1_001")),
+            ("the spaces of a template", "export const total = `a\n b`\n", ("\n b", "\n  b")),
+            ("a type and a value with the same name", "export type total = { a: 1 }\nexport const total = 1\n", ("const total = 1", "const total = 2")),
+            ("where it runs", "'use server'\nexport const total = 1\n", ("use server", "use client")),
+            ("what a function gives back", "export function total(x) {\n  return x\n}\n", ("return x", "return\n  x")),
+            ("one call, or two", "export function total(f, g) {\n  f;\n  (g)()\n}\n", ("f;", "f")),
+            ("how many times it is done", "export function total(f) {\n  for (let n = 0; n < 9; n++) f()\n}\n", ("n < 9", "n < 8")),
+            ("with no lines at the start", "  export const a = 1\n  export const total = 2\n", ("total = 2", "total = 3")),
+            ("with the key in its own line", "export const total = function ()\n{\n  return 1\n}\n", ("return 1", "return 2")),
+        ):
+            with self.subTest(case):
+                self.assertIn(new[0], old)
+                self.assertIsNotNone(self.asks(old, old.replace(*new)))
+                self.assertIsNone(self.asks(old, "// hi\n" + old))
+
+    def test_what_is_written_in_another_way_is_the_same(self):
+        for case, old, new in (
+            ("a page with other spaces", "export const total = () => <b>a b</b>\n", "export const total = () => <b>a  b</b>\n"),
+            ("quotes that had to be marked", "export const total = 'it\\'s'\n", 'export const total = "it\'s"\n'),
+            ("an arrow with brackets", "export const total = (x) => x\n", "export const total = x => x;\n"),
+            ("Windows", "export const total = `a\nb`\n", "export const total = `a\r\nb`\r\n"),
+            ("an empty block that says why", "export const total = () => {}\n", "export const total = () => {}\n// nothing to do\n"),
+            ("with its declaration apart", "export function total() { return 1 }\n", "function total() { return 1 }\nexport { total }\n"),
+            ("one more that it gives", "export { total } from './a'\n", "export { total, fresh } from './a'\n"),
+            ("one more file that it gives", "export * from './a'\n", "export * from './a'\nexport * from './b'\n"),
+            ("one more in module.exports", "const total = 1\nmodule.exports = { total }\n", "const total = 1\nconst fresh = 2\nmodule.exports = { total, fresh }\n"),
+        ):
+            with self.subTest(case):
+                self.assertIsNone(self.asks(old, new))
+
+    def test_an_import_that_is_not_understood(self):
+        """It is known that it takes the file, and not how."""
+        for by in ("", "import {\n  total, // the one of \"the month\"\n} from './m'\n", "const page = `<script type=\"module\" src=\"./m\">`\n"):
+            with self.subTest(by):
+                self.assertIsNotNone(self.asks(PRICE, PRICE.replace("toFixed(2)", "toFixed(3)"), by))
+
+    def test_what_was_made_for_another_way_to_import(self):
+        old = "const total = (x) => x\nmodule.exports = { total }\n"
+        self.assertIsNotNone(self.asks(old, old.replace("=> x", "=> 0"), "import shop from './m'\n\nshop.total(1)\n"))
+
+    def test_who_is_a_page_of_another_language(self):
+        """Vue makes what a component takes out of the type that it names."""
+        new = PRICE.replace("value: number }\n", "value: number; more?: string }\n")
+        vue = "<script setup lang='ts'>\nimport type { Props } from './m'\ndefineProps<Props>()\n</script>\n"
+        self.assertIsNotNone(self.asks(PRICE, new, vue, user="web/Bill.vue"))
+
+
+class WhatNothingHereReads(unittest.TestCase):
+    def test_each_one_counts_as_altered(self):
+        for path, old, new in (("a.vue", "<script>\nexport default {}\n</script>\n", "<!-- hi -->\n"), ("a.go", "package a\n", "package a // hi\n"),
+                               ("a.py", "x = (\n", "x = (  # hi\n"), ("a.py", "x = '\udcff'", "x = 1\n"), ("a.json", "{", "{}")):
+            with self.subTest(path=path, old=old):
+                was, now = (reading(path, text.encode("utf-8", "surrogateescape")) for text in (old, new))
+                self.assertEqual(reach.counted(was, now, reach.taken("b.py", str, [])), [])
+
+    def test_data_is_the_same_however_it_is_written(self):
+        for path, new, whether in (("units.json", '{\n  "g": 1,\n  "kg": 1000\n}\n', False), ("units.json", '{"g": 1, "kg": 100}', True)):
+            found = asks(path, '{"g":1,"kg":1000}', new, "a.ts", "import units from './units.json'\n", [("./units.json", "")])
+            self.assertEqual(found is not None, whether)
+
+
+OTHERWISE = {"+": "-", "-": "+", "*": "/", "<": ">", ">": "<", "<=": ">", ">=": "<", "==": "!=", "===": "!==", "&&": "||", "||": "&&", "??": "||", "%": "*"}
+KEPT = {"self", "None", "True", "False"}
+
+
+def other(text):
+    """The same piece of code, and another thing: each number, text, name or sign in the place of another one."""
+    if text in OTHERWISE:
+        return OTHERWISE[text]
+    if text[:1].isdigit():
+        return f"{text}7"
+    return f"{text[:-1]}7{text[-1]}" if text[:1] in "'\"`" else f"{text}7"
+
+
+def pieces(path, text):
+    """[(its names, what it is, where it starts)] of what is written at the left of a file, and [(where, piece)] that can be another thing. By
+    lines, as a person sees it, and not as the program that is tested does."""
+    lines, starts = text.split("\n"), []
+    for n, line in enumerate(lines):
+        if re.match(r"(?:@|class |def |async |export |const |let |type |interface |function |import |from |[A-Za-z_]\w* *=)", line) and not (n and lines[n - 1].startswith("@")):
+            starts.append(n)
+    at = [0]
+    for line in lines:
+        at.append(at[-1] + len(line) + 1)
+    found = []
+    for n, start in enumerate(starts):
+        end = starts[n + 1] if n + 1 < len(starts) else len(lines)
+        its = "\n".join(lines[start:end])
+        name = re.search(r"^(?:@.*\n)*(?:export )?(?:default )?(?:async )?(?:class|def|function|const|let|type|interface)? *\*?([\w$]+)", its)
+        found.append((name[1] if name else "", its, at[start]))
+    return found
+
+
+def changes(path, its):
+    """Where each piece of this code is, without what documents it nor its comments."""
+    if path.endswith(".py"):
+        documented = {node.body[0].lineno for node in ast.walk(ast.parse(its)) if isinstance(node, (ast.FunctionDef, ast.ClassDef)) and ast.get_docstring(node)}
+        at = [0]
+        for line in its.split("\n"):
+            at.append(at[-1] + len(line) + 1)
+        for token in tokenize.generate_tokens(io.StringIO(its).readline):
+            if token.type in (tokenize.NUMBER, tokenize.STRING, tokenize.NAME, tokenize.OP) and token.string not in KEPT and token.start[0] not in documented:
+                if token.type != tokenize.OP and token.string not in __import__("keyword").kwlist or token.string in OTHERWISE:
+                    yield at[token.start[0] - 1] + token.start[1], token.string
+        return
+    for found in re.finditer(r"""(//[^\n]*|/\*[\s\S]*?\*/)|"[^"\n]*"|'[^'\n]*'|(?<![\w$])[A-Za-z_$][\w$]*|\d+|===|&&|\|\||\?\?|<=|>=|=>|</|/>|[-+*%]""", its):
+        if not found[1] and (found[0] in OTHERWISE or re.match(r"[\w$\"']", found[0])) and found[0] not in (
+                "export", "default", "const", "let", "function", "return", "async", "await", "new", "type", "if", "while", "for", "of", "in", "as", "import", "from", "typeof", "try", "catch", "null", "true", "false", "unknown"):
+            yield found.start(), found[0]
+
+
+class EachThingOfTheExamples(unittest.TestCase):
+    """Each number, text, name and sign of each function, class and value is changed, one by one. All that others use has to be seen."""
+
+    def used(self, said, written, file):
+        """What the others write of this file, or None when one takes all of it. What only tests are made of is nobody's."""
+        names = set()
+        if file.startswith("tests/"):
+            return names
+        if any(file in one.get("could_be", ()) for one in said["unknown"]):
+            return None
+        for user, rows in said["imports"].items():
+            for _, statement, target in rows if user != file else ():
+                if target != file:
+                    continue
+                text = written[user]
+                if user.endswith(".py"):
+                    given = [one.strip().split(" as ")[0] for one in statement.partition(" import ")[2].split(",")]
+                    module = Path(file).stem
+                    names |= set(re.findall(rf"\b{module}\.(\w+)", text)) if module in given and not statement.partition(" import ")[0].endswith(module) else set(given)
+                    continue
+                for clause in re.findall(rf"""(?:import|export)\s+([^;"']*?)\s*from\s*["']{re.escape(statement)}["']""", text):
+                    if clause.startswith("*"):
+                        return None
+                    if not clause.startswith("type "):
+                        inside = re.search(r"\{([^}]*)\}", clause)
+                        names |= {one.strip().split(" as ")[0] for one in inside[1].split(",") if not one.strip().startswith("type ")} if inside else set()
+                        names |= {"default"} if re.match(r"\w", clause) else set()
+                if not re.search(rf"""from\s*["']{re.escape(statement)}["']""", text):
+                    return None
+        return names - {""}
+
+    def test_each_one(self):
+        seen = {}
+        for name in ("boxes", "library", "meals"):
+            said, written = truth(name), texts(name)
+            with tempfile.TemporaryDirectory() as folder:
+                root = Path(folder).resolve() / name
+                shutil.copytree(EXAMPLES / name, root, ignore=shutil.ignore_patterns(*LEFT))
+                ws = Workspace.initialize(root)
+                execute(ws, "index")
+                with connect(ws) as db:
+                    start = coordinator.as_it_is(db, ws)
+                    for file in sorted({target for rows in said["imports"].values() for _, _, target in rows}):
+                        if file.endswith((".py", ".ts", ".tsx", ".js")):
+                            could = any(file in one.get("could_be", ()) for one in said["unknown"])
+                            self.one(db, ws, start, name, file, self.used(said, written, file), written[file], seen, could)
+        self.assertGreater(seen["used"], 1300)
+        self.assertGreater(seen["not used"], 50)
+
+    def one(self, db, ws, start, project, file, used, text, seen, by_name):
+        ref, its = f"file:root:{file}", pieces(file, text)
+        note = reach.noted(ws, [ref], start["before"])[ref]
+        was = {**start, "before": {**start["before"], ref: "as it was"}, "names": {ref: {**note, "of": note["of"].replace(start["before"][ref], "as it was")}}}
+
+        def asked(new):
+            return reach.reached(db, ws, was, [ref], lambda who: new.encode() if who == ref else (ws.root / who.split(":", 2)[2]).read_bytes())
+
+        self.assertEqual(asked(text), {})
+        for more in (["def fresh():\n    return 1\n"] if file.endswith(".py") else ["export function fresh() { return 1 }\n", "export const fresh = { a: 1 }\n"]):
+            self.assertEqual(bool(asked(f"{text}\n\n{more}")), by_name, file)  # one that is looked for by its name could be that one
+        inside = {name for name, code, _ in its if used is None or name in used or "default" in used and "export default" in code}
+        while more := {name for name, _, _ in its if name not in inside and any(re.search(rf"(?<![\w.]){re.escape(name)}\b", code) for one, code, _ in its if one in inside)} - {""}:
+            inside |= more
+        for name, code, at in its:
+            kind = "used" if name in inside else "not used"
+            if re.match(r"(?:export )?(?:type|interface)\b|import |from |export [{*]", code) or not name:
+                continue
+            note = "#" if file.endswith(".py") else "//"
+            self.assertEqual(asked(f"{text[:at]}{note} why it is so\n{text[at:]}"), {}, (project, file, name))
+            for where, piece in changes(file, code):
+                new = text[:at + where] + other(piece) + text[at + where + len(piece):]
+                with self.subTest(project=project, file=file, name=name, piece=piece, line=new.count("\n", 0, at + where) + 1):
+                    self.assertEqual(bool(asked(new)), kind == "used")
+                    seen[kind] = seen.get(kind, 0) + 1
+
+
+GUARD = '''"""Which company the work is for."""
+
+
+def current(request):
+    """The one that was chosen."""
+    if request.company is None:
+        raise LookupError("no company was chosen")
+    return request.company
+
+
+def alone():
+    return 1
+'''
+class FromACommit(Work):
+    """What a command changes without saying it before is compared with what Git has."""
+
+    def test_as_it_was(self):
+        self.write("till.py", "from company import current\n\ncurrent(1)\n")
+        self.committed("company.py", GUARD)
+        for windows in (False, True):
+            with self.subTest(windows=windows):
+                file = self.root / "company.py"
+                file.unlink()
+                self.git("-c", f"core.autocrlf={str(windows).lower()}", "checkout", "--", "company.py")
+                self.assertEqual(b"\r\n" in file.read_bytes(), windows)
+                self.command("index")
+                with store.connect(self.ws) as db:
+                    start = coordinator.as_it_is(db, self.ws)
+                raw = file.read_bytes()
+                for new, names in ((raw + b"# hi\n", None), (raw.replace(b"is None", b"== 1"), ["current"])):
+                    file.write_bytes(new)
+                    self.command("index")
+                    with store.connect(self.ws) as db:
+                        found = reach.reached(db, self.ws, start, ["file:root:company.py"], lambda ref: (self.root / ref.split(":", 2)[2]).read_bytes())
+                    self.assertEqual(found, {"file:root:company.py": {"names": names, "by": ["file:root:till.py"]}} if names else {})
+                file.write_bytes(raw + b"# mine\n")  # Git does not have it, and nobody noted it: nothing says what changed
+                self.command("index")
+                with store.connect(self.ws) as db:
+                    start = coordinator.as_it_is(db, self.ws)
+                file.write_bytes(raw)
+                self.command("index")
+                with store.connect(self.ws) as db:
+                    found = reach.reached(db, self.ws, start, ["file:root:company.py"], lambda ref: raw)
+                self.assertEqual(found, {"file:root:company.py": {"names": [], "by": ["file:root:till.py"]}})
+
+
+if __name__ == "__main__":
+    unittest.main()

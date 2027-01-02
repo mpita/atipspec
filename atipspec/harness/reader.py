@@ -103,9 +103,35 @@ def _string(style, text, at, absent):
     return None
 
 
-def tokens(name, text):
+_IN_TEMPLATE = re.compile(r"\\.|`|\$\{", re.DOTALL)
+_IN_CODE = re.compile(r"""[`{}]|'(?:[^'\\\n]|\\.)*+'|"(?:[^"\\\n]|\\.)*+"|//[^\n]*+|/\*.*?\*/|(?:(?<=[(,=:!&|?{}\[;])|(?<=[(,=:!&|?{}\[;] ))""" + _REGEX.pattern, re.DOTALL)
+
+
+def _template(text, at):
+    """Where the template that opens before here ends, with the ones that are inside of what it takes from the program. 0 if it does not."""
+    while found := _IN_TEMPLATE.search(text, at):
+        at, depth = found.end(), found[0] == "${"
+        if found[0] == "`":
+            return at
+        while depth:
+            if not (found := _IN_CODE.search(text, at)):
+                return 0
+            at = found.end()
+            depth += (found[0] == "{") - (found[0] == "}")
+            if found[0] == "`" and not (at := _template(text, at)):
+                return 0
+    return 0
+
+
+# Brackets in a page that only hold what it says of itself: `{/* … */}`.
+_EMPTY = re.compile(r"\{(?:\s*+(?:/\*(?:[^*]++|\*(?!/))*+\*/|//[^\n]*+\n))++\s*+\}")
+
+
+def tokens(name, text, *, exact=False):
     """(kind, text) of everything a program reads: "word", "text" for a string, "op", and "line" with the
-    indentation of the line that follows. Comments and the look of a page are left out."""
+    indentation of the line that follows. Comments and the look of a page are left out. ``exact``: to know whether a script is another
+    one. Then the look counts, a template that takes something from the program is told from a string with the same letters, and //
+    inside what a page says, as in an address, is no comment."""
     style, found, at, size = _style(suffix_of(name)), [], 0, len(text)
     absent: dict[str, int] = {}
     scan = style.scan.match
@@ -113,6 +139,12 @@ def tokens(name, text):
     found.append(("line", len(start[0].expandtabs()) if start else 0))
     while at < size:
         char = text[at]
+        if exact and char == "`" and at >= absent.get("${", 0):
+            if end := _template(text, at + 1):
+                found.append(("text", "`" * ("${" in text[at:end]) + text[at + 1:end - 1]))
+                at = end
+                continue
+            absent["${"] = size
         if char in "\"'`" and (string := _string(style, text, at, absent)):
             found.append(("text", string[0]))
             at = string[1]
@@ -126,7 +158,14 @@ def tokens(name, text):
                     continue
                 end = text.find("\n", at)
                 absent["/"] = size if end < 0 else end
-        if style.markup and char in "cs" and (match := _ATTRIBUTE.match(text, at)):
+        if exact and char == "{" and (found[-1][0] == "line" or found[-1] in (("op", ">"), ("op", "}"))) and (match := _EMPTY.match(text, at)):
+            at = match.end()
+            continue
+        if exact and char == "/" and text.startswith("//", at) and at and not (text[at - 1].isspace() or text[at - 1] in ";,(){}[]"):
+            found += [("op", "/")] * 2
+            at += 2
+            continue
+        if style.markup and not exact and char in "cs" and (match := _ATTRIBUTE.match(text, at)):
             end = _look(style, text, match.end(), absent)
             if end:
                 at = end

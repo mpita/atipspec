@@ -143,6 +143,19 @@ def committed_shapes(ws, asked):
     return found
 
 
+def committed(ws, start, files):
+    """What these files held when the work started, of those that a commit has as they were: {file: content}. In Windows, Git leaves
+    a text with other ends of line than the ones that it keeps."""
+    found = {}
+    for repo in {ref.split(":", 2)[1] for ref in files}:
+        for commit in dict.fromkeys((str(commit_of(start.get("revisions"), repo) or "HEAD"), "HEAD")):
+            places = {f"{commit}:./{ref.split(':', 2)[2]}": ref for ref in files if ref.split(":", 2)[1] == repo and ref not in found}
+            for place, raw in _held(ws, repo, places).items() if places else ():
+                if start["before"][places[place]] in (digest(raw), digest(raw.replace(b"\n", b"\r\n"))):
+                    found[places[place]] = raw
+    return found
+
+
 def held_before(ws, start, task, files):
     """What these test files held when the work began or first touched them, and what the commit of then has of the others. Its end is
     compared with this, and a proposal says with this which tests go: the two cannot differ."""

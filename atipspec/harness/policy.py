@@ -17,6 +17,7 @@ from .workspace import RANKS, Workspace, local, require, strings
 
 # What a person or a client can name, and what a command can change and still be verified.
 DECLARED, OBSERVED = 100, 5000
+MANY = 20  # files: a change of more needs its tests, whatever they are
 ACTIONS = ("inspect", "edit", "integrate", "migrate", "deploy", "delete", "export")
 FACTORS = {
     "ambiguous": "MODERATE",
