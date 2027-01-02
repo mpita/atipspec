@@ -5,6 +5,7 @@ each work had a copy of every page: each conversation is had in both ways."""
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import tempfile
@@ -309,23 +310,80 @@ class TheEndOfAWork(Pages):
         self.edit("area/a0.py", code(0, 100))
         self.assertEqual({*self.reads(lambda: self.agent("finish"))} - {"a0.md"}, set())  # the one that names what changed
 
+    def finished(self, *refs, **note):
+        """Works that ended and noted these pages as they are now, as each one that wrote them does: in all of them, without others."""
+        with connect(self.ws) as db:
+            task = json.loads(db.execute("SELECT body FROM tasks").fetchone()[0])
+            left = {ref: {**specs.noted(db, ref, specs.shape(self.ws, ref)), **note} for ref in refs or specs.every(db)}
+            db.execute("UPDATE tasks SET body=? WHERE id=?", (json.dumps({**task, "_left": {**(task.get("_left") or {}), **left}}), task["id"]))
+
+    def test_what_other_works_finished_is_not_read_again(self):
+        """In a project that grew with AtipSpec every page has such a note."""
+        self.old()
+        self.prompt("Keep the prices for a hundred days")
+        self.edit("area/a0.py", code(0, 100))
+        self.agent("finish")
+        self.finished()
+        self.git("commit", "-qam", "mine")
+        self.command("index")
+        self.prompt("And for a hundred and twenty")
+        self.edit("area/a0.py", code(0, 120))
+        self.assertEqual({*self.reads(lambda: self.agent("finish"))} - {"a0.md"}, set())
+        # One that says another thing since then, one that was seen half done, one that is not there any more, and one that was not there when a
+        # work took it and asks for nothing yet: it is as if all of them were read.
+        self.write(place(3), page(3, MORE))
+        (self.root / place(5)).unlink()
+        self.write(place(6), "---\ncapability: later\n---\n\n# Later\n")
+        self.git("commit", "-qam", "by hand")
+        self.command("index")
+        refs = [f"file:root:{place(number)}" for number in (3, 4, 5, 6)]
+        self.finished(refs[1], half=[specs._mark(specs.shape(self.ws, refs[1]))])
+        self.finished(refs[3], spec={})
+        with connect(self.ws) as db:
+            task = tracking.load_task(db, self.tasks()[0]["id"])
+            self.assertEqual(specs._to_look_at(db, self.ws, task), {*refs})
+            all_of_them = specs.half(db, self.ws, {**task}, {*specs.every(db), *refs} - specs._own(task)[0])
+            self.assertEqual(specs.half(db, self.ws, {**task}, {*refs}), all_of_them)
+            self.assertEqual({*all_of_them}, {refs[0], *refs[2:]})
+
+    def test_the_folders_are_looked_at_once_for_all_of_them(self):
+        """Where all of them have to be looked at, as with no Git."""
+        self.prompt("Keep the prices for a hundred days")
+        self.edit("area/a0.py", code(0, 100))
+        self.agent("finish")
+        self.finished()
+        self.write(place(1, "drafts"), page(1, MORE))
+        self.command("index")
+        found, real = [], (os.listdir, os.scandir)
+        with connect(self.ws) as db:
+            task = tracking.load_task(db, self.tasks()[0]["id"])
+            for refs in (sorted(specs.every(db))[1:3], specs.every(db)):
+                looked = []
+                with patch.object(os, "listdir", lambda path: looked.append(path) or real[0](path)), patch.object(
+                        os, "scandir", lambda path: looked.append(path) or real[1](path)), patch.object(specs, "_notes", side_effect=specs._notes) as noted:
+                    self.assertEqual([*specs.half(db, self.ws, {**task}, {*refs})], [f"file:root:{place(1)}"])
+                found.append((len(looked), noted.call_count))  # nor is what every work noted gone through for each page
+        self.assertEqual(found[0], found[1])
+
     def test_those_that_may_be_half_done(self):
         self.write(place(1), page(1, MORE))  # written by hand, and in no commit
         self.write(place(2, "drafts"), page(2, MORE))
         self.write(place(self.PAGES), page(self.PAGES))
+        self.git("update-index", "--assume-unchanged", place(4))  # Git was told not to look at it
+        self.write(place(4), page(4, MORE))
         self.command("index")
         self.prompt("Keep the prices for a hundred days")
         self.edit("area/a0.py", code(0, 100))
         with connect(self.ws) as db:
             task = tracking.load_task(db, self.tasks()[0]["id"])
             some = specs._to_look_at(db, self.ws, task)
-            self.assertEqual(some, {f"file:root:{place(n)}" for n in (1, 2, self.PAGES)})
+            self.assertEqual(some, {f"file:root:{place(n)}" for n in (1, 2, 4, self.PAGES)})
             own = specs._own(task)[0]
             every = specs.half(db, self.ws, {**task}, {*specs.every(db)} - own)
             self.assertEqual(specs.half(db, self.ws, {**task}, some - own).keys(), every.keys())
         self.agent("finish")
         said = [check["detail"] for check in self.command("show", key=task["id"])["checks"] if "is half done" in check["detail"]]
-        self.assertEqual([one.split()[0] for one in said], ["a1.md", f"a{self.PAGES}.md", "a2.md"])
+        self.assertEqual([one.split()[0] for one in said], ["a1.md", f"a{self.PAGES}.md", "a2.md", "a4.md"])
 
     def test_all_of_them_when_git_cannot_say(self):
         self.prompt("Keep the prices for a hundred days")
