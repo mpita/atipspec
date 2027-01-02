@@ -28,7 +28,7 @@ class _Names:
     """What is read of a file, name by name. A name can be given more than once."""
 
     def __init__(self):
-        self.said, self.uses, self.types, self.acts, self.alone, self.any, self.takes = {}, {}, set(), set(), set(), set(), {}
+        self.said, self.uses, self.types, self.acts, self.alone, self.any, self.hands, self.takes = {}, {}, set(), set(), set(), set(), set(), {}
 
     def put(self, name, said, uses=(), *, only_type=False):
         if name not in self.said and only_type:
@@ -48,7 +48,8 @@ def reading(path, raw):
     """What a file gives, or None when nothing here can read it: ``names`` {name: mark}, ``uses`` {name: those that it uses}, ``takes`` {what
     it imports: the names that it takes, or None for all}, ``acts``: the names that do something only by being there, ``alone``: those of
     them that nothing else of the file uses, so that if nobody takes them they are there for what they do, ``any``: those that use others by
-    a name that is put together while it runs, and ``hides``: those that take the place of one of the language."""
+    a name that is put together while it runs, ``hands``: those that a package imports to give them, and ``hides``: those that take the place
+    of one of the language."""
     if raw is None or len(raw) > LARGEST:
         return None
     try:
@@ -57,13 +58,14 @@ def reading(path, raw):
             found = _Names()
             found.put(LOADS, json.dumps(json.loads(text), sort_keys=True))
         elif path.endswith((".py", *SCRIPT)):
-            found = _python(text) if path.endswith(".py") else _page(path, text) if path.endswith(PAGES) else _script(path, text)
+            found = _python(text, path.endswith("__init__.py")) if path.endswith(".py") else _page(path, text) if path.endswith(PAGES) else _script(path, text)
         else:
             return None
     except Exception:  # noqa: BLE001 - whatever somebody writes, what cannot be read is told as that
         return None
     return {"names": {name: TYPE * (name in found.types) + hash_of("\n".join(said))[:16] for name, said in found.said.items()},
             "uses": {name: found.uses[name] for name in found.said}, "takes": found.takes, "acts": found.acts, "alone": sorted(found.alone), "any": found.any,
+            "hands": found.hands,
             "hides": found.said.keys() & (OF_PYTHON if path.endswith(".py") else OF_A_SCRIPT)}
 
 
@@ -128,7 +130,7 @@ def _first(node):
     return getattr(node, "id", "")
 
 
-def _python(text):
+def _python(text, package):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         tree = ast.parse(text)
@@ -203,6 +205,7 @@ def _python(text):
         for one in bases & makers:
             found.put(one, name, {name})
             makers.add(name)
+    found.hands = {*brought} if package else set()
     used = read.union(*found.uses.values())
     found.alone = made - used | {name for name, first in brought.items() if first not in used or "." in name and name.rpartition(".")[2] not in asked}
     return found

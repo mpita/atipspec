@@ -253,6 +253,10 @@ class Python(unittest.TestCase):
         used = "from app.rates import rate\n\n\ndef other():\n    return rate\n" + rest
         self.assertIsNone(self.taken(used, rest))  # it is used, and who used it is gone with it
         self.assertIsNone(self.taken("import uvicorn\n" + rest + "\n\nif __name__ == '__main__':\n    uvicorn.run('a')\n", rest))
+        given = lambda old, new: asks("app/models/__init__.py", old, new, "b.py", "from app.models import Order\n", [("app.models#Order", "Order")])
+        one, two = "from app.models.order import Order\n", "from app.models.item import Item\n"
+        self.assertEqual((given(one, one + two), given(one + two, one)), (None, ["Item"]))  # one more that the package gives, and one that is not registered any more
+        self.assertEqual(given(one, one + "from app.bus import on\n\n\n@on('paid')\ndef mail(order):\n    return 1\n"), ["mail"])
         package = "from app.more import total\n"
         self.assertIsNone(self.taken(package, package + "from app.other import fresh\n\n__all__ = ['total', 'fresh']\n", "total"))
 
@@ -298,6 +302,7 @@ class Python(unittest.TestCase):
     def test_a_new_method_that_somebody_already_wrote(self):
         old = "class Order:\n    def price(self):\n        return 1\n"
         new = old + "\n    def taxes(self):\n        return 0\n"
+        self.assertIsNone(self.taken(old, new.replace("taxes", "get"), user="from app.a import Order\n\nprint(Order(), {}.get(1))\n", links=[("app.a#Order", "Order")]))
         for its, asked in (("Order().taxes()", ["Order.taxes"]), ("Order().price()", None), ("taxes(Order())", None)):
             with self.subTest(its):
                 self.assertEqual(self.taken(old, new, user=f"from app.a import Order\n\n{its}\n", links=[("app.a#Order", "Order")]), asked)

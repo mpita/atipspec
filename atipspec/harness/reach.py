@@ -25,6 +25,7 @@ from .takes import ALL, ANY, TYPE as ONLY
 from .workspace import local
 
 FEW = 8
+ANYBODYS = {*dir(dict), *dir(list), *dir(set), *dir(str)}  # methods that are written everywhere: `.get` says nothing of a class
 OF_TESTS = re.compile(r"(?:^|/)(?:conftest\.py$|(?:tests?|__tests__|e2e|cypress|playwright)/)")
 
 
@@ -79,8 +80,9 @@ def _altered(was, now):
 
 def _acting(was, now, altered, types, fresh):
     """Of what changed or is new, what is there for what it does when the file is loaded, as long as nobody takes it: what is registered
-    somewhere else, or an import that the file does not use. Everybody who loads the file has it. A new one in capitals is only a value."""
-    return (altered | {name for name in fresh if not name.isupper()}) & {*was["alone"], *now["alone"]}
+    somewhere else, or an import that the file does not use. Everybody who loads the file has it. A new one in capitals is only a value, and
+    a new one that a package imports is one more that it gives."""
+    return (altered | {name for name in fresh if not name.isupper()} - now["hands"]) & {*was["alone"], *now["alone"]}
 
 
 def _counted(was, now, altered, types, fresh, already, its):
@@ -89,7 +91,7 @@ def _counted(was, now, altered, types, fresh, already, its):
     known = altered | fresh if already else altered
     hit = {name for name in its.names if name in known or GIVES + name in known} | (its.names | its.types if its.page else its.names & {"__doc__"}) & types
     classes = its.names | (now["uses"].get("default", set()) if "default" in its.names else set())
-    hit |= {name for name in fresh if already and name.partition(".")[0] in classes and "." in name and re.search(rf"\.\s*{re.escape(name.partition('.')[2])}\b", its.text())}
+    hit |= {name for name in fresh if already and name.partition(".")[0] in classes and (its_own := name.partition(".")[2]) and its_own not in ANYBODYS and re.search(rf"\.\s*{re.escape(its_own)}\b", its.text())}
     new = fresh if its.any else fresh & now["acts"] if its.whole else {name for name in fresh if re.search(rf"\b{re.escape(name)}\b", its.text())} if its.could else ()
     if new or altered and (its.any or its.whole or its.could):
         hit |= _plain(name.removeprefix(f"{STAR} ") for name in altered)
