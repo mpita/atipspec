@@ -412,11 +412,12 @@ def agreed(project, times, seconds):
 
 def quality(decisions=2000, form="memory", files=0, seed=7):
     """What of what matters arrives with each of the 72 requests of tests/data/requests.json, when their 48 records are among so many decisions and
-    so many files, and how much that is of no use arrives with it. ``form``: where the decisions are, in the "memory" or in "pages"."""
+    so many files, and how much that is of no use arrives with it: all but the words of what matters, or of what may be there. ``form``: where the
+    decisions are, in the "memory" or in "pages"."""
     asked = json.loads((ROOT / "tests/data/requests.json").read_text(encoding="utf-8"))
     records = asked["records"] + filler(decisions - len(asked["records"]), seed)
     random.Random(seed).shuffle(records)
-    total = dict.fromkeys(("matters", "arrives", "records of no use", "characters of no use", "characters", "asked", "empty", "quiet"), 0)
+    total = dict.fromkeys(("matters", "arrives", "records of no use", "characters of no use", "characters", "asked", "empty", "quiet", "for nothing"), 0)
     with tempfile.TemporaryDirectory(prefix="scale-") as folder, patch.dict(os.environ, environment(folder), clear=True):
         root = Path(folder).resolve() / "project"
         root.mkdir()
@@ -438,18 +439,24 @@ def quality(decisions=2000, form="memory", files=0, seed=7):
             there = {record["id"]: record for record in records if record["text"][:60] in text}
             if not request["must"] and not request["ok"]:
                 total["empty"] += 1
-                total["quiet"] += not there
+                total["quiet"] += not text
+                total["for nothing"] += len(text)
                 continue
-            useless = [record for key, record in there.items() if key not in (*request["must"], *request["ok"])]
+            useful = [record for key, record in there.items() if key in (*request["must"], *request["ok"])]
             total["asked"] += 1
             total["matters"] += len(request["must"])
             total["arrives"] += len(there.keys() & set(request["must"]))
-            total["records of no use"] += len(useless)
-            total["characters of no use"] += sum(len(part) for record in useless for part in (record["text"], record["reason"]) if part and part in text)
+            total["records of no use"] += len(there) - len(useful)
+            total["characters of no use"] += len(text) - sum(arrived(part, text) for record in useful for part in (record["text"], record["reason"]) if part)
             total["characters"] += len(text)
     each = {name: round(total[name] / total["asked"], 2) for name in ("records of no use", "characters of no use", "characters")}
     return {"decisions": len(records), "arrives, of 100": round(100 * total["arrives"] / total["matters"], 1), **each,
-            "quiet when nothing is about it": f"{total['quiet']} of {total['empty']}"}
+            "quiet when nothing is about it": f"{total['quiet']} of {total['empty']}", "characters when nothing is about it": round(total["for nothing"] / total["empty"], 2)}
+
+
+def arrived(part, text):
+    """How many characters of ``part`` are in ``text``, as what is long may be cut."""
+    return next((end for end in range(len(part), 20, -1) if part[:end] in text), 0)
 
 
 def filler(number, seed=7):

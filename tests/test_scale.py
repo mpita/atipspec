@@ -116,3 +116,21 @@ class Measured(unittest.TestCase):
             self.assertEqual(found["decisions"], decisions)
             self.assertTrue(30 <= found["arrives, of 100"] <= 100, found)
             self.assertGreater(found["characters"], found["characters of no use"])
+
+    def test_all_that_is_not_about_the_request_is_of_no_use(self):
+        found, answers = scale.quality(48), scale.handle_hook
+        noise = " nothing" * 100
+
+        def noisy(ws, name, event):
+            reply = answers(ws, name, event)
+            if event["hook_event_name"] == "UserPromptSubmit":
+                own = reply.setdefault("hookSpecificOutput", {"additionalContext": ""})
+                own["additionalContext"] += noise
+            return reply
+
+        with patch.object(scale, "handle_hook", noisy):
+            more = scale.quality(48)
+        self.assertEqual(more["arrives, of 100"], found["arrives, of 100"])
+        for name in ("characters of no use", "characters when nothing is about it"):
+            self.assertAlmostEqual(more[name] - found[name], len(noise), delta=1)
+        self.assertEqual(more["quiet when nothing is about it"][:5], "0 of ")
