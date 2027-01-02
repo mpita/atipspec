@@ -300,7 +300,9 @@ class NamedInScripts(Named):
             ({"exports": "./dist/index.js"}, out, "@own/kit", "src/index.ts"), ({"exports": both}, out, "@own/kit", "src/index.ts"), ({"exports": {".": both}}, out, "@own/kit", "src/index.ts"),
             ({"exports": {".": both, "./vat": "./dist/vat.js"}}, out, "@own/kit/vat", "src/vat.ts"), ({"exports": {"./*": {"default": "./dist/*.js"}}}, out, "@own/kit/vat", "src/vat.ts"),
             ({"exports": {"./x/*": "./lib/*.ts", "./*": "./dist/*.js"}}, out, "@own/kit/x/vat", "lib/vat.ts"), ({"main": "dist/index.js"}, {"outDir": "dist", "rootDir": "lib"}, "@own/kit/dist/vat", "lib/vat.ts"),
-            ({}, None, "@own/kit/src/vat", "src/vat.ts"),
+            ({}, None, "@own/kit/src/vat", "src/vat.ts"), ({"exports": {".": {"import": "./dist/index.mjs", "require": "./dist/index.cjs"}}}, None, "@own/kit", "src/index.ts"),
+            ({"exports": {"./*": {"import": "./dist/*.mjs"}}}, None, "@own/kit/vat", "src/vat.ts"), ({"main": "dist/cjs/index.js", "module": "dist/esm/index.js"}, None, "@own/kit", "src/index.ts"),
+            ({"exports": {"./vat": {"types": "./dist/types/vat.d.ts", "default": "./dist/esm/vat.js"}}}, None, "@own/kit/vat", "src/vat.ts"),
         ):
             with self.subTest(said=said, config=config, spec=spec):
                 self.assertEqual(self.meant(here(said, config), "app/a.ts", spec), ("libs/kit/" + wanted,))
@@ -308,7 +310,8 @@ class NamedInScripts(Named):
                            ({"exports": "./dist/index.js"}, "@own/kit/vat")):
             with self.subTest(said=said, spec=spec):  # it is of the project, and never a library
                 self.assertEqual(self.meant(here(said, out), "app/a.ts", spec)[0].partition(":")[0], "unresolved")
-        self.assertEqual(self.meant(here({"main": "dist/gone.js"}, out), "app/a.ts", "@own/kit"), ("unresolved:root:libs/kit/src/gone",))
+        for said, place in (({"main": "dist/gone.js"}, "libs/kit/src/gone"), ({"module": "./dist/kit.js", "main": "./dist/kit.umd.cjs"}, "libs/kit/src/kit"), ({}, "libs/kit")):  # the one in src/ is only what it could be
+            self.assertEqual(self.meant(here(said, out), "app/a.ts", "@own/kit"), (f"unresolved:root:{place}", "libs/kit/src/index.ts"))
 
     def test_two_packages_with_the_same_name(self):
         here = {"a/package.json": '{"name": "kit", "main": "x.js"}', "a/x.js": "", "b/package.json": '{"name": "kit", "main": "x.js"}', "b/x.js": "", "c/y.js": ""}
