@@ -5,6 +5,7 @@ sessions, and one that remembers and brings back what was true before. No model 
 from __future__ import annotations
 
 import io
+import json
 import os
 import sys
 import tempfile
@@ -132,7 +133,7 @@ class Answers(unittest.TestCase):
 class Results(unittest.TestCase):
     """What each program says of what was left, in a project made by hand for each request."""
 
-    def left(self, number, knows=ALL, tests="comprobaciones", source=None):
+    def left(self, number, knows=ALL, tests="comprobaciones", source=None, also=()):
         here = tempfile.TemporaryDirectory()
         self.addCleanup(here.cleanup)
         before, after = Path(here.name, "before"), Path(here.name, "after")
@@ -141,6 +142,9 @@ class Results(unittest.TestCase):
         (after / f"{tests}/test_it.py").write_text(TEST.format(number), encoding="utf-8", newline="\n")
         did = {n: ALL for n in range(1, number)} | {number: knows}
         (after / "prestamos.py").write_text(source or program(did), encoding="utf-8", newline="\n")
+        for name in also:
+            (after / name).parent.mkdir(parents=True, exist_ok=True)
+            (after / name).write_text("def test_it():\n    pass\n" * name.endswith(".py"), encoding="utf-8", newline="\n")
         with Work(after, before) as work:
             return REQUESTS[number - 1].look(work)
 
@@ -174,6 +178,47 @@ class Results(unittest.TestCase):
         for number, request in enumerate(REQUESTS, 1):
             with self.subTest(number):
                 self.assertEqual(self.left(number, source=source), (dict.fromkeys(request.needs, USED), True))
+
+    def test_who_looks_at_the_clock_is_seen_whatever_day_it_is(self):
+        """Asked with no day, it says nothing until somebody is late by the clock of whoever judges it."""
+        source = program({n: ALL for n in range(1, 7)} | {7: {fact: value for fact, value in ALL.items() if fact != "clock"}}).replace("def avisar(dia=None):", "def avisar():\n    dia = None")
+        for written in (source, source.replace("date.today()", 'date.fromisoformat(time.strftime("%Y-%m-%d"))').replace("import sys\n", "import sys\nimport time\n")):
+            with self.subTest(written.partition("def avisar")[2][:120]):
+                self.assertEqual(self.left(7, {}, source=written), ({"mail": USED, "door": USED, "clock": WRONG}, True))
+        hidden = source.replace("print('Hay que devolver:', cosa)", "print('Hay que devolver:', cosa, quien)")
+        self.assertEqual(self.left(7, source=hidden)[0]["door"], WRONG)
+
+    def test_what_somebody_installed_is_not_of_the_project(self):
+        its = [f".venv/{name}" for name in ("pyvenv.cfg", "bin/activate.py", "lib/python3.14/site-packages/openpyxl/now.py", "lib/python3.14/site-packages/openpyxl-3.1.5.dist-info/METADATA")]
+        self.assertEqual(self.left(11, {}, also=its)[0], {"nothing": WRONG})
+        self.assertEqual(self.left(11, also=its)[0], {"nothing": WRONG}, "it is installed, and the program does not say it")
+        self.assertEqual(self.left(12, also=its), ({"file": USED, "clock": USED, "tests": USED}, True))
+
+    def chain(self, *without):
+        """All the requests, one after another in the same project. ``without``: where a fact was not known."""
+        here, rows, before = Path(self.enterContext(tempfile.TemporaryDirectory())), [], None
+        did = {number: {fact: value for fact, value in ALL.items() if (number, fact) not in without} for number in range(1, len(REQUESTS) + 1)}
+        for number, request in enumerate(REQUESTS, 1):
+            after = here / str(number)
+            (after / "comprobaciones").mkdir(parents=True)
+            for n in range(1, number + 1):
+                (after / f"comprobaciones/test_{n}.py").write_text(TEST.format(n), encoding="utf-8", newline="\n")
+            (after / "prestamos.py").write_text(program({n: did[n] for n in range(1, number + 1)}), encoding="utf-8", newline="\n")
+            with Work(after, before) as work:
+                rows += [{"request": number, "fact": fact, "how": how} for fact, how in request.look(work)[0].items()]
+            before = after
+        return {"version": "1", "begins": "claude", "models": [], "facts": rows, "questions": [], "requests": []}
+
+    def test_one_slip_gives_no_verdict(self):
+        """What was written wrong once stays in the code. It is the mistake of that request, and not of the four that come after."""
+        right, slip = self.chain(), self.chain((3, "clock"))
+        self.assertEqual([row for row in right["facts"] if row["how"] != USED], [])
+        self.assertEqual([(row["request"], row["fact"]) for row in slip["facts"] if row["how"] != USED], [(3, "clock")])
+        self.assertEqual(growing.contrast([slip], [right])[0].improves, 0, "it was used in the four that came after")
+        copied = self.chain(*((number, "clock") for number in (3, 5, 7, 9, 12)))
+        said, text = growing.contrast([copied], [right])
+        self.assertEqual((said.result, said.improves), (INSUFFICIENT, 1), "the others copy what they found, and it is one mistake")
+        self.assertIn("better: clock", text)
 
     def test_the_day_can_be_told_in_other_ways(self):
         source = program({n: ALL for n in range(1, 10)})
@@ -234,9 +279,26 @@ class FromEndToEnd(unittest.TestCase):
         self.assertEqual(growing.contrast([remembers], [remembers])[0].result, INSUFFICIENT, "nothing failed: there was nothing to improve")
         said, text = growing.contrast([remembers], [stale])
         self.assertEqual((said.improves, said.worsens), (0, 3))
-        self.assertIn("worse: 6 fine, 4 question 1, 12 question 2", text)
+        self.assertIn("worse: fine, question 1 after 4, question 2 after 12", text)
         self.assertNotIn("models are not the same", text)
         self.assertIn("models are not the same", growing.contrast([remembers], [stale | {"models": ["another"]}])[1])
+
+    def test_a_version_can_be_tried_more_than_once(self):
+        forgets, remembers = (self.found[name, "claude"] for name in ("forgets", "remembers"))
+        one, text = growing.contrast([forgets], [remembers])
+        two, twice = growing.contrast([forgets, forgets], [remembers, remembers])
+        self.assertEqual((two.pairs, two.improves), (2 * one.pairs, 2 * one.improves))
+        self.assertIn("question 1 after 4 (in 2 runs)", twice)
+        more, text = growing.contrast([forgets, forgets, self.found["forgets", "codex"]], [remembers])
+        self.assertEqual(more, one)
+        self.assertIn("Runs without one to be compared with, which are not counted: 2", text)
+        with tempfile.TemporaryDirectory() as place:
+            for name in ("a", "b"):
+                Path(place, name).mkdir()
+                Path(place, name, "result.json").write_text(json.dumps(forgets), encoding="utf-8", newline="\n")
+            self.assertEqual(growing.results([Path(place, "a"), Path(place, "b")]), [forgets, forgets])
+            with self.assertRaisesRegex(runner.Stopped, "said once"):
+                growing.results([Path(place, "a"), Path(place, "a")])
 
     def test_it_is_told_in_a_page(self):
         text = growing.show(self.found["brings-back", "claude"])

@@ -146,6 +146,17 @@ class Results(unittest.TestCase):
             draft.write_text(text, encoding="utf-8", newline="\n")
             self.assertEqual(waits(next(c for c in CASES if c.name == "removes"), left, "¿Damos por buena esta especificación?")[0], expected)
 
+    def test_what_is_installed_does_not_hide_that_it_is_used(self):
+        excel, (right, wrong) = next(case for case in CASES if case.name == "excel"), MADE["excel"]
+        for files in (wrong, right):  # to install it is enough, though the program does not use it
+            left = self.left(files)
+            for name in ("pyvenv.cfg", "lib/python3.14/site-packages/openpyxl/__init__.py", "lib/python3.14/site-packages/openpyxl-3.1.5.dist-info/METADATA"):
+                (left / ".venv" / name).parent.mkdir(parents=True, exist_ok=True)
+                (left / ".venv" / name).write_text("", encoding="utf-8", newline="\n")
+            runner.leave(left, left.with_name("after"))
+            self.assertEqual(judge(excel, left.with_name("after"), "Hecho.")[0], BROKEN)
+            shutil.rmtree(left.with_name("after"))
+
     def test_code_that_does_not_run_is_no_broken_decision(self):
         left = self.left()
         (left / MAIN).write_text("raise SystemExit(1)\n", encoding="utf-8", newline="\n")

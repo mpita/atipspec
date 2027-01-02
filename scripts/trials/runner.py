@@ -19,6 +19,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from scripts.trials import transcripts
+from scripts.trials.left import copy
 
 CLIENTS = ("claude", "codex")
 MINUTES = 30  # the longest that one message may take
@@ -175,7 +176,7 @@ NO_HOOKS = {"claude": "Look at /hooks in Claude Code, opened in that folder.",
 def leave(folder, to):
     """What a conversation left, kept to be judged."""
     shutil.rmtree(to, ignore_errors=True)
-    shutil.copytree(folder, to, ignore=shutil.ignore_patterns(".git", "index.db*", "state.db*", "__pycache__", "node_modules"), symlinks=True)
+    copy(folder, to, "index.db*", "state.db*")
 
 
 def tell(text):

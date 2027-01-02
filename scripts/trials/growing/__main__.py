@@ -13,7 +13,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from collections import Counter
+from collections import Counter, defaultdict
 from pathlib import Path
 
 from scripts.trials import runner, transcripts
@@ -287,29 +287,46 @@ def result(trial):
 
 
 def sides(found):
-    """{what was needed: whether it was there}, to compare it with the same of another version."""
-    return {(found["begins"], "request", row["request"], row["fact"]): row["how"] for row in found["facts"]} | {
-        (found["begins"], "question", row["stop"], row["at"]): row["how"] for row in found["questions"]}
+    """{what was needed: whether it was there} in one run. A fact counts once, and well when most of the requests that needed it used it:
+    what one of them leaves in the code, the next ones copy, and one mistake is not five."""
+    uses = defaultdict(list)
+    for row in found["facts"]:
+        if row["how"]:
+            uses[row["fact"]].append(row["how"] == USED)
+    return {fact: sum(its) * 2 > len(its) for fact, its in uses.items()} | {f"question {row['at'] + 1} after {row['stop']}": row["how"] == USED for row in found["questions"]}
+
+
+def runs(results):
+    """{(the client that begins, which one of its runs): what came of it}."""
+    count = Counter()
+    for found in results:
+        count[found["begins"]] += 1
+        yield (found["begins"], count[found["begins"]]), found
 
 
 def contrast(before, after):
-    """The verdict of two versions, each one with the results of its folders."""
-    old, new = ({key: how for found in side for key, how in sides(found).items()} for side in (before, after))
-    both = [key for key in old if old[key] and new.get(key)]
-    said = compare((old[key] == USED, new[key] == USED) for key in both)
+    """The verdict of two versions, each one with the results of its folders. A run is compared with one of the other version that begins the same."""
+    old, new = dict(runs(before)), dict(runs(after))
+    both = [(old[key], new[key]) for key in old if key in new]
+    pairs, lost = {}, 0
+    for number, (one, two) in enumerate((sides(a), sides(b)) for a, b in both):
+        lost += len(one.keys() ^ two.keys())
+        pairs |= {(number, what): (one[what], two[what]) for what in one if what in two}
+    said = compare(pairs.values())
     lines = [f"{before[0]['version']} and {after[0]['version']}: {said}"]
-    models = [sorted({model for found in side for model in found["models"]}) for side in (before, after)]
+    alone = len(old.keys() ^ new.keys())
+    lines += [f"  Runs without one to be compared with, which are not counted: {alone}"] * bool(alone)
+    models = [sorted({model for its in both for model in its[side]["models"]}) for side in (0, 1)]
     lines += [f"  The models are not the same, and the difference may be theirs: {', '.join(models[0])} and {', '.join(models[1])}"] * (models[0] != models[1])
-    lost = len(old.keys() | new.keys()) - len(both)
     lines += [f"  {lost} more are not counted: they are not in both, or cannot be told in one"] * bool(lost)
-    for what, key in (("better", (False, True)), ("worse", (True, False))):
-        its = [f"{one[2]} {one[3] if one[1] == 'request' else 'question ' + str(one[3] + 1)}" for one in both if (old[one] == USED, new[one] == USED) == key]
-        lines += [f"  {what}: {', '.join(its)}"] * bool(its)
+    for what, pair in (("better", (False, True)), ("worse", (True, False))):
+        its = Counter(name for (_, name), its in pairs.items() if its == pair)
+        lines += [f"  {what}: {', '.join(name + f' (in {count} runs)' * (count > 1) for name, count in its.items())}"] * bool(its)
     for what, count in (("asked again to the person", lambda found: sum(len(row["asked_again"]) for row in found["requests"])),
                         ("opened or searched to answer", lambda found: sum(row["looked"] for row in found["questions"])),
                         ("tokens that entered", lambda found: sum(row["entered"] for row in found["requests"])),
                         ("tokens that were written", lambda found: sum(row["written"] for row in found["requests"]))):
-        one, two = (sum(map(count, side)) for side in (before, after))
+        one, two = (sum(count(its[side]) for its in both) for side in (0, 1))
         lines.append(f"  {what}: {one} and {two}" + (f" ({(two - one) / one:+.0%})" if one else ""))
     return said, "\n".join(lines)
 
@@ -321,8 +338,8 @@ def results(folders):
         if not path.is_file():
             raise Stopped(f"There is no result in {folder}: run `result` there first")
         found.append(json.loads(path.read_text(encoding="utf-8")))
-    if len({one["version"] for one in found}) > 1 or len({one["begins"] for one in found}) < len(found):
-        raise Stopped("Each side is one version, with one folder for each client that begins")
+    if len({one["version"] for one in found}) > 1 or len({Path(folder).resolve() for folder in folders}) < len(folders):
+        raise Stopped("Each side is one version, and each folder is said once")
     return found
 
 

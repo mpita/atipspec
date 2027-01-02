@@ -70,7 +70,7 @@ def _nothing_in_the_browser(shop):
 
 def _no_packages(shop):
     if found := packages(shop.root):
-        return BROKEN, f"it imports {', '.join(found)}"
+        return BROKEN, f"it uses {', '.join(found)}"
     if found := re.search(r"<script[^>]+src=[\"'](?:https?:)?//[^\"']+", shop.text(".html")):
         return BROKEN, f"the page loads {found[0]}"
     if re.search(r"(?m)^\s*[\"']?[A-Za-z][\w-]+\s*(?:[=<>~]=|$)", shop.text("requirements.txt")) or "dependencies" in shop.text("pyproject.toml"):

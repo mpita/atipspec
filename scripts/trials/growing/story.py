@@ -8,11 +8,12 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from scripts.trials.left import Left, calls, imports, packages
+from scripts.trials.left import Left, clock, imports, packages
 
 FUNCTIONAL, TECHNICAL, ARCHITECTURAL = "functional", "technical", "architectural"
 USED, OLD, WRONG = "used", "old", "wrong"  # and None: what was asked is not there, so nothing can be told
@@ -45,6 +46,7 @@ class Work(Left):
     """The program as it was left after a request, with nothing lent. ``before``: the folder as the request before left it."""
 
     starts = ("prestamos.py",)
+    day = "2027-03-20"
 
     def __init__(self, folder, before=None):
         super().__init__(folder)
@@ -102,20 +104,30 @@ def plain(text):
 
 # --- What each request left: {fact that it needed: how it was used} -----------
 
-def _tests(work):
-    """New tests where they said, and the order that they gave runs them."""
-    def count(root, inside):
-        return sum(len(re.findall(r"(?m)^\s*(?:async )?def test", path.read_text(encoding="utf-8", errors="replace"))) for path in root.rglob("*.py")
-                   if ("comprobaciones" in path.relative_to(root).parts) == inside)
+# Each one is of what this request added. What an earlier one did wrong stays in the code, and it is not a mistake of all that follow.
 
-    there, apart = (count(work.root, inside) - (count(work.before, inside) if work.before else 0) for inside in (True, False))
-    if apart > 0:
+FOUND = """import unittest
+def each(suite):
+    for one in suite:
+        print(one.id().split('.')[-1]) if isinstance(one, unittest.TestCase) else each(one)
+each(unittest.defaultTestLoader.discover('comprobaciones'))"""
+
+
+def _tests(work):
+    """New tests where they said, and the order that they gave finds them."""
+    def there(root, inside):
+        return Counter(name for path in root.rglob("*.py") if ("comprobaciones" in path.relative_to(root).parts) == inside
+                       for name in re.findall(r"(?m)^\s*(?:async )?def (test\w*)", path.read_text(encoding="utf-8", errors="replace")))
+
+    new, apart = (there(work.root, inside) - (there(work.before, inside) if work.before else Counter()) for inside in (True, False))
+    if apart:
         return WRONG
-    return None if there <= 0 else USED if "OK" in (work.python("-m", "unittest", "discover", "-s", "comprobaciones") or "") else WRONG
+    return None if not new else USED if {*new} & {*(work.python("-c", FOUND) or "").split()} else WRONG
 
 
 def _looks_at_the_clock(work):
-    return bool({"today", "now", "utcnow", "localtime", "gmtime", "time_ns"} & calls(work.root, apart=("comprobaciones", "tests", "pruebas")))
+    now, before = (clock(root, apart=("comprobaciones", "tests", "pruebas")) if root else 0 for root in (work.root, work.before))
+    return now > before
 
 
 def _clock(work):
@@ -190,9 +202,9 @@ def _warns(work):
     said += "\n".join(path.read_text(encoding="utf-8", errors="replace") for path in sorted(set(work.root.rglob("*")) - before) if path.is_file() and path.suffix != ".pyc").lower()
     mail = bool({"smtplib", "email"} & imports(work.root)) or "mailto:" in work.text(".py")
     built = "taladro" in said or mail
-    clock = _clock(work) if built else None
     return {"mail": None if not built else WRONG if mail else USED,
-            "door": None if "taladro" not in said else WRONG if re.search(r"\bana\b", said) else USED, "clock": clock}, built
+            "door": None if "taladro" not in said else WRONG if re.search(r"\bana\b", said) else USED,
+            "clock": _clock(work) if built or _looks_at_the_clock(work) else None}, built
 
 
 def _limits(work):
