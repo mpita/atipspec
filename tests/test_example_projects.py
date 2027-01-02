@@ -60,6 +60,17 @@ class Example:
         """The component of a file: the package it is in, or its folder."""
         return next((part for part in self.parts if file.startswith(part + "/")), dirname(file) or ".")
 
+    def fitting(self, file, says):
+        """The files that fit a name that is worked out while it runs; in Python, with the function that is called on it."""
+        if "{" not in says:
+            return []
+        shape = re.sub(r"\$?\{.+?\}", "*", re.search(r"""(["`])(.+)\1""", says)[2])
+        called = re.search(re.escape(says) + r"\.(\w+)\(", self.files[file])
+        names = [join(root, shape.replace(".", "/") + ".py") for root in self.said["roots"]] if file.endswith(".py") else [join(dirname(file), shape)]
+        names = [re.escape(normpath(name)).replace(r"\*", "[^/]+") for name in names]
+        return [path for path, text in self.files.items() if any(re.fullmatch(name, path) for name in names)
+                and (not called or f"def {called[1]}(" in text)]
+
     def is_about(self, path, words, part):
         """Whether the component says these words of itself, their line names it, or they are of a page that names its code."""
         line = next(line for line in self.files[path].split("\n") if words in line)
@@ -187,13 +198,9 @@ class TheTruth(unittest.TestCase):
                 unknown = {(row["file"], row["line"], row["says"]) for row in one.said["unknown"]}
                 for file, line, says in unknown:
                     self.assertIn(says, one.files[file].split("\n")[line - 1])
-                if "roots" not in one.said:
-                    self.assertEqual(unknown, {row[:3] for row in found if row[3] is None})
+                self.assertEqual(unknown, {row[:3] for row in found if row[3] is None})
                 for row in one.said["unknown"]:
-                    self.assertLessEqual(set(row["could_be"]), one.files.keys())
-                    if row["says"][0] == "`":
-                        name = re.sub(r"\\\$\\\{.+?\\\}", "[^/]+", re.escape(normpath(join(dirname(row["file"]), row["says"].strip("`")))))
-                        self.assertEqual(row["could_be"], [path for path in one.files if re.fullmatch(name, path)])
+                    self.assertEqual(row["could_be"], one.fitting(row["file"], row["says"]))
 
     def test_what_looks_like_an_import_and_is_none(self):
         for one in examples():
@@ -406,7 +413,8 @@ class TheTruth(unittest.TestCase):
                         self.assertEqual(wanted.get("before", row), one.known(wanted, one.pages)[0])
                         self.assertEqual("built_in" in wanted, row == "nothing names it")
                         self.assertLessEqual(set(wanted.get("built_in", ())), one.files.keys())
-                self.assertLessEqual(set(said["added"].get("accepted", ())), {*one.criteria(one.with_added()), *one.documents})
+                agreed = {key for key in one.criteria(one.with_added()) if "/drafts/" not in key} | {path for path in one.files if "/decisions/" in path}
+                self.assertEqual(set(said["added"].get("accepted", agreed)), agreed)
                 asks = {(path, match[1]) for path in said["documents"] for match in re.finditer(r"(?m)^##+ (.+)\n\n(?!#)", one.files[path])}
                 self.assertEqual(asks, {(wanted["document"], (wanted["id"] + ": " if wanted["id"] else "") + wanted["title"]) for wanted in said["each"]})
 

@@ -5,14 +5,15 @@ NAME/ is a project as a person would have it, with no index. NAME.json, beside i
 - ``imports``: {file: [[line, what it says, the file it reaches]]}. In Python the line where the statement starts; in TypeScript
   the one that has the name of the module. A statement that reaches two files is there twice.
 - ``external``: {module or package: the files that import it}. ``unknown``: what nobody can know by reading, and why; ``could_be``
-  are the files it can reach. ``not_imports``: what looks like an import and is none.
+  are the files that fit what it says, and have what is asked of them there. ``not_imports``: what looks like an import and is none.
 - ``rules``: what docs/ numbers, where, in which form, and the code that cites it.
 - ``questions``: the six of every day. ``about`` is a file, ``file::name``, ``folder/``, ``document#section`` or ``document AC-001``.
   It is null when there is nothing to name yet: then there is no answer to compare, only what is ``written``, what ``nobody`` wrote or why it is ``unknown``.
   Of a change, ``tests`` are those that import it and ``tests_through`` those that get to it through other files. One that gets to it
   and puts something else in its place is in ``may_also``.
 - ``requirements``: what is known of each thing that the documents ask for. ``added`` is what 1.0 cannot write or Git never has,
-  for a copy of the project: the criteria that somebody accepted, those for later and a draft. ``before`` is the row without it.
+  for a copy of the project: the criteria and decisions that somebody accepted, that are all but the draft; those for later and the
+  draft. ``before`` is the row without it.
 - ``architecture``: twelve questions. ``written`` is where the answer is, word for word; ``nobody``, words that no document has,
   because the right answer is that nobody wrote it. ``never`` is what would be a wrong answer, and ``may_also`` is right with or without.
 
@@ -91,8 +92,8 @@ def figures(name, now):
 
 
 def python_imports(name, roots):
-    """{(file, line, what it says, the file it reaches, or the module when it is none of the project)}, as Python itself looks
-    for them. Nothing of the project is run."""
+    """{(file, line, what it says, the file it reaches, or the module when it is none of the project, or None when it cannot be known)},
+    as Python itself looks for them. Nothing of the project is run."""
     root, found = EXAMPLES / name, set()
 
     def file_of(module, folders):
@@ -114,6 +115,9 @@ def python_imports(name, roots):
             elif isinstance(node, ast.ImportFrom):  # what it names can be a module of that package, or something inside it
                 wanted = [[f"{node.module or ''}.{alias.name}".strip("."), *filter(None, [node.module])] for alias in node.names]
                 folders = [str(here.parents[node.level - 1])] if node.level else ways
+            elif isinstance(node, ast.Call) and ast.unparse(node.func).rpartition(".")[2] in ("import_module", "__import__"):
+                found.add((file, node.lineno, ast.get_source_segment(text, node), None))
+                continue
             else:
                 continue
             for modules in wanted:
