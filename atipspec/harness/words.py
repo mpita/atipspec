@@ -17,7 +17,8 @@ INSIDE = [(re.compile(pattern), its) for pattern, *its in (
     (r"none were run, and no test covers this kind of file: read it", {"es": "no se ejecutó ninguna, y ninguna cubre este tipo de archivo: léelo", "pt": "nenhum foi executado, e nenhum cobre este tipo de arquivo: leia-o"}),
     (r"none were given to this check", {"es": "no se dio ninguna a esta comprobación", "pt": "nenhum foi dado a esta verificação"}),
     (r", used by 1 file: ", {"es": ", lo usa 1 archivo: ", "pt": ", usado por 1 arquivo: "}), (r", used by (\d+) files: ", {"es": r", lo usan \1 archivos: ", "pt": r", usado por \1 arquivos: "}),
-    (r"; (\d+) more files$", {"es": r"; \1 archivos más", "pt": r"; mais \1 arquivos"}), (r" and (\d+) more\b(?=;| \(|$)", {"es": r" y \1 más", "pt": r" e mais \1"}),
+    (r"\bit cannot be told what changed in ", {"es": "no se puede saber qué ha cambiado en ", "pt": "não se pode saber o que mudou em "}),
+    (r"; 1 more file$", {"es": "; 1 archivo más", "pt": "; mais 1 arquivo"}), (r"; (\d+) more files$", {"es": r"; \1 archivos más", "pt": r"; mais \1 arquivos"}), (r" and (\d+) more\b(?=;| \(|$)", {"es": r" y \1 más", "pt": r" e mais \1"}),
     (r"none were run", {"es": "no se ejecutó ninguna", "pt": "nenhum foi executado"}),
     (r"These look related: ", {"es": "Parecen tener que ver: ", "pt": "Parecem relacionados: "}), (r"Seen failing: ", {"es": "Se vieron fallar: ", "pt": "Vistos falhar: "}),
     (r"It also covers what changed and nobody knows who did: ", {"es": "Incluye también lo que cambió y nadie sabe quién: ", "pt": "Inclui também o que mudou e ninguém sabe quem: "}),
@@ -38,6 +39,7 @@ LINES = [(re.compile(pattern), its) for pattern, its in (
     (r"Before going on: is this apart from (.+), which is not finished\?", {"es": r"Antes de seguir: ¿esto va aparte de \1, que no está terminado?", "pt": r"Antes de continuar: isto é à parte de \1, que não está terminado?"}),
     (r"Impact: repositories (.+); contracts (.+); (\d+) dependents", {
         "es": r"Afecta a: \3 que lo usan; repositorios: \1; contratos: \2", "pt": r"Afeta: \3 que o usam; repositórios: \1; contratos: \2"}),
+    (r"Impact: repositories ([^;]+); contracts ([^;]+)", {"es": r"Afecta a: repositorios: \1; contratos: \2", "pt": r"Afeta: repositórios: \1; contratos: \2"}),
     (r"reserved: (?:file:root:)?(.+?) by task (\w{12})\w* \((\w+) session .*", {
         "es": r"\1 es de otra tarea sin terminar (\3). Sigue con ella: atipspec resume \2. O pide que la pausen o la cancelen.",
         "pt": r"\1 é de outra tarefa sem terminar (\3). Continue com ela: atipspec resume \2. Ou peça que a pausem ou cancelem."}),
@@ -177,7 +179,7 @@ def question(text, lang):
         elif name == "Proposed: ":
             does = next((text for text in of(lang) if text.endswith((" by running: ", " on ")) and rest.startswith(text)), "")
             rest = of(lang).get(does, "") + rest[len(does):]
-        elif name in ("Tests: ", "Open: ", "Why: ", "Changes what others use: "):
+        elif name in ("Tests: ", "Open: ", "Why: ", "Changes what others use: ", "May change what others use: "):
             rest = _inside(rest, lang)
         lines.append((of(lang)[name] + of(lang).get(rest, rest)) if name else line)
     return "\n".join(lines)

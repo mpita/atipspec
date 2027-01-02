@@ -2097,7 +2097,7 @@ def _told(db, ws, task, message):
     # A page that they read whole is not shown again while it is the same. What a yes lets be done or written is: an action, or
     # sensitive code, is in the response that they answer, whatever was shown before.
     again_ = what in ("action", "risk") or bool(task["approval"].get("authorizes"))
-    if left := [] if not again_ and task.get("_proposed") == approvals.proposal(task) else message.lacks(approvals.must_show(task)):
+    if left := [] if not again_ and task.get("_proposed") == approvals.proposal(task) else approvals.lacks(task, message):
         # All that they have to read, and not only what was left: who is told one line shows that one alone, and they go together.
         return {"asked": False, "fix": _send_back(task, ["show", about], len(left)), "unshown": True,
                 "text": words.say("They were not shown all of this, so a yes would not count. Show these lines together, in one response and word for word:", task["chat"])

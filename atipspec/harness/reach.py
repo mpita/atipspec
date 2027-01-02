@@ -280,8 +280,8 @@ def any_reached(db, ws, start, files, read):
 
 
 def reached(db, ws, start, files, read, *, every=True):
-    """Of these files of a work, those where something that another one already used is not what it was: {file: {"names": [what], "by": [who]}}.
-    ``read(ref)``: what a file holds now. Without ``every``, the first that is found."""
+    """Of these files of a work, those where something that another one already used is not what it was: {file: {"names": [what], "by": [who]}},
+    with ``unknown`` when nothing tells what changed in it. ``read(ref)``: what a file holds now. Without ``every``, the first that is found."""
     work = _Work(db, ws, start, files, read)
     work.changed.sort(key=lambda ref: -len(work.users[ref]))  # how many use it only says which one is looked at first
     lost = {ref: work.users[ref] for ref in work.changed if ref not in work.there and work.users[ref]}  # others still name it
@@ -293,7 +293,8 @@ def reached(db, ws, start, files, read, *, every=True):
             found[ref] = its
     for ref, its in work.took().items() if every else ():
         found[ref] = {**its, **found.get(ref, {})}
-    return {ref: {"names": _called(work, ref, its), "by": sorted(its)} for ref, its in found.items()}
+    return {ref: {"names": _called(work, ref, its), "by": sorted(its), **({"unknown": True} if ref in work.there and ref not in work.new and work.altered(ref)[0] is None else {})}
+            for ref, its in found.items()}
 
 
 def _called(work, ref, users):
@@ -303,13 +304,23 @@ def _called(work, ref, users):
     return list(dict.fromkeys(next(iter(given)) if name == "default" and len(given) == 1 else name for name in names))
 
 
+def _first(found):
+    """[(what changed of a file, the file, who uses it)], the most used first."""
+    return [(its["names"], name_of(ref), [name_of(who) for who in its["by"]], its.get("unknown")) for ref, its in sorted(found.items(), key=lambda one: (-len(one[1]["by"]), one[0]))]
+
+
+def named(found):
+    """The names and the files that told() says."""
+    return [word for names, name, *_ in _first(found)[:2] for word in (*names[:3], name)]
+
+
 def told(found):
     """What changed that others used, and who they are, in one line. Empty when nothing did."""
     def some(names, most):
         return ", ".join(names[:most]) + (f" and {len(names) - most} more" if len(names) > most else "")
 
     said = []
-    for ref, its in sorted(found.items(), key=lambda one: (-len(one[1]["by"]), one[0])):
-        name, by = name_of(ref), [name_of(who) for who in its["by"]]
-        said.append((f"{some(its['names'], 3)} ({name})" if its["names"] else name) + f", used by {len(by)} file{'s' * (len(by) > 1)}: {some(by, 2)}")
-    return "; ".join(said[:2]) + (f"; {len(said) - 2} more files" if len(said) > 2 else "")
+    for names, name, by, unknown in _first(found):
+        what = f"it cannot be told what changed in {name}" if unknown else f"{some(names, 3)} ({name})" if names else name
+        said.append(f"{what}, used by {len(by)} file{'s' * (len(by) > 1)}: {some(by, 2)}")
+    return "; ".join(said[:2]) + (f"; {len(said) - 2} more file{'s' * (len(said) > 3)}" if len(said) > 2 else "")

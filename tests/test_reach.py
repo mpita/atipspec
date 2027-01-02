@@ -13,7 +13,7 @@ import tokenize
 import unittest
 from pathlib import Path
 
-from atipspec.harness import coordinator, reach, store
+from atipspec.harness import approvals, coordinator, reach, store, words
 from atipspec.harness.gives import reading
 from atipspec.harness.service import execute
 from atipspec.harness.store import connect
@@ -584,7 +584,11 @@ class InAWork(Work):
                     self.prompt(ask, *at)
                     self.assertIsNone(self.edit("app/company.py", OPEN, *at))
                     self.agent("finish", session=at[0], name=at[1])
-                    self.assertEqual(self.asks(*NO_TESTS, at=at)[1].split("\n").count(said), 1)
+                    asked = self.asks(*NO_TESTS, at=at)[1]
+                    self.assertEqual(asked.split("\n").count(said), 1)
+                    # How many files get to that one is another number, and it is not said beside this one: neither to them nor in the record.
+                    self.assertNotRegex(asked, "Impact: |Afecta a: |Afeta: ")
+                    self.assertNotIn("dependents", self.current(at[0])["approval"]["brief"])
 
     def test_on_top_of_what_is_not_committed(self):
         mine = GUARD.replace("return 1", "return 2")
@@ -689,6 +693,19 @@ class InAWork(Work):
         self.assertEqual(self.open(), {"behavioral tests": "BLOCKED"})
 
 
+class WhatIsTold(unittest.TestCase):
+    def test_one_line_in_the_three_languages(self):
+        its = {f"file:root:{name}.py": {"names": names, "by": [f"file:root:{name}{n}.py" for n in range(by)], **more} for name, names, by, more in (
+            ("a", ["one", "two", "three", "four"], 3, {}), ("b", [], 2, {"unknown": True}), ("c", ["x"], 1, {}), ("d", ["x"], 1, {}))}
+        known, unknown = "one, two, three and 1 more (a.py), used by 3 files: a0.py, a1.py and 1 more", "it cannot be told what changed in b.py, used by 2 files: b0.py, b1.py"
+        some = lambda *names: reach.told({f"file:root:{name}.py": its[f"file:root:{name}.py"] for name in names})
+        self.assertEqual([some("a", "b"), some("a", "b", "c"), some("a", "b", "c", "d"), some("c")], [f"{known}; {unknown}", f"{known}; {unknown}; 1 more file", f"{known}; {unknown}; 2 more files", "x (c.py), used by 1 file: c0.py"])
+        self.assertEqual(reach.named(its), ["one", "two", "three", "a.py", "b.py"])
+        for lang, said in (("es", "Puede cambiar lo que otros usan: no se puede saber qué ha cambiado en b.py, lo usan 2 archivos: b0.py, b1.py; 1 archivo más"),
+                           ("pt", "Pode mudar o que outros usam: não se pode saber o que mudou em b.py, usado por 2 arquivos: b0.py, b1.py; mais 1 arquivo")):
+            self.assertEqual(words.question(f"\n{approvals.MAY_ALTER}{unknown}; 1 more file", lang), f"\n{said}")
+
+
 class FromACommit(Work):
     """What a command changes without saying it before is compared with what Git has."""
 
@@ -719,7 +736,7 @@ class FromACommit(Work):
                 self.command("index")
                 with store.connect(self.ws) as db:
                     found = reach.reached(db, self.ws, start, ["file:root:company.py"], lambda ref: raw)
-                self.assertEqual(found, {"file:root:company.py": {"names": [], "by": ["file:root:till.py"]}})
+                self.assertEqual(found, {"file:root:company.py": {"names": [], "by": ["file:root:till.py"], "unknown": True}})
 
 
 if __name__ == "__main__":
