@@ -151,8 +151,10 @@ def examples():
     return [Example(name) for name in NAMES]
 
 
-def asked(*kinds, where="questions"):
-    return [(one, question) for one in examples() for question in one.said[where] if question["kind"] in kinds]
+def asked(*kinds, where="questions", there=False):
+    """``there``: only what is about something that the project has."""
+    return [(one, question) for one in examples() for question in one.said[where]
+            if question["kind"] in kinds and not (there and question.get("about", "") is None)]
 
 
 class TheTruth(unittest.TestCase):
@@ -258,19 +260,19 @@ class TheTruth(unittest.TestCase):
                 self.assertEqual(question["cited_in"], one.citing(ident) if ident else [])
 
     def test_what_a_function_covers(self):
-        for one, question in asked("covers"):
+        for one, question in asked("covers", there=True):
             with self.subTest(question["asks"]):
                 named = {key: criterion.code for key, criterion in one.criteria().items()}
-                about = question["about"] or "nothing"
+                about = question["about"]
                 self.assertEqual(question["names_it"], sorted(key for key, code in named.items() if about in code))
                 self.assertEqual(question["names_its_file"], sorted(key for key, code in named.items() if about.partition("::")[0] in code))
 
     def test_who_names_a_contract(self):
-        for one, question in asked("contract"):
+        for one, question in asked("contract", there=True):
             with self.subTest(question["asks"]):
                 about = question["about"]
-                self.assertEqual(question["named_in"], sorted(path for path, text in one.files.items() if about and about in text))
-                self.assertTrue(about is None or "openapi" in one.files[about])
+                self.assertEqual(question["named_in"], sorted(path for path, text in one.files.items() if about in text))
+                self.assertIn("openapi", one.files[about])
 
     def test_which_tests_back_it(self):
         for one, question in asked("tests"):
@@ -347,10 +349,20 @@ class TheTruth(unittest.TestCase):
                         self.assertIn(path.rstrip("/"), {*one.files, *one.depends(), *one.technologies()[0]})
                         self.assertIn(name, one.files.get(path, ""))
 
+    def test_what_is_not_there_yet_has_no_answer_to_compare(self):
+        for one in examples():
+            for question in one.said["questions"] + one.said["architecture"]:
+                if question.get("about", "") is None:
+                    with self.subTest(question["asks"]):
+                        says = question.keys() - {"kind", "asks", "about"}
+                        self.assertIn(says, ({"written"}, {"nobody"}, {"unknown"}))
+                        for path, words in question.get("written", ()):
+                            self.assertIn(words, one.files[path])
+
     # The architecture.
 
     def test_the_components_and_who_depends_on_whom(self):
-        for one, question in asked("components", "depends_on", "used_by", "cycles", where="architecture"):
+        for one, question in asked("components", "depends_on", "used_by", "cycles", where="architecture", there=True):
             with self.subTest(question["asks"]):
                 depends, about = one.depends(), question.get("about")
                 right = {"components": [*depends], "cycles": [list(circle) for circle in circles(depends)], "depends_on": [*depends.get(about, ())],

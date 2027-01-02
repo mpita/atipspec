@@ -8,6 +8,7 @@ NAME/ is a project as a person would have it, with no index. NAME.json, beside i
   are the files it can reach. ``not_imports``: what looks like an import and is none.
 - ``rules``: what docs/ numbers, where, in which form, and the code that cites it.
 - ``questions``: the six of every day. ``about`` is a file, ``file::name``, ``folder/``, ``document#section`` or ``document AC-001``.
+  It is null when there is nothing to name yet: then there is no answer to compare, only what is ``written``, what ``nobody`` wrote or why it is ``unknown``.
   Of a change, ``tests`` are those that import it and ``tests_through`` those that get to it through other files. One that gets to it
   and puts something else in its place is in ``may_also``.
 - ``requirements``: what is known of each thing that the documents ask for. ``added`` is what 1.0 cannot write or Git never has,
