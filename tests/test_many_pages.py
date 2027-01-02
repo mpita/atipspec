@@ -50,7 +50,20 @@ class Works(Pages):
 
 
 class WhatAWorkKeeps(Works):
-    PAGES = 160
+    """With pages as long as those of a real project, and a link to code in each one of their criteria."""
+
+    PAGES, CRITERIA = 160, 9
+
+    def setUp(self):
+        super().setUp()
+        for number in range(self.PAGES):
+            self.write(f"area/a{number}.py", code(number) + "".join(f"\n\ndef rule_{n}(days):\n    return days + {n}\n" for n in range(3, self.CRITERIA + 1)))
+            self.write(place(number), page(number, "".join(
+                f"- AC-{n:03}: who closes the month sees what changed since the day {n}, who changed it and when, also if nobody had looked at it before, and can go back to it "
+                f"without asking anybody, in the shop where they are and in no other\n  - Test: tests/test_a{number}.py::test_kept\n  - Code: area/a{number}.py#rule_{n}\n"
+                for n in range(3, self.CRITERIA + 1))))
+        self.git("commit", "-qam", "as those of a real project")
+        self.command("index")
 
     def test_a_small_work_takes_little_whatever_the_number_of_pages(self):
         self.prompt("Keep the prices for a hundred days")
@@ -64,6 +77,7 @@ class WhatAWorkKeeps(Works):
         with connect(self.ws) as db:
             bodies = sum(len(body) for body, in db.execute("SELECT body FROM tasks"))
         self.assertLess(records + bodies, 100_000)
+        self.assertGreater(sum(path.stat().st_size for path in (self.root / ".atipspec/specs").glob("*.md")), 400_000)
         self.assertEqual(self.record()["specs"], {})
         self.assertEqual(len(self.record()["before"]), self.command("index")["files"])  # what an earlier version compares with is all there
 
@@ -210,6 +224,7 @@ class TheSameAnswers(Both):
                 self.command("index")
                 self.small()
                 self.assertEqual({*self.record()["specs"]}, {f"file:root:{place(n)}" for n in range(self.PAGES)})  # nothing else has them
+                self.assertEqual(self.record().get("held", {}), {})  # and what each one names goes with it
                 self.edit(place(3, "drafts"), page(3, MORE))
                 said = self.go_on()
                 self.assertEqual(said[1], {f"file:root:{place(3)}": ["AC-003"]})
@@ -225,6 +240,28 @@ class TheSameAnswers(Both):
                 self.assertEqual("area/a3.py changed and it did not" in said, moved, said)
                 return said
             self.ways(conversation, moved=moved)
+
+    def test_the_file_that_changed_among_those_that_a_page_names(self):
+        def conversation():
+            self.write(place(3), page(3, MORE + "  - Code: area/a5.py#kept\n  - Code: area/a6.py\n  - Code: area/later.py\n"))
+            self.git("commit", "-qam", "three files")
+            self.command("index")
+            self.prompt("Look at how long it is kept")
+            self.edit("area/a5.py", code(5, 30))
+            self.edit("area/later.py", code(7))  # it was not there when the work began: nothing says that it changed
+            _, said = self.agent("finish")
+            self.assertIn("a3.md AC-003: area/a5.py changed and it did not", said)
+            self.git("add", "-A")
+            self.git("commit", "-qm", "mine")
+            theirs = self.teammate()
+            self.prompt("And how the others are seen")
+            self.edit("area/a6.py", code(6, 30))
+            theirs(place(3), page(3, MORE + "  - Code: area/a6.py\n  - Code: area/a7.py#seen\n"))  # meanwhile, it names others
+            self.edit("area/a7.py", code(8))
+            _, more = self.agent("finish")
+            self.assertIn("a3.md AC-003: area/a6.py changed and it did not", more)
+            return said, more
+        self.ways(conversation)
 
     def test_what_a_command_with_no_work_changed(self):
         def conversation():

@@ -36,4 +36,4 @@ Las especificaciones y los ajustes van a Git; las tareas y el mapa del código s
 
 ## Qué guarda cada tarea
 
-Cómo estaba tu proyecto cuando empezó, para decir después qué cambió: unos 120 bytes por cada archivo, y unos 200 por cada especificación. No copia tus especificaciones, porque las tiene el commit en el que empezó. Donde todavía no hay ningún commit, las copia: haz el primero antes de escribir muchas.
+Cómo estaba tu proyecto cuando empezó, para decir después qué cambió: unos 120 bytes por cada archivo, unos 50 por cada especificación y 12 más por cada enlace `Code` que tenga. No copia tus especificaciones, porque las tiene el commit en el que empezó. Donde todavía no hay ningún commit, las copia: haz el primero antes de escribir muchas.

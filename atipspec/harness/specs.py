@@ -194,24 +194,37 @@ def shapes(ws, refs):
     return {ref: shape(ws, ref, said) for ref in refs}
 
 
-MARK = 12  # characters of a digest: enough to say that something is not as it was
+MARK = 6  # characters of a digest: enough to tell one from the few that a specification names, and that something is not as it was
+
+
+def _which(link):
+    """The mark of a link, in the place of its name."""
+    return digest(link.encode())[:MARK]
+
+
+def _marks(held):
+    """How the code that a specification names is, in little room: {which link: mark}."""
+    return {_which(link): sha[:MARK] for link, sha in held.items()}
 
 
 def begins(db, ws):
     """What a work that starts now keeps of the specifications, as nothing else will say it later: where Git has no commit yet, what each
-    one says; and how the code that each one names is. Where there is a commit, that has the pages: see settled()."""
+    one says; and how the code that each one names is, as the marks of its links one after another. Where there is a commit, that has the
+    pages: see settled()."""
     now, held = tracking.revisions(db), {}
     for repo in ws.repos:
         held.update(_held_by(db, f"file:{repo}:{FOLDER}/", f"file:{repo}:{FOLDER}/\U0010ffff"))
     alone = [ref for ref in every(db) if not tracking.commit_of(now, ref.split(":")[1])]
-    return {"specs": {ref: its and {**its, "held": held.get(ref, {})} for ref, its in shapes(ws, alone).items()},
-            "held": {ref: {link: sha[:MARK] for link, sha in its.items()} for ref, its in held.items()}}
+    said = {ref: its and {**its, "held": held.pop(ref, {})} for ref, its in shapes(ws, alone).items()}
+    return {"specs": said, "held": {ref: "".join(link + sha for link, sha in _marks(its).items()) for ref, its in held.items()}}
 
 
 def _held_then(start, ref):
-    """How the code that a specification names was when the work began: {link: mark}. An earlier version kept it with what each one said."""
-    held = ((start.get("specs") or {}).get(ref) or {}).get("held") or (start.get("held") or {}).get(ref) or {}
-    return {link: sha[:MARK] for link, sha in held.items()}
+    """How the code that a specification names was when the work began, as _marks(). Where the work kept what each one said, it is with it."""
+    if held := ((start.get("specs") or {}).get(ref) or {}).get("held"):
+        return _marks(held)
+    marks = (start.get("held") or {}).get(ref) or ""
+    return {marks[at:at + MARK]: marks[at + MARK:at + 2 * MARK] for at in range(0, len(marks), 2 * MARK)}
 
 
 def _said(thing):
@@ -1544,7 +1557,7 @@ def _drift(db, ws, start, found, changed):
         name = _named(ws, ref, "")
         gone = [said for said, link in _gone(texts_, ref) if ref in {*found, *changed} or link.partition("#")[0] in changed]
         old, now = _held_then(start, ref), _held(db, ref)
-        other = sorted({p.partition("#")[0].split(":", 2)[2] for p in old if p in now and old[p] != now[p][:MARK]})
+        other = sorted({link.partition("#")[0].split(":", 2)[2] for link, sha in now.items() if old.get(_which(link), sha[:MARK]) != sha[:MARK]})
         if gone:
             lost.append(f"{name}: {', '.join(gone)}")
         elif other and ref not in changed:
