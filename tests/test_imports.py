@@ -352,10 +352,11 @@ class WhatIsAnswered(Outside, Fixture):
         with connect(self.ws) as db:
             return impact(db, self.ws, f"file:root:{path}")
 
-    def factors(self, path):
+    def affected(self, path):
+        """Who uses a file, as the risk of changing it says."""
         self.command("index")
         with connect(self.ws) as db:
-            return assessment(db, self.ws, {"goal": "Change it", "action": "edit", "files": [f"file:root:{path}"], "factors": []})["factors"]
+            return assessment(db, self.ws, {"goal": "Change it", "action": "edit", "files": [f"file:root:{path}"], "factors": []})["affected"]
 
     def test_nobody_uses_it_is_said_when_it_was_looked_for(self):
         self.write("alone.py", "def alone():\n    return 1\n")
@@ -434,12 +435,12 @@ class WhatIsAnswered(Outside, Fixture):
                 self.write(user, "")
                 for name, said in more.items():
                     self.write(name, said)
-                self.assertNotIn("dependencies", self.factors(path))
+                self.assertEqual(self.affected(path), [])
                 self.write(user, text)
-                self.assertIn("dependencies", self.factors(path))
+                self.assertEqual(self.affected(path), [f"file:root:{user}"])
                 self.assertEqual([(u["path"], u["by"]) for u in self.asked(path)["users"]], [(user, "link")])
                 (self.root / path).unlink()  # one that is deleted is still what others import
-                self.assertIn("dependencies", self.factors(path))
+                self.assertEqual(self.affected(path), [f"file:root:{user}"])
                 self.assertEqual([(u["path"], u["by"]) for u in self.asked(path)["users"]], [(user, "link")])
 
 

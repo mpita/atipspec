@@ -686,6 +686,7 @@ def checks(db, ws, start, task, after, risk, changed, unexpected, reports, *, un
     else:
         add("risk", "PASSED", risk["level"])
     from .policy import forbids_untested, needs_tests
+    from .reach import told
     from .tracking import unsure
 
     required = bool(needs_tests(risk, changed, after) or needs_tests({"level": "MODERATE", "factors": ()}, unsure(task, changed), after) or task["criteria"] or weakened or removals
@@ -702,6 +703,8 @@ def checks(db, ws, start, task, after, risk, changed, unexpected, reports, *, un
             + (f". Seen failing after the last change: {', '.join(failing[:5])}" if failing else "")
             + (f". They already ran after the last change: give {', '.join(given[:3])}" if given else ""),
             True, untested=not (forbidden or given or failing))
+        if why := told(risk.get("reached") or {}):
+            outcomes[-1]["alters"] = why
     elif not reports:
         add("behavioral tests", "SKIPPED", "No JUnit results supplied")
     for failed in task.get("failed_reports") or []:

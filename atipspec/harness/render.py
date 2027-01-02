@@ -278,6 +278,7 @@ def receipt(record):
     # Optional checks, passed ones and limits only take what is left.
     specs = [f"Specs       {_short(c['detail'], 260)}" for c in checks if c["name"] == "specifications"]
     told = _to_look_at(execution) if record["result"] == "passed" else []
+    told = [*(f"Alters      {_short(c['alters'], 260)}" for c in checks if c.get("alters")), *told]
     others = execution.get("unattributed_changes")
     extra = [*told, *(f"{_short(said, 200)}. If this is a new feature, tell the person" for said in lacks)]
     extra += [_join("Author unknown  ", others, 180)] if others else []  # nobody is asked about them: they are named

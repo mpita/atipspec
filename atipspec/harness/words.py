@@ -16,6 +16,8 @@ INSIDE = [(re.compile(pattern), its) for pattern, *its in (
     (r"\b(\d+) skipped\b", {"es": r"\1 omitidas", "pt": r"\1 omitidos"}), (r"\b(\d+) unknown\b", {"es": r"\1 sin saberse", "pt": r"\1 sem se saber"}),
     (r"none were run, and no test covers this kind of file: read it", {"es": "no se ejecutó ninguna, y ninguna cubre este tipo de archivo: léelo", "pt": "nenhum foi executado, e nenhum cobre este tipo de arquivo: leia-o"}),
     (r"none were given to this check", {"es": "no se dio ninguna a esta comprobación", "pt": "nenhum foi dado a esta verificação"}),
+    (r", used by 1 file: ", {"es": ", lo usa 1 archivo: ", "pt": ", usado por 1 arquivo: "}), (r", used by (\d+) files: ", {"es": r", lo usan \1 archivos: ", "pt": r", usado por \1 arquivos: "}),
+    (r"; (\d+) more files$", {"es": r"; \1 archivos más", "pt": r"; mais \1 arquivos"}), (r" and (\d+) more\b(?=;| \(|$)", {"es": r" y \1 más", "pt": r" e mais \1"}),
     (r"none were run", {"es": "no se ejecutó ninguna", "pt": "nenhum foi executado"}),
     (r"These look related: ", {"es": "Parecen tener que ver: ", "pt": "Parecem relacionados: "}), (r"Seen failing: ", {"es": "Se vieron fallar: ", "pt": "Vistos falhar: "}),
     (r"It also covers what changed and nobody knows who did: ", {"es": "Incluye también lo que cambió y nadie sabe quién: ", "pt": "Inclui também o que mudou e ninguém sabe quem: "}),
@@ -175,7 +177,7 @@ def question(text, lang):
         elif name == "Proposed: ":
             does = next((text for text in of(lang) if text.endswith((" by running: ", " on ")) and rest.startswith(text)), "")
             rest = of(lang).get(does, "") + rest[len(does):]
-        elif name in ("Tests: ", "Open: ", "Why: "):
+        elif name in ("Tests: ", "Open: ", "Why: ", "Changes what others use: "):
             rest = _inside(rest, lang)
         lines.append((of(lang)[name] + of(lang).get(rest, rest)) if name else line)
     return "\n".join(lines)

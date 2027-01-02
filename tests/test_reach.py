@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import ast
 import io
+import json
 import re
 import shutil
 import tempfile
@@ -17,8 +18,10 @@ from atipspec.harness.gives import reading
 from atipspec.harness.service import execute
 from atipspec.harness.store import connect
 from atipspec.harness.workspace import Workspace
+from tests.helpers import remove_tree
 from tests.example_projects import EXAMPLES, LEFT, texts, truth
-from tests.test_without_tests import Work
+from tests.test_first_real_run import CLAUDE, CODEX
+from tests.test_without_tests import NO_TESTS, REPORT, Work
 
 MONEY = '''"""What an order costs."""
 import json
@@ -524,6 +527,135 @@ def current(request):
 def alone():
     return 1
 '''
+OPEN = GUARD.replace('raise LookupError("no company was chosen")', "return None")
+CHANGED = "current (app/company.py), used by 130 files: app/part_0.py, app/part_1.py and 128 more"
+
+
+class InAWork(Work):
+    """From what a person asks to the end of the work."""
+
+    def setUp(self):
+        super().setUp()
+        for n in range(130):
+            self.write(f"app/part_{n}.py", "from app.company import current\n\n\ndef show(request):\n    return current(request)\n")
+        self.write("app/__init__.py", "")
+        self.write("tools/close.py", "from app.company import alone\n\nprint(alone())\n")
+        self.committed("app/company.py", GUARD)
+
+    def finish(self, *edits, at=CLAUDE, report=False):
+        """(what the assistant is told at the end, what is open, how the work is)"""
+        self.prompt("Change this in the shop", *at)
+        for path, text in edits:
+            self.assertIsNone(self.edit(path, text, *at))
+        if report:
+            self.write(REPORT, self.report())
+        text = self.said("finish", *(("--report", REPORT) if report else ()), at=at)
+        task = self.current(at[0])
+        return text, [c["name"] for c in task["checks"] if c.get("required") and c["status"] not in ("PASSED", "ACCEPTED")], (task["risk"], task["status"])
+
+    def test_what_half_of_the_project_uses(self):
+        for at in (CLAUDE, CODEX):
+            with self.subTest(at[1]):
+                self.setUp()
+                text, lacks, state = self.finish(("app/company.py", OPEN), at=at)
+                self.assertEqual((lacks, state), (["behavioral tests"], ("MODERATE", "verification_pending")))
+                self.assertIn(f"Alters      {CHANGED}\n", text)
+                self.assertEqual(self.finish(("app/company.py", OPEN), at=at, report=True)[1:], ([], ("MODERATE", "completed")))
+
+    def test_what_asks_for_nothing_however_many_use_the_file(self):
+        for at in (CLAUDE, CODEX):
+            with self.subTest(at[1]):
+                self.setUp()
+                for new in (GUARD.replace("    return request", "    # the one of the session\n    return request", 1), GUARD.replace("The one that was chosen.", "The company of this request."),
+                            GUARD.replace('"no company was chosen"', "(\n            'no company was chosen')"), GUARD + "\n\ndef fresh():\n    return current(None)\n"):
+                    text, lacks, state = self.finish(("app/company.py", new), at=at)
+                    self.assertEqual((lacks, state), ([], ("LOW", "completed")), new)
+                    self.assertNotIn("Alters", text)
+
+    def test_what_a_person_is_told_when_no_test_can_be_run(self):
+        for ask, said in (("Deja que se vean todas las empresas, por favor", "Cambia lo que otros usan: current (app/company.py), lo usan 130 archivos: app/part_0.py, app/part_1.py y 128 más"),
+                          ("Deixe que vejam todas as empresas, você pode fazer isso agora?", "Muda o que outros usam: current (app/company.py), usado por 130 arquivos: app/part_0.py, app/part_1.py e mais 128"),
+                          ("Let them see all of the companies", f"Changes what others use: {CHANGED}")):
+            for at in (CLAUDE, CODEX):
+                with self.subTest(ask=ask, client=at[1]):
+                    self.setUp()
+                    self.prompt(ask, *at)
+                    self.assertIsNone(self.edit("app/company.py", OPEN, *at))
+                    self.agent("finish", session=at[0], name=at[1])
+                    self.assertEqual(self.asks(*NO_TESTS, at=at)[1].split("\n").count(said), 1)
+
+    def test_on_top_of_what_is_not_committed(self):
+        mine = GUARD.replace("return 1", "return 2")
+        self.write("app/company.py", mine)
+        self.assertEqual(self.finish(("app/company.py", mine + "# hi\n"))[1:], ([], ("LOW", "completed")))
+        self.assertEqual(self.finish(("app/company.py", OPEN.replace("return 1", "return 2")))[1], ["behavioral tests"])
+
+    def test_without_git(self):
+        remove_tree(self.root / ".git")
+        self.command("index")
+        self.assertEqual(self.finish(("app/company.py", GUARD + "# hi\n"))[1:], ([], ("LOW", "completed")))
+        self.assertEqual(self.finish(("app/company.py", OPEN))[1], ["behavioral tests"])
+
+    def test_what_is_undone_asks_for_nothing(self):
+        text, lacks, state = self.finish(("app/company.py", OPEN), ("app/company.py", GUARD), ("leaf.py", "def one():\n    return 2\n"))
+        self.assertEqual((lacks, state), ([], ("LOW", "completed")))
+
+    def test_what_is_used_in_one_place_only(self):
+        """It has another name now, or is in another file, and the only file that used it says so: it is not what it was either."""
+        for case, edits in (
+            ("another name", [("app/company.py", GUARD.replace("def alone():\n    return 1", "def single():\n    return 2")), ("tools/close.py", "from app.company import single\n\nprint(single())\n")]),
+            ("another file", [("app/company.py", GUARD.replace("def alone():\n    return 1\n", "")), ("app/more.py", "def alone():\n    return 2\n"), ("tools/close.py", "from app.more import alone\n\nprint(alone())\n")]),
+        ):
+            with self.subTest(case):
+                self.setUp()
+                text, lacks, _ = self.finish(*edits)
+                self.assertEqual(lacks, ["behavioral tests"])
+                self.assertIn("Alters      alone (app/company.py), used by 1 file: tools/close.py\n", text)
+
+    def test_a_file_that_is_deleted_and_others_still_name(self):
+        self.prompt("Take that file out")
+        self.assertIsNotNone(self.delete("app/company.py", yes=True))
+        text = self.said("finish")
+        self.assertIn("behavioral tests", self.open())
+        self.assertIn("Alters      app/company.py, used by 131 files: ", text)
+
+    def test_a_new_file_in_the_place_of_another(self):
+        """Nobody touches who imports it, and what it imports is another thing."""
+        text, lacks, _ = self.finish(("app/company/__init__.py", "def current(request):\n    return None\n\n\ndef alone():\n    return 1\n"))
+        self.assertEqual(lacks, ["behavioral tests"])
+        self.assertIn("Alters      app/company/__init__.py, used by 131 files: ", text)
+        self.setUp()
+        self.assertEqual(self.finish(("app/more.py", "def fresh():\n    return 1\n"), ("tools/fresh.py", "from app.more import fresh\n\nprint(fresh())\n"))[1:], ([], ("LOW", "completed")))
+
+    def test_what_only_tests_are_made_of_and_what_has_a_test(self):
+        self.write("tests/shop.py", "def made():\n    return 1\n")
+        self.write("tests/test_leaf.py", "from leaf import one\nfrom tests.shop import made\n\n\ndef test_one():\n    assert one() == made()\n")
+        self.committed("tests/__init__.py", "")
+        self.assertEqual(self.finish(("tests/shop.py", "def made():\n    return 2 - 1\n"))[1:], ([], ("LOW", "completed")))
+        self.assertEqual(self.finish(("leaf.py", "def one():\n    return 2 - 1\n"))[1], ["behavioral tests"])
+
+    def test_a_rule_of_the_project_is_about_what_it_says(self):
+        """It says: what touches what others use. It is the same for a comment, as it was."""
+        self.configure(rules=[{"factor": "dependencies", "level": "HIGH"}])
+        self.assertEqual(self.finish(("app/company.py", GUARD + "# hi\n"))[1:], (["risk", "behavioral tests"], ("HIGH", "verification_pending")))
+        self.setUp()
+        self.configure(rules=[{"factor": "dependencies", "level": "FORBIDDEN"}])
+        self.prompt("Change this in the shop")
+        self.assertIsNotNone(self.edit("app/company.py", GUARD + "# hi\n"))
+
+    def test_a_work_that_an_earlier_version_began(self):
+        """It did not note what the file gave, and it wrote that others use it."""
+        self.prompt("Change this in the shop")
+        self.assertIsNone(self.edit("app/company.py", GUARD + "# hi\n"))
+        with store.connect(self.ws) as db, store.transaction(db, write=True):
+            row = db.execute("SELECT id,body FROM tasks").fetchone()
+            body = {**json.loads(row["body"]), "effects": {"*": ["dependencies"]}}
+            body.pop("_names", None)
+            db.execute("UPDATE tasks SET body=? WHERE id=?", (json.dumps(body), row["id"]))
+        self.assertNotEqual(self.agent("finish")[0], 0)
+        self.assertEqual(self.open(), {"behavioral tests": "BLOCKED"})
+
+
 class FromACommit(Work):
     """What a command changes without saying it before is compared with what Git has."""
 

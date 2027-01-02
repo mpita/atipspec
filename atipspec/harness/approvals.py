@@ -40,6 +40,7 @@ from .workspace import RANKS
 from . import chat, drafts, naming, records, tracking, words as say
 from .effects import _names_secret, _words
 from .policy import DECLARED, OF_ACTION, assessment, told_apart
+from .reach import told
 from .store import RUNNING, bounded, clean_command, clean_text, emit, get, printable
 from .workspace import require
 
@@ -124,6 +125,7 @@ def _proposed(action, files, command, key):
 DECIDES = "What you decide: whether the result is good as it is now. With your yes it is closed; with anything else, it is changed."
 # A client offers a yes and a no: this says what to do with anything else.
 CORRECT = "To change it: answer no, and write in the chat what you want."
+ALTERS = "Changes what others use: "
 OPTIONS = "Options: approve; ask for changes; propose an alternative or redirect; change the scope; reject; cancel."
 
 
@@ -144,10 +146,12 @@ def brief(task, risk, files, reason, command=None):
               "this whole task, except what needs its own decision" if risk.get("whole") else "")
     proposed = f"Proposed: {_proposed(risk['action'], files, command, key)}"
     repos, contracts, uses = (risk.get(k) or [] for k in ("repositories", "contracts", "affected"))
+    alters = told(risk.get("reached") or {}) if risk.get("untested") else ""  # with tests that pass, they are who answers for it
     whole = [
         f"AtipSpec needs a person's decision on task {key}: {fitted(clean_text(reason or 'authorization-required', 10**6), 600, key)}",
         *([f"Tests: {risk['tests']}"] if risk.get("tests") else []),
         *([f"Why without tests: {fitted(clean_text(risk['untested']['reason'], 10**6), 400, key)}"] if risk.get("untested") else []),
+        *([f"{ALTERS}{fitted(clean_text(alters, 10**6), 400, key)}"] if alters else []),
         *(["Why: names a file with credentials"] if command and "sensitive" in (risk.get("factors") or []) and _names_secret(_words(command)) else []),
         proposed,
         *([f"Covers: {covers}" + " (this workspace asks on every task)" * bool(risk.get("whole"))] if covers else []),
@@ -183,7 +187,7 @@ def brief(task, risk, files, reason, command=None):
     action, mark, scope = proposed.rpartition("\nCovers: ")  # the command stays as it is
     # Risk is of an action, or of a change that a person has to look at for it. What a specification asks for has none, and what a
     # change reaches is said as what it is.
-    its, risky = told_apart(risk.get("factors")), RANKS.index(level) >= RANKS.index("HIGH") and not ("accepts" in risk and risk.get("authorized_before"))
+    its, risky = told_apart({*(risk.get("factors") or ())} - ({"dependencies"} - {*(risk.get("relations") or ())} if alters else set())), RANKS.index(level) >= RANKS.index("HIGH") and not ("accepts" in risk and risk.get("authorized_before"))
     about_work = calm or beside or "accepts" in risk
     if about_work:
         said_risk = [f"Risk: {level}" + (f" ({', '.join(its['danger'])})" if its["danger"] else "")] * risky
@@ -196,7 +200,7 @@ def brief(task, risk, files, reason, command=None):
              proposed: action + mark + scope.replace("file:root:", "")}
     return "\n".join(whole), "\n".join([
         fitted(clean_text(_title(risk, reason), 10**6), 600, key) + f" {CORRECT}" * bool(risk.get("spec") and not beside),
-        *(proof := [line for line in whole[1:3] if line.startswith(("Tests: ", "Why without tests: "))]),
+        *(proof := [line for line in whole[1:4] if line.startswith(("Tests: ", "Why without tests: ", ALTERS))]),
         *([f"Open: {fitted(clean_text(said.replace('file:root:', ''), 10**6), 600, key)}"] if said else []),
         *(said for line in whole[1:] if line not in proof and not line.startswith(empty) and (said := plain.get(line, line))),
         *([CORRECT] if "accepts" in risk and not risk.get("spec") else []),
@@ -267,7 +271,7 @@ def must_show(task):
     # which reason it ends. In its own ones the assistant can explain them, and not leave them out.
     asked = question(asks).split("\n")
     facts = [said.partition(" [CUT: ")[0] for line, said in zip(asked, say.question("\n".join(asked), task.get("speaks")).split("\n"), strict=True)
-             if line.startswith(("Tests: ", "Why without tests: ", "Open: ", "Risk: ", "Why: ")) and not (line.startswith("Tests: ") and asks.get("own"))]
+             if line.startswith(("Tests: ", "Why without tests: ", ALTERS, "Open: ", "Risk: ", "Why: ")) and not (line.startswith("Tests: ") and asks.get("own"))]
     files = [name for path in asks["files"] if not (name := path.split(":", 2)[2]).startswith(".atipspec/")]
     delicate = [name for name in files if f"file:root:{name}" in (asks.get("content") or {})]
     named = delicate or files[:3] * (not asks.get("seen") and "accepts" in asks)

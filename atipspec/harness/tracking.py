@@ -751,8 +751,6 @@ CALL_LIFETIME = 3600
 
 # Text no program runs: how it was written says nothing about the behaviour to verify.
 PROSE = (".md", ".mdx", ".rst", ".adoc", ".txt")
-# What a file's relations add to its risk. They count even if the change itself removes the relation.
-RELATIONS = {"dependencies", "architecture"}
 
 
 def watch(task, request, seen, *, mutation, scope=None, factors=(), moved=(), git=None, config=None, ours=False):

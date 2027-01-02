@@ -12,7 +12,7 @@ from uuid import uuid4
 from ..errors import AtipSpecError
 from ..roles import ROLES
 from ..trust import canonical, digest, read_regular, timestamp
-from . import access, approvals, chat, looked, naming, quality, records, specs, tracking
+from . import access, approvals, chat, looked, naming, quality, reach, records, specs, tracking
 from .clients import CLIENTS, describe
 from .context import context, summary
 from .policy import DECLARED, PROCEED, assessment, guarded, left, workflow
@@ -358,7 +358,7 @@ def begin(db, ws, *, session=None, criteria=(), automatic=False, **options):
     }
     if request_text != task["goal"]:
         task["request"] = request_text
-    tracking.count(task, tracking.RELATIONS & set(risk["factors"]))
+    tracking.count(task, risk["relations"])
     packet["task_id"] = task_id
     task["execution"] = None
     with tracking.scope(task):
@@ -398,6 +398,7 @@ def begin(db, ws, *, session=None, criteria=(), automatic=False, **options):
             "at": created,
             "task": packet["task"],
             "tests": test_baseline(ws, files, left),
+            "names": reach.noted(ws, files, start["before"]),
             "access": access.joined(access_profiles(db), left["access"]),
             "subject": risk["subject"],
             "task_id": task_id,
@@ -526,6 +527,7 @@ def _finish(db, ws, start, task, reports, untested=None, checked=None, evidence=
             risk[field] += external[field]
         risk["content"].update(external["content"])
         risk["layers"] += external["layers"]  # what a rule says of that file holds as well
+        risk["reached"].update(external["reached"])
         risk["matched"] = [*risk["matched"], *external["matched"]]
         risk["without_rules"] = max(risk["without_rules"], external["without_rules"], key=RANKS.index)
     config = digest(canonical(ws.config))

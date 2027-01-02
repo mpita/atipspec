@@ -20,6 +20,7 @@ GUARD = "def erase(user):\n    if not user.is_admin:\n        raise PermissionEr
 OPEN = "def erase(user):\n    return True\n"
 FEE = "def fee(days):\n    return days * 2\n"
 PAY = "from fees import fee\n\n\ndef pay(days):\n    return fee(days)\n"
+TILL = "from pay import pay\n\nprint(pay(1))\n"  # somebody uses it
 CI = ".github/workflows/ci.yml"
 WHY = "It is an old project with no tests; Ana tried it by hand"
 NO_TESTS = ("approve", "--no-tests", WHY)
@@ -195,6 +196,7 @@ class WithoutThem(Work):
 
     def test_one_that_failed_and_nobody_gave_is_not_hidden(self):
         """The person was told that no test was run, and AtipSpec had read that it failed."""
+        self.write("till.py", TILL)
         self.committed("tests/test_fees.py", "import sys, unittest\nfrom pathlib import Path\nsys.path.insert(0, str(Path(__file__).resolve().parents[1]))\n"
                        "import fees\n\n\nclass F(unittest.TestCase):\n    def test_fee(self):\n        self.assertEqual(fees.fee(1), 2)\n")
         self.prompt("Change this in the shop")
@@ -208,7 +210,7 @@ class WithoutThem(Work):
             self.assertIn("Seen failing after the last change", text)
             self.assertNotIn("--no-tests", self.said("finish"))
         self.assertIsNone(self.edit("fees.py", FEE))  # and once it is corrected, that failure says nothing of it
-        self.assertIsNone(self.edit("pay.py", PAY + "\n\ndef more():\n    return pay(1)\n"))
+        self.assertIsNone(self.edit("pay.py", PAY.replace("fee(days)", "fee(days) + 1")))
         self.assertEqual(self.asks(*NO_TESTS)[0], "ask")
 
     def test_after_a_no_the_test_can_be_written(self):
@@ -223,6 +225,7 @@ class WithoutThem(Work):
                 self.assertEqual(self.command("approvals"), [])
 
     def test_a_file_that_goes_away_after_the_yes_is_another_content(self):
+        self.committed("till.py", TILL)
         self.prompt("Change this in the shop")
         for path, text in (("pay.py", PAY.replace("fee(days)", "fee(days) + 1")), ("fees.py", FEE.replace("2", "3")), ("fees.py", FEE)):
             self.assertIsNone(self.edit(path, text))
