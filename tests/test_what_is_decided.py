@@ -487,6 +487,17 @@ class WhatIsInForce(Decisions):
         self.assertEqual((self.there(PRICES), self.status()), (GROSS, ["completed"]))
         self.assertIsNone(self.edit("queue_app.py", LAST, *self.at))
 
+    @in_both
+    def test_who_asks_about_a_folder_is_told_what_they_accepted_of_it(self, at):
+        self.write("app/prices.py", "VAT = 21\n")
+        of_the_folder = lambda: [(one["path"], one["agreed"]) for one in json.loads(self.agent("impact", "app/", "--json")[1])["decisions"]]
+        text = VAT + "\nEstá en `app/prices.py`.\n"
+        self.decided_before(text)
+        self.assertEqual(of_the_folder(), [(PRICES, False)])  # no yes of a person is on record
+        self.proposes(text.replace("cada país", "cada región"), lines=["Decisión: Los precios se guardan sin IVA", "Por qué: cada región tiene el suyo.", "Deja de decir: Por qué: cada país tiene el suyo."])
+        self.answers()
+        self.assertEqual(of_the_folder(), [(PRICES, True)])
+
     def test_only_what_changes_is_said_with_its_title(self):
         self.begin()
         self.decided_before(VAT + "\n- En todos los países\n- También en las ofertas\n")

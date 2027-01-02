@@ -92,7 +92,7 @@ class Kept:
     def imports(self, *given, **more):
         pass
 
-    edge = node = imports
+    edge = node = names = imports
 
 
 def asks(path, old, new, user, text, links):
