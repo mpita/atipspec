@@ -482,10 +482,11 @@ class WhatIsAnswered(Outside, Fixture):
         with connect(self.ws) as db:
             return impact(db, self.ws, f"file:root:{path}")
 
-    def factors(self, path):
+    def affected(self, path):
+        """Who uses a file, as the risk of changing it says."""
         self.command("index")
         with connect(self.ws) as db:
-            return assessment(db, self.ws, {"goal": "Change it", "action": "edit", "files": [f"file:root:{path}"], "factors": []})["factors"]
+            return assessment(db, self.ws, {"goal": "Change it", "action": "edit", "files": [f"file:root:{path}"], "factors": []})["affected"]
 
     def test_nobody_uses_it_is_said_when_it_was_looked_for(self):
         self.write("alone.py", "def alone():\n    return 1\n")
@@ -594,16 +595,16 @@ class WhatIsAnswered(Outside, Fixture):
             with self.subTest(path):
                 for name, said in {**more, path: "", user: text}.items():
                     self.write(name, said)
-                self.assertIn("dependencies", self.factors(path))
+                self.assertEqual(self.affected(path), [f"file:root:{user}"])
                 (self.root / path).unlink()
-                self.assertIn("dependencies", self.factors(path))
+                self.assertEqual(self.affected(path), [f"file:root:{user}"])
                 self.assertEqual([one["path"] for one in self.asked(path)["could_use"]], [user])
                 self.assertIn(f"Used by: not known\nCould use it, by what they import:\n  {user}:1", self.run_cli("impact", path))
                 (self.root / user).unlink()
         self.write("requirements.txt", "stripe\n")
         self.write("user.py", "import stripe, json\n")
         for path in ("stripe.py", "json.py", "stripe/notes.txt"):  # these are libraries for sure
-            self.assertNotIn("dependencies", self.factors(path))
+            self.assertEqual(self.affected(path), [])
 
     def asked_after_index(self, path):
         self.command("index")
@@ -627,12 +628,12 @@ class WhatIsAnswered(Outside, Fixture):
                 self.write(user, "")
                 for name, said in more.items():
                     self.write(name, said)
-                self.assertNotIn("dependencies", self.factors(path))
+                self.assertEqual(self.affected(path), [])
                 self.write(user, text)
-                self.assertIn("dependencies", self.factors(path))
+                self.assertEqual(self.affected(path), [f"file:root:{user}"])
                 self.assertEqual([(u["path"], u["by"]) for u in self.asked(path)["users"]], [(user, "link")])
                 (self.root / path).unlink()  # one that is deleted is still what others import
-                self.assertIn("dependencies", self.factors(path))
+                self.assertEqual(self.affected(path), [f"file:root:{user}"])
                 self.assertEqual([(u["path"], u["by"]) for u in self.asked(path)["users"]], [(user, "link")])
 
 

@@ -12,7 +12,7 @@ from uuid import uuid4
 from ..errors import AtipSpecError
 from ..roles import ROLES
 from ..trust import canonical, digest, read_regular, timestamp
-from . import access, approvals, chat, deciding, looked, naming, quality, records, specs, tracking
+from . import access, approvals, chat, deciding, looked, naming, quality, reach, records, specs, tracking
 from .clients import CLIENTS, describe
 from .context import context, summary
 from .policy import DECLARED, PROCEED, assessment, guarded, left, workflow
@@ -205,7 +205,8 @@ def unsettled(db, ws, paths=None):
     # task declared, which count as a change of the one that takes them.
     # ``of``: the task that left each file, for a person. ``settled``: the place in ``rows`` of the latest that answers for it.
     # ``loose``: what there was before the first call without a task, and what changed. ``config``: before a command.
-    found = {"tests": {}, "access": {}, "unknown": set(), "outside": {}, "of": {}, "loose": ({}, set())}
+    # ``began``: how the work that left each file had started, for what the file gave then: see reach.noted().
+    found = {"tests": {}, "access": {}, "unknown": set(), "outside": {}, "of": {}, "loose": ({}, set()), "began": {}}
     settled, works, begun = {}, [], {}
     for at, other in enumerate(rows):
         if other["status"] == "completed":
@@ -236,6 +237,7 @@ def unsettled(db, ws, paths=None):
         uncompared.update({p: start for p in left if not tests.get(p)})
         found["of"].update(dict.fromkeys(left, f"{other['id'][:12]}, not verified: {naming.of(other)}"))
         found["outside"].update({p: start["before"].get(p) for p in left & outside})
+        found["began"].update(dict.fromkeys(left, start))
         # None: it cannot be compared.
         found["access"].update({p: start["access"].get(p, {}) if access.comparable(start) else None for p in left})
     if calls := get(db, LOOSE, []):
@@ -359,7 +361,7 @@ def begin(db, ws, *, session=None, criteria=(), automatic=False, **options):
     }
     if request_text != task["goal"]:
         task["request"] = request_text
-    tracking.count(task, tracking.RELATIONS & set(risk["factors"]))
+    tracking.count(task, risk["relations"])
     packet["task_id"] = task_id
     task["execution"] = None
     with tracking.scope(task):
@@ -399,6 +401,7 @@ def begin(db, ws, *, session=None, criteria=(), automatic=False, **options):
             "at": created,
             "task": packet["task"],
             "tests": test_baseline(ws, files, left),
+            "names": reach.noted(ws, files, start["before"], left["began"]),
             "access": access.joined(access_profiles(db), left["access"]),
             "subject": risk["subject"],
             "task_id": task_id,
@@ -529,6 +532,7 @@ def _finish(db, ws, start, task, reports, untested=None, checked=None, evidence=
             risk[field] += external[field]
         risk["content"].update(external["content"])
         risk["layers"] += external["layers"]  # what a rule says of that file holds as well
+        risk["reached"].update(external["reached"])
         risk["matched"] = [*risk["matched"], *external["matched"]]
         risk["without_rules"] = max(risk["without_rules"], external["without_rules"], key=RANKS.index)
     config = digest(canonical(ws.config))

@@ -9,10 +9,12 @@ Lo que se comprueba depende de lo que cambia. Quién decide depende del riesgo. 
 | Qué cambia | Qué hay que demostrar | Quién decide |
 |---|---|---|
 | Texto y estilo | nada | nadie |
-| Código que nada más usa, sin otro riesgo | nada; el final dice que no se ejecutó ninguna prueba | nadie |
-| Otro código, y las dependencias | un informe de pruebas que pasaron | una persona, si el riesgo es alto |
+| Un comentario, la forma de escribir el código, el aspecto de una página, algo nuevo que nadie usa todavía y el código que nada más usa | nada; el final dice que no se ejecutó ninguna prueba | nadie |
+| Una función, una clase o un valor que otro archivo ya usaba, o lo que usa por dentro. Y las dependencias | un informe de pruebas que pasaron | una persona, si el riesgo es alto |
 | Acceso y permisos | pruebas que pasaron, y una revisión de seguridad o tu palabra si no la hay | una persona |
 | Infraestructura, pipelines, SQL y los ajustes del asistente | ninguna prueba los cubre, y la pregunta lo dice | una persona |
+
+Cuántos archivos usan algo no pide nada por sí solo. `finish` dice [qué ha cambiado de lo que otros usaban](../reference/cli.md#what-a-change-alters), y quiénes son. Cuando AtipSpec no puede saber qué ha cambiado, pide la prueba.
 
 ## Terminar sin pruebas { #without }
 
@@ -22,6 +24,7 @@ Puede que un proyecto no tenga pruebas para algo. Entonces solo tú puedes acept
 This change has HIGH risk and no test was run. Do you accept that it ends as it is, without tests?
 Tests: none were run
 Why without tests: There is no test bench for this printer; I tried it by hand
+Changes what others use: print_ticket (shop/printer.py), used by 3 files: shop/till.py, shop/orders.py and 1 more
 ```
 
 ```bash

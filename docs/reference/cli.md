@@ -314,7 +314,7 @@ UNKNOWN never count as passed.
 Begin records a scoped edit baseline. Finish checks the indexed delta, scope, dependencies,
 contracts, test strength per test, report freshness and current policy. From MODERATE on, changed code or
 dependencies require a JUnit report newer than the last change, and so do named criteria: see [when a test is
-needed](../quality/tests.md#needed). With risk, the report comes first and then the person decides, once. Without one, only a
+needed](../quality/tests.md#needed) and [what a change alters](#what-a-change-alters). With risk, the report comes first and then the person decides, once. Without one, only a
 person can accept that it ends, with [`approve --no-tests`](#atipspec-approve). A command with uncertain effects
 counts when it ends: if it changed files that a program runs, the change is MODERATE while they
 stay changed; if it changed nothing, or only text, it adds nothing. A report with failed tests
@@ -559,6 +559,39 @@ settings that a library has (`extends` of a package), folders added with `sys.pa
 `require.resolve`, and a relative path that leaves its repository. When another file ends like
 the path that is written, it is given as one that it could be. After a file is deleted, so is it for who imports
 something with its name that nobody asks for. A `#` that an alias starts with is stored as `%23`.
+
+#### What a change alters { #what-a-change-alters }
+
+How many files use another one raises no risk: it only orders and explains. Each file that a work changed is compared
+with what it gave when the work started, and a test is asked for when something that another file already used is not
+what it was. `finish` says it in one line, and so does the question about ending without tests, in your language:
+
+```text
+Alters      current (app/company.py), used by 21 files: app/bills.py, app/orders.py and 19 more
+```
+
+| It asks for a test | It asks for nothing |
+|---|---|
+| A function, a class or a value that another file takes, or what it uses inside of its file | A comment, what documents the code, how it is written, and how a page looks (`class`, `className`, `style`, a `<style>` block) |
+| What a file does when it is loaded, for all those that load it. What it registers somewhere else is of these, and so is an import that the file does not use | Something new that nobody uses yet: a function, a value, a class, or a method of a class that extends no other and has no decorator. Not if it registers itself somewhere |
+| What is gone or has another name, also when the work changed, moved or deleted who used it | What no other file uses |
+| A file that was deleted and that others still name | A type of TypeScript, and the types of what a function takes and gives back: they are gone when the program runs |
+| What a test uses | What only tests are made of (`conftest.py`, what is in `tests/`, `__tests__/` or `e2e/`), as long as it checks no less than it did |
+| The words of a page: a title, the text of a button | |
+
+In a doubt the whole file counts as altered, and a test is asked for as long as somebody uses it: when it cannot be read
+or is larger than 1 MB, when what a page says looks like a comment (`image/*`), when neither a commit nor the work has what
+it held, when a module is given to something else as a value, and when which file is imported, or which of its names, is
+only known while it runs. When nothing has what it held, the line says so: `it cannot be told what changed in …`.
+
+Python is read by its own grammar, and the types that it declares count, as programs read them. JavaScript and TypeScript are
+read by their words and brackets, and what is not understood there belongs to the whole file. A page of Vue, Svelte or Astro is
+one thing, without its comments and its look. A change of more than 20 files needs its tests whatever it alters.
+
+What no import shows is not seen: code in any other language, a page or a route that a framework finds by its folder, a
+command that is called by its name, and a call through the network. Neither is that the values of a file are given in
+another order, nor what documents a function when a tool shows it, as `--help` does. The code that only new code uses is
+not asked for by itself.
 
 ### `atipspec graph`
 

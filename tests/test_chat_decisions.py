@@ -770,6 +770,32 @@ class WhatElseIsDecidedInTheChat(Chat):
         self.assertIn("No hay banco de pruebas", json.dumps(self.command("show", key=self.key()), ensure_ascii=False))
         self.no_window()
 
+    def test_what_others_use_can_be_told_in_any_words(self):
+        """What changed and its file have to be there; the rest of that line is for who wants it."""
+        slug = "def slug(text):\n    return text.replace(' ', '-')\n"
+        for path, text in {"shop/text.py": slug, "shop/orders.py": "from shop.text import slug\n\nprint(slug('a b'))\n"}.items():
+            self.write(path, text)
+        self.git("add", "-A")
+        self.git("commit", "-qm", "shop")
+        self.command("index")
+        for self.at in (CLAUDE, CODEX):
+            with self.subTest(self.at[1]):
+                self.says("Separa las palabras con un guion bajo")
+                self.assertIsNone(self.edit("shop/text.py", slug.replace("'-'", "'_'"), *self.at))
+                self.agent("finish", session=self.at[0], name=self.at[1])
+                self.agent("approve", "--no-tests", "No hay banco de pruebas para esto", self.key(self.at[0])[:12], session=self.at[0], name=self.at[1])
+                line = "Cambia lo que otros usan: slug (shop/text.py), lo usan 1 archivo: shop/orders.py".replace("usan 1", "usa 1")
+                whole = self.ends(f"Listo.\n\n{ASK['untested']}")
+                self.assertIn(f"\n- {line}\n", whole)
+                facts = "\n".join(said[2:] for said in whole.split("\n") if said.startswith("- ") and said[2:] != line)
+                for said in ("", "He cambiado el separador de shop/text.py.\n"):
+                    self.assertIn(line, self.ends(f"{said}{facts}\n\n{ASK['untested']}"), said)
+                self.assertEqual(self.ends(f"Cambié `slug` en `shop/text.py`, y shop/orders.py, que la usa, recibe el separador nuevo.\n{facts}\n\n{ASK['untested']}"), "")
+                self.says("vale")
+                self.assertEqual(self.agent("finish", session=self.at[0], name=self.at[1])[0], 0)
+                self.git("checkout", "--", "shop/text.py")
+                self.command("index")
+
     def test_another_client_goes_on_with_what_was_asked(self):
         """Codex takes over a page that nobody accepted, in a session that does not tell: there its own way is used."""
         self.proposed()

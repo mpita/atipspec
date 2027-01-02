@@ -86,6 +86,8 @@ Quién usa un archivo sale de lo que importan los demás, en Python, JavaScript 
 
 Un archivo se vuelve a leer cuando cambian su tamaño o sus fechas. En Windows no se ve un programa que escribe otro texto de la misma longitud y vuelve a poner la fecha anterior.
 
+Se pide una prueba cuando un cambio altera algo que otro archivo ya usaba. Un comentario o algo nuevo que nadie usa todavía no la piden, y tampoco el código que ningún otro archivo importa, aunque un framework lo encuentre por su carpeta o alguien lo llame por su nombre. [Qué altera un cambio](reference/cli.md#what-a-change-alters) dice qué se ve y qué no. Que una prueba pase no dice que compruebe lo que cambió.
+
 ## Entre clones y máquinas
 
 Una funcionalidad dejada a medias aquí y terminada por otra persona en su clon puede seguir pareciendo a medias aquí. La coordinación es por máquina; el equipo comparte por Git. Un commit es de un compañero cuando está en una rama de un remoto de Git y no se hizo aquí. Tu propia pull request, integrada allí con squash o rebase, vuelve como uno de los suyos. Los que llegan de otro modo (`git cherry-pick`, `git merge --squash`, un pull desde una carpeta o una dirección suelta, `gh pr checkout`) cuentan como tuyos, y pregunta. También pregunta cuando una fusión junta tu cambio y el suyo en la misma prueba o comprobación. Ese historial es local: un script o un proceso en segundo plano que lo falsifique puede hacer pasar una prueba debilitada por el cambio de un compañero, o saltarse el acuerdo de una especificación. La integración en ramas protegidas depende de las reglas del repositorio.

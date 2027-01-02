@@ -326,7 +326,7 @@ Begin registra uma linha de base de edição delimitada. Finish verifica o delta
 escopo, as dependências, os contratos, a solidez de cada teste, a atualidade dos relatórios e a
 política atual. A partir de MODERATE, código ou dependências alterados exigem um relatório JUnit
 posterior à última alteração, e os critérios nomeados também: veja [quando um teste é
-necessário](../quality/tests.md#needed). Com risco, primeiro vem o relatório e depois a pessoa
+necessário](../quality/tests.md#needed) e [o que uma mudança altera](#what-a-change-alters). Com risco, primeiro vem o relatório e depois a pessoa
 decide, uma só vez. Sem relatório, só uma pessoa pode aceitar que a tarefa termine, com
 [`approve --no-tests`](#atipspec-approve). Um comando de efeito incerto conta quando termina: se alterou arquivos que um
 programa executa, a alteração é MODERATE enquanto continuarem alterados; se não alterou nada, ou
@@ -582,6 +582,39 @@ Não são seguidos: outros nomes que só os ajustes de uma ferramenta de build d
 `PYTHONPATH`, `require.resolve`, nem um caminho relativo que sai do seu repositório. Quando outro arquivo
 termina como o caminho escrito, ele é dado como um dos que poderia ser. Depois de apagar um arquivo, também é dado assim para
 quem importa algo com o seu nome que ninguém pede. O `#` com que um alias começa é guardado como `%23`.
+
+#### O que uma mudança altera { #what-a-change-alters }
+
+Quantos arquivos usam outro não aumenta o risco: só ordena e explica. Cada arquivo que um trabalho mudou é comparado com
+o que dava quando o trabalho começou, e um teste é pedido quando algo que outro arquivo já usava não é o que era.
+`finish` diz isso em uma linha, e a pergunta de terminar sem testes também, no seu idioma:
+
+```text
+Alters      current (app/company.py), used by 21 files: app/bills.py, app/orders.py and 19 more
+```
+
+| Pede um teste | Não pede nada |
+|---|---|
+| Uma função, uma classe ou um valor que outro arquivo toma, ou o que usa dentro do seu arquivo | Um comentário, o que documenta o código, como ele é escrito e o aspecto de uma página (`class`, `className`, `style`, um bloco `<style>`) |
+| O que um arquivo faz ao ser carregado, para todos os que o carregam. Também o que ele registra em outro lugar, e um import que o arquivo não usa | Algo novo que ninguém usa ainda: uma função, um valor, uma classe, ou um método de uma classe que não estende outra nem tem decoradores. A não ser que se registre em algum lugar |
+| O que já não está ou tem outro nome, também se o trabalho mudou, moveu ou apagou quem o usava | O que nenhum outro arquivo usa |
+| Um arquivo que foi apagado e que outros ainda nomeiam | Um tipo de TypeScript, e os tipos do que uma função recebe e devolve: não existem quando o programa roda |
+| O que um teste usa | Aquilo de que só os testes são feitos (`conftest.py`, o que há em `tests/`, `__tests__/` ou `e2e/`), enquanto não verifique menos do que antes |
+| As palavras de uma página: um título, o texto de um botão | |
+
+Na dúvida o arquivo inteiro conta como mudado, e um teste é pedido se alguém o usa: quando não pode ser lido ou passa de 1 MB,
+quando o que uma página diz parece um comentário (`image/*`), quando nem um commit nem o trabalho têm o que havia, quando um
+módulo é entregue a outra coisa como um valor, e quando só se sabe ao executar qual arquivo é importado, ou qual dos seus
+nomes. Se nada tem o que havia, a linha diz isso: `it cannot be told what changed in …`.
+
+Python é lido com a sua própria gramática, e os tipos que declara contam, porque há programas que os leem. JavaScript e
+TypeScript, pelas suas palavras e chaves, e o que ali não se entende é de todo o arquivo. Uma página de Vue, Svelte ou Astro é
+uma coisa só, sem os seus comentários nem o seu aspecto. Uma mudança de mais de 20 arquivos precisa dos seus testes, mude o que mudar.
+
+O que nenhum import mostra não é visto: o código em qualquer outra linguagem, uma página ou uma rota que um framework encontra
+pela pasta, um comando que é chamado pelo nome e uma chamada pela rede. Também não se vê que um arquivo dê os seus valores em
+outra ordem, nem o que documenta uma função quando uma ferramenta o mostra, como faz `--help`. O código que só código novo usa
+não é pedido por si só.
 
 ### `atipspec graph`
 

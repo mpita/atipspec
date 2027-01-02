@@ -22,7 +22,7 @@ from ..errors import AtipSpecError
 from ..gitrepo import git
 from ..legacy import LegacyConfigUnreadable, LegacyTrustRequired
 from ..trust import canonical, date_time, digest, read_regular, timestamp
-from . import access, approvals, chat, deciding, drafts, given, naming, policy, specs, tracking, words, writes
+from . import access, approvals, chat, deciding, drafts, given, naming, policy, reach, specs, tracking, words, writes
 from .context import Budget, context, settings, summary
 from .effects import SHELLS
 from .coordinator import (CONFIG, LOOSE, NOTHING_LEFT, access_profiles, as_it_is, begin, claim_changes, coordinate, holds, keep_loose, left_outside,
@@ -106,6 +106,7 @@ def checkpoint(db, ws, key, *, pending=(), pause=True, reason="checkpointed"):
             "inferred_changes",
             "unattributed_changes",
             "_unresolved",
+            "_names",
             "failed_reports",
             "rejected",
             "authorized_deletions",
@@ -1165,6 +1166,7 @@ def _act(db, ws, provider, session, task, stage, files, action, factors, extra):
             # saw before are compared with their committed version at finish.
             left = unsettled(db, ws, taken)
             task.setdefault("_tests", {}).update(test_baseline(ws, taken, left))
+            task["_names"] = {**(task.get("_names") or {}), **reach.noted(ws, taken, before, left["began"])}
             task.setdefault("_came", {}).update({p: of for p, of in left["of"].items() if p in files})
         if agreement and not reason and not alone and (decision["status"] in PROCEED or decision["reason"] == "authorization-required"):
             reason, status = agreement["reason"], "waiting_approval"
@@ -1194,7 +1196,7 @@ def _act(db, ws, provider, session, task, stage, files, action, factors, extra):
                     reason = tracking.reserved(db, conflicts)
                 else:
                     task.update(files=combined, **tracking.metadata(db, combined))
-                    tracking.count(task, tracking.RELATIONS & set(evaluated["risk"]["factors"]))
+                    tracking.count(task, evaluated["risk"]["relations"])
             task["mode"] = decision.get("mode", task["mode"])
             task["workflow"] = decision["steps"]
             if escaped and stage == "pre_action":
@@ -2161,7 +2163,7 @@ def _told(db, ws, task, message):
     # sensitive code, is in the response that they answer, whatever was shown before. So is what is decided: it may wait for days, while they
     # talk of other things that could be decided too.
     again_ = what in ("action", "risk", "decision") or bool(task["approval"].get("authorizes") or task["approval"].get("also"))
-    if left := [] if not again_ and task.get("_proposed") == approvals.proposal(task) else message.lacks(approvals.must_show(task)):
+    if left := [] if not again_ and task.get("_proposed") == approvals.proposal(task) else approvals.lacks(task, message):
         # All that they have to read, and not only what was left: who is told one line shows that one alone, and they go together.
         return {"asked": False, "fix": _send_back(task, ["show", about], len(left)), "unshown": True,
                 "text": words.say("They were not shown all of this, so a yes would not count. Show these lines together, in one response and word for word:", task["chat"])

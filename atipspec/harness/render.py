@@ -311,7 +311,7 @@ def receipt(record):
         c["name"] in ("look", "review", "security review") and str(c.get("detail")).startswith(said) for c in checks)]
     if unseen := record.get("never_looked"):
         extra.append(_join("Changed again, and nobody ever checked it  ", unseen, 180) + ": a person accepted it as it was. Tell them")
-    extra += [*specs, *(execution.get("consumers") or [])]
+    extra += [*specs, *(f"Alters      {_short(c['alters'], 260)}" for c in checks if c.get("alters")), *(execution.get("consumers") or [])]
     extra += [_short(f"Deleted     {c['detail'].removeprefix(GIT_KEEPS).replace('file:root:', '')}. Tell them: Git keeps it", 260) for c in checks
               if c["name"] == "deletion" and str(c["detail"]).startswith(GIT_KEEPS)]
     left = [str(c["detail"]).split(" ")[0] for c in checks if c["name"] == "criterion" and c["status"] == "SKIPPED"]

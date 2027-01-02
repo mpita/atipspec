@@ -325,7 +325,7 @@ Begin registra una línea base de edición acotada. Finish comprueba el delta in
 alcance, las dependencias, los contratos, la solidez de cada test, la vigencia de los informes y
 la política actual. Desde MODERATE, el código o las dependencias que cambian exigen un informe JUnit
 posterior al último cambio, y también los criterios nombrados: consulta [cuándo hace falta una
-prueba](../quality/tests.md#needed). Con riesgo, primero va el informe y después decide la persona, una vez. Sin informe, solo una
+prueba](../quality/tests.md#needed) y [qué altera un cambio](#what-a-change-alters). Con riesgo, primero va el informe y después decide la persona, una vez. Sin informe, solo una
 persona puede aceptar que termine, con [`approve --no-tests`](#atipspec-approve). Una orden de efecto incierto cuenta cuando termina: si cambió archivos que
 ejecuta un programa, el cambio es MODERATE mientras sigan cambiados; si no cambió nada, o solo
 texto, no añade nada. Un informe con pruebas fallidas mantiene abierta la tarea hasta que lo
@@ -582,6 +582,39 @@ No se siguen: otros nombres que solo dan los ajustes de una herramienta de const
 `PYTHONPATH`, `require.resolve`, ni una ruta relativa que sale de su repositorio. Cuando otro archivo
 acaba como la ruta escrita, se da como uno de los que podría ser. Después de borrar un archivo, también se da así para quien
 importa algo con su nombre que nadie pide. El `#` con que empieza un alias se guarda como `%23`.
+
+#### Qué altera un cambio { #what-a-change-alters }
+
+Cuántos archivos usan otro no sube el riesgo: solo ordena y explica. Cada archivo que un trabajo cambió se compara con
+lo que daba cuando el trabajo empezó, y se pide una prueba cuando algo que otro archivo ya usaba no es lo que era.
+`finish` lo dice en una línea, y también la pregunta de terminar sin pruebas, en tu idioma:
+
+```text
+Alters      current (app/company.py), used by 21 files: app/bills.py, app/orders.py and 19 more
+```
+
+| Pide una prueba | No pide nada |
+|---|---|
+| Una función, una clase o un valor que otro archivo toma, o lo que usa dentro de su archivo | Un comentario, lo que documenta el código, cómo está escrito y el aspecto de una página (`class`, `className`, `style`, un bloque `<style>`) |
+| Lo que hace un archivo al cargarse, para todos los que lo cargan. También lo que registra en otro sitio, y una importación que el archivo no usa | Algo nuevo que nadie usa todavía: una función, un valor, una clase, o un método de una clase que no extiende otra ni lleva decoradores. Salvo que se registre en algún sitio |
+| Lo que ya no está o tiene otro nombre, también si el trabajo cambió, movió o borró a quien lo usaba | Lo que ningún otro archivo usa |
+| Un archivo que se borró y que otros siguen nombrando | Un tipo de TypeScript, y los tipos de lo que una función recibe y devuelve: no existen cuando el programa se ejecuta |
+| Lo que usa una prueba | Aquello de lo que solo están hechas las pruebas (`conftest.py`, lo que hay en `tests/`, `__tests__/` o `e2e/`), mientras no compruebe menos que antes |
+| Las palabras de una página: un título, el texto de un botón | |
+
+En la duda cuenta como cambiado el archivo entero, y se pide una prueba si alguien lo usa: cuando no se puede leer o pasa de
+1 MB, cuando lo que dice una página parece un comentario (`image/*`), cuando ni un commit ni el trabajo tienen lo que había,
+cuando un módulo se entrega a otra cosa como un valor, y cuando solo se sabe al ejecutarlo qué archivo se importa, o cuál de
+sus nombres. Si nada tiene lo que había, la línea lo dice: `it cannot be told what changed in …`.
+
+Python se lee con su propia gramática, y los tipos que declara cuentan, porque hay programas que los leen. JavaScript y
+TypeScript, por sus palabras y sus llaves, y lo que ahí no se entiende es de todo el archivo. Una página de Vue, Svelte o Astro
+es una sola cosa, sin sus comentarios ni su aspecto. Un cambio de más de 20 archivos necesita sus pruebas, cambie lo que cambie.
+
+Lo que ninguna importación enseña no se ve: el código en cualquier otro lenguaje, una página o una ruta que un framework encuentra por
+su carpeta, una orden a la que se llama por su nombre y una llamada por la red. Tampoco se ve que un archivo dé sus valores en otro
+orden, ni lo que documenta una función cuando una herramienta lo enseña, como hace `--help`. El código que únicamente usa código
+nuevo no se pide por sí solo.
 
 ### `atipspec graph`
 

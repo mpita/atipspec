@@ -18,6 +18,7 @@ from .workspace import RANKS, Workspace, local, require, strings
 
 # What a person or a client can name, and what a command can change and still be verified.
 DECLARED, OBSERVED = 100, 5000
+MANY = 20  # files: a change of more needs its tests, whatever they are
 ACTIONS = ("inspect", "edit", "integrate", "migrate", "deploy", "delete", "export")
 FACTORS = {
     "ambiguous": "MODERATE",
@@ -191,6 +192,22 @@ def _contents(db, roots, start, files, graded, *, final, future=None):
     return factors, because, review, {ref: content[ref] for ref in {*sensitive, *(graded if final else ())}}
 
 
+def _reached(db, ws, roots, start, files, factors, final):
+    """What the change alters of what others used, see reach.py. While the work goes on, one is enough to know that it needs its tests, and
+    none is looked for when something else says it."""
+    from .reach import any_reached, reached
+
+    def read(ref):
+        try:
+            return local(roots[ref.split(":", 2)[1]], name_of(ref)).read_bytes()
+        except (KeyError, OSError, AtipSpecError):
+            return None
+
+    if final:
+        return reached(db, ws, start, files, read)
+    return not any(RANKS.index(FACTORS[factor]) >= RANKS.index("MODERATE") for factor in factors) and any_reached(db, ws, start, files, read)
+
+
 # To change who gets in is only known by what is written.
 ACCESS = {"authentication", "authorization", "security"}
 
@@ -211,7 +228,7 @@ def guarded(db, ws, files, start=None, future=None):
         if re.search(r":\.atipspec/(?:specs|drafts|tmp)/", ref) or is_page(ws, ref):
             continue  # a page is accepted by itself
         try:
-            risk = assessment(db, ws, {"goal": "edit", "action": "edit", "files": [ref], "factors": []}, start, future=future)
+            risk = assessment(db, ws, {"goal": "edit", "action": "edit", "files": [ref], "factors": []}, start, future=future or {})
         except AtipSpecError:
             continue  # it cannot be judged as an edit of this project, and it is refused as such
         if its := [layer["rule"] for layer in risk["layers"] if layer["rule"]["level"] in ("CRITICAL", "FORBIDDEN")]:
@@ -292,7 +309,8 @@ def governs(ref):
 
 def assessment(db, ws: Workspace, task: dict, start=None, *, final=False, future=None):
     """``start`` is the execution record of the work: what its files held before it. Until a file is
-    written its new content is unknown, unless ``future`` says it; ``final`` says that nothing else will be written."""
+    written its new content is unknown, unless ``future`` says it; ``final`` says that nothing else will be written. That other files use
+    these ones, or how many they are, is told and raises nothing: a change that alters what they used does, see reach.py."""
     require(
         set(task) <= {"goal", "action", "files", "factors"}
         and task.get("action") in ACTIONS
@@ -361,11 +379,10 @@ def assessment(db, ws: Workspace, task: dict, start=None, *, final=False, future
     factors |= added
     repos = set(paths)
     coverage = get(db, "coverage") or {}
-    # A repository's declared dependencies matter only when the change touches what crosses it:
-    # several repositories, a contract, or code other files rely on.
-    if len(repos) > 1 or affected or contracts:
+    # A repository's declared dependencies matter only when the change touches what crosses it: several repositories or a contract.
+    if len(repos) > 1 or contracts:
         factors.add("dependencies")
-    if len(files) > 20 or len(affected) > 100:
+    if len(files) > MANY:
         factors.add("broad")
     if (
         (not files and action != "inspect")
@@ -376,6 +393,10 @@ def assessment(db, ws: Workspace, task: dict, start=None, *, final=False, future
         factors.add("uncertain")
     if action in OF_ACTION:
         factors.add(OF_ACTION[action])
+    relations = sorted(factors & {"dependencies", "architecture"})
+    reached = _reached(db, ws, roots, start, files, factors, final) if start is not None and future is None else {}
+    if reached:
+        factors.add("dependencies")
     levels = ["LOW", *(FACTORS[f] for f in factors)]
     if action == "integrate":
         levels.append("HIGH")
@@ -385,7 +406,9 @@ def assessment(db, ws: Workspace, task: dict, start=None, *, final=False, future
         levels.append("HIGH")
     lost = [f"{ref.split(':', 2)[2]}: {why}" for ref, why in unread(db).items() if why.endswith(UNKNOWN)]
     levels += ["CRITICAL"] * bool(lost)
-    rules = list(applicable_rules(db, ws, paths, action, factors))
+    # A rule of the project is about what it says: a file that others use, whatever is changed in it.
+    ruled = factors | ({"dependencies"} if affected else set()) | ({"broad"} if len(affected) > 100 else set())
+    rules = list(applicable_rules(db, ws, paths, action, ruled))
     matches = [layer["rule"] for layer in rules]
     plain = max(levels, key=RANKS.index)  # without what the rules of the project add
     levels.extend(rule["level"] for rule in matches)
@@ -421,6 +444,8 @@ def assessment(db, ws: Workspace, task: dict, start=None, *, final=False, future
         "matched": matches,
         "subject": subject,
         "affected": sorted(affected),
+        "reached": reached if final else {},  # before the end only whether there is any is looked for
+        "relations": relations,
         "repositories": sorted(repos),
         "action": action,
     }

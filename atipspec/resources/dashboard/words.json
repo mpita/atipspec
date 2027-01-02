@@ -224,6 +224,8 @@
 "Open: ": {"es": "Pendiente: ", "pt": "Pendente: "},
 "Tests: ": {"es": "Pruebas: ", "pt": "Testes: "},
 "Impact: ": {"es": "Afecta a: ", "pt": "Afeta: "},
+"Changes what others use: ": {"es": "Cambia lo que otros usan: ", "pt": "Muda o que outros usam: "},
+"May change what others use: ": {"es": "Puede cambiar lo que otros usan: ", "pt": "Pode mudar o que outros usam: "},
 "It reaches: ": {"es": "Alcanza a: ", "pt": "Alcança: "},
 "Situation: ": {"es": "Situación: ", "pt": "Situação: "},
 "Options: ": {"es": "Opciones: ", "pt": "Opções: "},

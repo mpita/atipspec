@@ -70,7 +70,7 @@ def started(ws, task, db=None, now=None):
     before = {**start["before"], **{path: was["sha"] for path, was in (task.get("_before") or {}).items()}}
     if "links" not in start:  # of an earlier version, that did not look at these files: they are no change of that work
         before = {**{p: sha for p, sha in (now or db and footprint(db) or {}).items() if p.endswith(SEEN) and p not in task["files"]}, **before}
-    start = {**start, "before": {path: sha for path, sha in before.items() if sha is not None}}
+    start = {**start, "before": {path: sha for path, sha in before.items() if sha is not None}, "names": {**(start.get("names") or {}), **(task.get("_names") or {})}}
     return compared(ws, db, [(start, task)])[0] if db is not None else start
 
 

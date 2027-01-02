@@ -348,8 +348,8 @@ def _forget(db):
             raise Busy("Another installation of AtipSpec is reading this project, try again.")  # each would undo what the other reads
     if get(db, "fts"):
         db.execute("DELETE FROM search")
-    db.execute("DROP TABLE IF EXISTS imports")  # what each file says that it imports, a line for each, and what each line means
-    db.execute("CREATE TABLE imports(owner TEXT PRIMARY KEY, specs TEXT, means TEXT) WITHOUT ROWID")
+    db.execute("DROP TABLE IF EXISTS imports")  # what each file says that it imports, a line for each, what each line means and what it takes of it
+    db.execute("CREATE TABLE imports(owner TEXT PRIMARY KEY, specs TEXT, means TEXT, takes TEXT) WITHOUT ROWID")
     db.execute("CREATE TABLE IF NOT EXISTS names(owner TEXT PRIMARY KEY, taken TEXT, given TEXT)")
     db.execute("CREATE TABLE IF NOT EXISTS words(owner TEXT PRIMARY KEY, said TEXT)")
     for table in ("nodes", "edges", "files", "cache", "names", "words"):

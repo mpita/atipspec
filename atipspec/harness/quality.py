@@ -49,7 +49,7 @@ def _literal(node):
         return None
 
 
-def _python(text):
+def _python(text, every=False):
     try:
         tree = ast.parse(text)
     except (SyntaxError, ValueError, MemoryError, RecursionError):
@@ -60,7 +60,7 @@ def _python(text):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             skips += sum(bool(re.search(r"\b(skip|skipIf|skipUnless|xfail|expectedFailure)\b", ast.unparse(decorator)))
                          for decorator in node.decorator_list)
-            if not node.name.startswith("test"):
+            if not every and not node.name.startswith("test"):
                 continue
             strong = weak = trivial = 0
             expected = []
@@ -104,17 +104,29 @@ def _javascript(text):
     tests = {}
     blocks = list(JS_TEST.finditer(text))
     for i, match in enumerate(blocks):
-        body = text[match.end() : blocks[i + 1].start() if i + 1 < len(blocks) else len(text)]
-        strong = len(re.findall(r"\.(?:toBe|toEqual|toStrictEqual|toThrow|toContain|toMatch|toHaveLength|toBeCloseTo)\(", body))
-        weak = len(re.findall(r"\.(?:toBeTruthy|toBeFalsy|toBeDefined|toBeUndefined|toBeNull)\(", body))
-        trivial = len(re.findall(r"expect\(\s*(?:true|1)\s*\)\.(?:toBe\(\s*(?:true|1)\s*\)|toBeTruthy\(\))", body))
-        expected = sorted(re.findall(r"\.(?:toBe|toEqual|toStrictEqual)\(\s*([^()]{1,80})\)", body))
-        tests[match.group(3)] = {"strong": strong - trivial, "weak": weak, "trivial": trivial, "expected": expected, "times": tests.get(match.group(3), {}).get("times", 0) + 1}
+        its = _expects(text[match.end() : blocks[i + 1].start() if i + 1 < len(blocks) else len(text)])
+        tests[match.group(3)] = {**its, "times": tests.get(match.group(3), {}).get("times", 0) + 1}
     return {
         "tests": tests,
         "skips": len(re.findall(r"\b(?:it|test|describe)\.(?:skip|todo)\b|\bx(?:it|describe|test)\s*\(", text)),
         "focus": len(re.findall(r"\b(?:it|test|describe)\.only\b|\bf(?:it|describe)\s*\(", text)),
     }
+
+
+def _expects(body):
+    """What a piece of a script checks."""
+    strong = len(re.findall(r"\.(?:toBe|toEqual|toStrictEqual|toThrow|toContain|toMatch|toHaveLength|toBeCloseTo)\(", body))
+    weak = len(re.findall(r"\.(?:toBeTruthy|toBeFalsy|toBeDefined|toBeUndefined|toBeNull)\(", body))
+    trivial = len(re.findall(r"expect\(\s*(?:true|1)\s*\)\.(?:toBe\(\s*(?:true|1)\s*\)|toBeTruthy\(\))", body))
+    expected = sorted(re.findall(r"\.(?:toBe|toEqual|toStrictEqual)\(\s*([^()]{1,80})\)", body))
+    return {"strong": strong - trivial, "weak": weak, "trivial": trivial, "expected": expected}
+
+
+def asserted(name, raw):
+    """How much each function that tests share checks: {its name: [what it compares with a value, all that it checks]}."""
+    text = (raw or b"").decode("utf-8", "replace")
+    found = (_python(text, every=True) or {"tests": {}})["tests"] if name.endswith(".py") else {"": _expects(text)}
+    return {its: [what["strong"], what["strong"] + what["weak"]] for its, what in found.items()}
 
 
 # What each check rests on, so nobody reads more into a result than it gives (shown with every check).
@@ -141,6 +153,19 @@ def committed_shapes(ws, asked):
     for repo, its in places.items():
         held = _held(ws, repo, its.values())
         found.update({key: _shape(place, held[place].decode("utf-8", "replace")) for key, place in its.items() if place in held and len(held[place]) <= 1_000_000})
+    return found
+
+
+def committed(ws, start, files):
+    """What these files held when the work started, of those that a commit has as they were: {file: content}. In Windows, Git leaves
+    a text with other ends of line than the ones that it keeps."""
+    found = {}
+    for repo in {ref.split(":", 2)[1] for ref in files}:
+        for commit in dict.fromkeys((str(commit_of(start.get("revisions"), repo) or "HEAD"), "HEAD")):
+            places = {f"{commit}:./{ref.split(':', 2)[2]}": ref for ref in files if ref.split(":", 2)[1] == repo and ref not in found}
+            for place, raw in _held(ws, repo, places).items() if places else ():
+                if start["before"][places[place]] in (digest(raw), digest(raw.replace(b"\n", b"\r\n"))):
+                    found[places[place]] = raw
     return found
 
 
@@ -675,6 +700,7 @@ def checks(db, ws, start, task, after, risk, changed, unexpected, reports, *, un
     else:
         add("risk", "PASSED", risk["level"])
     from .policy import forbids_untested, needs_tests
+    from .reach import told
     from .tracking import unsure
 
     required = bool(needs_tests(risk, changed, after) or needs_tests({"level": "MODERATE", "factors": ()}, unsure(task, changed), after) or task["criteria"] or weakened or removals
@@ -691,6 +717,8 @@ def checks(db, ws, start, task, after, risk, changed, unexpected, reports, *, un
             + (f". Seen failing after the last change: {', '.join(failing[:5])}" if failing else "")
             + (f". They already ran after the last change: give {', '.join(given[:3])}" if given else ""),
             True, untested=not (forbidden or given or failing))
+        if why := told(risk.get("reached") or {}):
+            outcomes[-1]["alters"] = why
     elif not reports:
         add("behavioral tests", "SKIPPED", "No JUnit results supplied")
     for failed in task.get("failed_reports") or []:

@@ -109,7 +109,7 @@ The level says when a person decides:
 | `CRITICAL` | [before it is written](../decide/approve.md#before). At the end too, when something is left for them to decide |
 | `FORBIDDEN` | never: no client writes it |
 
-`factor` is what a change is about, wherever it is: `authentication`, `authorization`, `security`, `migration`, `infrastructure`, `dependencies` or `architecture`. A rule only raises what is asked; it lowers nothing.
+`factor` is what a change is about, wherever it is: `authentication`, `authorization`, `security`, `migration`, `infrastructure`, `dependencies` or `architecture`. `dependencies` is a manifest, and also a file that others use, [whatever is changed in it](cli.md#what-a-change-alters). A rule only raises what is asked; it lowers nothing.
 
 `evidence_days` says how long the pictures and reports of [what no test proves](../quality/tests.md#kept) are kept: 90 by default. A person can only ask for fewer, in `.atipspec/local.json`: `{"preferences": {"evidence_days": 30}}`.
 

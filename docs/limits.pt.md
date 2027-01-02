@@ -86,6 +86,8 @@ Quem usa um arquivo vem do que os outros importam, em Python, JavaScript e TypeS
 
 Um arquivo é lido de novo quando mudam o seu tamanho ou as suas datas. No Windows não se vê um programa que escreve outro texto do mesmo comprimento e volta a pôr a data anterior.
 
+Um teste é pedido quando uma mudança altera algo que outro arquivo já usava. Um comentário ou algo novo que ninguém usa ainda não o pedem, e o código que nenhum outro arquivo importa também não, mesmo que um framework o encontre pela pasta ou alguém o chame pelo nome. [O que uma mudança altera](reference/cli.md#what-a-change-alters) diz o que é visto e o que não é. Que um teste passe não diz que ele verifica o que mudou.
+
 ## Entre clones e máquinas
 
 Uma funcionalidade deixada pela metade aqui e terminada por outra pessoa no clone dela pode ainda parecer pela metade aqui. A coordenação é por máquina; a equipe compartilha pelo Git. Um commit é de um colega quando está em uma branch de um remoto do Git e não foi feito aqui. O seu próprio pull request, integrado lá com squash ou rebase, volta como um dos deles. Os que chegam de outro jeito (`git cherry-pick`, `git merge --squash`, um pull de uma pasta ou de um endereço solto, `gh pr checkout`) contam como seus, e ele pergunta. Também pergunta quando um merge junta a sua alteração e a deles no mesmo teste ou verificação. Esse histórico é local: um script ou um processo em segundo plano que o falsifique pode fazer um teste enfraquecido parecer a alteração de um colega, ou pular o acordo de uma especificação. A integração em branches protegidas depende das regras do repositório.

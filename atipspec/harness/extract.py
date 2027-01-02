@@ -15,6 +15,7 @@ from . import openapi
 from .graph import CODE, TEXT, Graph
 from .modules import OUTSIDE
 from .reader import SCRIPT
+from .takes import of_python, of_script
 from .memory import validate
 from .workspace import Workspace, decode, require
 
@@ -73,21 +74,25 @@ def python(graph: Graph, owner: str, path: Path, text: str, revision: str):
         return None if target.startswith(OUTSIDE) else target
 
     imports = _own(meant, tree)
-    found, shared, given = {}, set(), []
+    found, shared, written, given = {}, set(), [], []
     # An import anywhere uses a file.
     for node in ast.walk(tree):
         if isinstance(node, (ast.Global, ast.Nonlocal)):
             shared.update(node.names)  # rebound from another scope
         specs = ()
         if isinstance(node, (ast.Import, ast.ImportFrom)):
-            specs = [spec for _, spec in _written(node)]
-            given += [(name, spec, spec.partition("#")[2] or "*") for name, spec in _written(node) if "#" in spec]
+            written += (its := _written(node))
+            specs = [spec for _, spec in its]
+            given += [(name, spec, spec.partition("#")[2] or "*") for name, spec in its if "#" in spec]
         elif isinstance(node, ast.Call) and node.args and getattr(node.func, "attr", getattr(node.func, "id", "")) in ("import_module", "__import__"):
             specs = [_running(node)]
+            written += [("", spec) for spec in specs]
         for spec in specs:
             graph.imports(owner, spec, f"ast:{node.lineno}", revision, 0.8)
     if given:  # a name that a module imports can be imported from it
         graph.names(owner, [], given)
+    for spec, its in of_python(text, tree, written, lambda spec: graph.modules.meant(owner, spec)).items():
+        graph.takes(spec, its)
 
     imports.update(dict.fromkeys(shared))
 
@@ -272,6 +277,8 @@ def script_imports(graph: Graph, owner: str, path: Path, text: str, revision: st
         if spec and "\n" not in spec and (spec[0] == "." or spec.split() == [spec]):  # with a space it is a text of the page
             graph.imports(owner, spec, f"js-pattern:{line}", revision, 0.65)
             specs[start + 1] = spec if called or clause else ""  # `import './a'` takes nothing
+            if not graph.modules.meant(owner, spec)[0].startswith(OUTSIDE):
+                graph.takes(spec, "*" if called else of_script(code, found[0][:found.start("said") - found.start()]))
     taken, given = _names(code, specs)
     if specs or given:
         graph.names(owner, taken, given)

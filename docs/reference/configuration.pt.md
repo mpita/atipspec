@@ -113,7 +113,7 @@ O nível diz quando uma pessoa decide:
 | `CRITICAL` | [antes de escrevê-la](../decide/approve.md#before). Também no final, quando ainda há algo para decidir |
 | `FORBIDDEN` | nunca: nenhum cliente a escreve |
 
-`factor` é do que trata uma mudança, esteja onde estiver: `authentication`, `authorization`, `security`, `migration`, `infrastructure`, `dependencies` ou `architecture`. Uma regra só aumenta o que se pede; não diminui nada.
+`factor` é do que trata uma mudança, esteja onde estiver: `authentication`, `authorization`, `security`, `migration`, `infrastructure`, `dependencies` ou `architecture`. `dependencies` é um manifesto, e também um arquivo que outros usam, [mude nele o que mudar](cli.md#what-a-change-alters). Uma regra só aumenta o que se pede; não diminui nada.
 
 `evidence_days` diz por quanto tempo se guardam as capturas e os relatórios do [que nenhum teste prova](../quality/tests.md#kept): 90 por padrão. Uma pessoa só pode pedir menos, em `.atipspec/local.json`: `{"preferences": {"evidence_days": 30}}`.
 

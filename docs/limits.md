@@ -86,6 +86,8 @@ Who uses a file comes from what the others import, in Python, JavaScript and Typ
 
 A file is read again when its size or its dates change. On Windows, a program that writes another text of the same length and puts the earlier date back is not seen.
 
+A test is asked for when a change alters something that another file already used. A comment or something new that nobody uses yet asks for none, and neither does code that no other file imports, although a framework finds it by its folder or somebody calls it by its name. [What a change alters](reference/cli.md#what-a-change-alters) says what is seen and what is not. That a test passed does not say that it checks what changed.
+
 ## Across clones and machines
 
 A feature left half done here and finished by someone in their clone may still look half done here. Coordination is per machine; teams share through Git. A commit is a teammate's when a branch of a Git remote has it and it was not made here. Your own pull request, integrated there by squash or rebase, comes back as one of theirs. Commits that arrive another way (`git cherry-pick`, `git merge --squash`, a pull from a folder or a bare address, `gh pr checkout`) count as yours, and it asks. It also asks when a merge joins your change and theirs in the same test or check. That history is local: a script or a background process that forges it can make a weakened test look like a teammate's change, or skip the agreement of a specification. Integration into protected branches is up to your repository rules.

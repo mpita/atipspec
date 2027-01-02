@@ -75,7 +75,7 @@ class Graph:
         self.fts = get(db, "fts")
         self.repeated = []  # what a file defines more than once: the first one stays
         self.modules = Modules()  # which file an import names
-        self.held, self.said = None, {}  # the links of the file that is being read, and what it imports: they are put in together
+        self.held, self.said, self.taken = None, {}, {}  # the links of the file that is being read, what it imports and what it takes of it: they are put in together
 
     def remove(self, owner):
         if self.fts:
@@ -100,14 +100,15 @@ class Graph:
 
     @contextmanager
     def reading(self, owner):
-        self.held, self.said = [], {}
+        self.held, self.said, self.taken = [], {}, {}
         try:
             yield
         finally:
             held, self.held = self.held, None
             self.db.executemany(EDGE, held)
             if self.said:
-                self.db.execute("INSERT INTO imports VALUES(?,?,?)", (owner, "".join(f"{spec}\n" for spec in self.said), "".join(f"{means}\n" for means in self.said.values())))
+                takes = (" ".join(sorted(self.taken.get(spec, ()))) for spec in self.said)
+                self.db.execute("INSERT INTO imports VALUES(?,?,?,?)", (owner, *("".join(f"{one}\n" for one in its) for its in (self.said, self.said.values(), takes))))
 
     def imports(self, owner, spec, origin, revision, confidence):
         """Link a file to what it imports. What it says is stored too: a file that comes or goes can change what it means."""
@@ -115,6 +116,10 @@ class Graph:
         for file, relation, sure in ((target.partition("#")[0], "imports", confidence), *((file, "could-import", 0) for file in could)):
             if file != owner:
                 self.edge(owner, owner, file, relation, origin, revision, sure)
+
+    def takes(self, spec, marks):
+        """What the file that is being read takes of what it imports: see takes.py."""
+        self.taken.setdefault(spec, set()).update(marks)
 
     def node(self, owner, key, kind, title, *, body="", state="observed", scope="", payload=None):
         cursor = self.db.execute(
