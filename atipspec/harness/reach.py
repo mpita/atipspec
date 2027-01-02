@@ -16,7 +16,7 @@ from functools import cache
 from ..errors import AtipSpecError
 from ..trust import digest, read_regular
 from .gives import AS_READ, CODE, GIVES, LOADS, PAGES, STAR, TYPE, reading
-from .modules import Modules, gone
+from .modules import Modules, gone, unsure
 from .policy import MANY, name_of, unproven
 from .quality import TEST_PATH, committed
 from .store import get
@@ -166,10 +166,12 @@ def _given(ws, start, ref, held=None):
 
 def _imports(db, owners, of=""):
     """(who, what its import says, what it means, the files that it could mean) of these files, as the index has it. ``of``: only of that one."""
-    for who, spec, means in db.execute("SELECT owner,spec,target FROM imports WHERE owner IN (SELECT value FROM json_each(?)) AND instr(target,?)",
-                                       (json.dumps(owners), json.dumps(of)[1:-1])):
-        target, *could = json.loads(means)
-        yield who, spec, target, could
+    for who, specs, means in db.execute("SELECT owner,specs,means FROM imports WHERE owner IN (SELECT value FROM json_each(?)) AND instr(means,?)",
+                                        (json.dumps(owners), of)):
+        for spec, meant in zip(specs.split("\n"), means.split("\n")):
+            if spec and of in meant:
+                target, *could = meant.split("\t")
+                yield who, spec, target, could
 
 
 class _Work:
@@ -189,7 +191,8 @@ class _Work:
 
     def using(self, ref):
         """Who imports a file, or could. That a test uses what only tests are made of says nothing."""
-        rows = self.db.execute("SELECT owner FROM edges WHERE target IN (?,?) AND type IN ('imports','could-import') AND owner!=?", (ref, gone(ref), ref))
+        targets = [ref, gone(ref), *(() if ref in self.there else unsure(self.db, ref))]
+        rows = self.db.execute("SELECT owner FROM edges WHERE target IN (SELECT value FROM json_each(?)) AND type IN ('imports','could-import') AND owner!=?", (json.dumps(targets), ref))
         return {who for who, in rows if ref not in self.there or not self.between_tests(who, ref)}
 
     def as_they_were(self, refs):
