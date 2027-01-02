@@ -2,7 +2,7 @@
 
 Talk to your coding assistant; AtipSpec records what you agreed, asks before risky actions and checks the tests.
 
-**Current version: 1.0.0.** See the [release history](CHANGELOG.md).
+**Current version: 1.0.1.** See the [release history](CHANGELOG.md).
 
 It runs beside Claude Code and Codex, on your machine. It calls no model and needs no API key.
 Python 3.11+ and Git, no third-party runtime dependencies, MIT licensed.
@@ -14,7 +14,7 @@ Python 3.11+ and Git, no third-party runtime dependencies, MIT licensed.
 Daily work needs Claude Code 2.1.295+ or Codex 0.173.0+ on Linux or macOS.
 
 ```sh
-uv tool install atipspec==1.0.0
+uv tool install atipspec==1.0.1
 ```
 
 It is on [PyPI](https://pypi.org/project/atipspec/). From 0.3.1, see [how to update](docs/getting-started/installation.md#update).

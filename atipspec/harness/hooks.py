@@ -600,38 +600,66 @@ SCRIPT = re.compile(r"\s*(?:(?:(?:ba|da|z)?sh|python3?|node|ruby|perl) +|(?=\S*/
 
 
 # A line that commits, or that ends what Git left half way.
-COMMITS = re.compile(r"""\bgit((?:\s+(?:-[cC]\s+(?:'[^']*'|"[^"]*"|[^\s'"])+|--?[a-z][\w-]*(?:=\S+)?))*)\s+(?:commit(?![-\w])|(?:merge|rebase|cherry-pick|revert|am)\s[^\n;&|]*--(?:cont\w*|resolved)\b)""")
+COMMITS = re.compile(r"""\bgit((?:\s+(?:(?:-[cC]|--git-dir|--work-tree)\s+(?!-)(?:'[^']*'|"[^"]*"|\\.|\$\([^()]*\)|[^\s'"\\])+|--?[a-zA-Z][\w-]*(?:=(?:"[^"]*"|'[^']*'|[^\s'"])+)?))*)\s+(?:commit(?![-\w])|(?:merge|rebase|cherry-pick|revert|am)\s[^\n;&|]*--(?:cont\w*|resolved)\b)""")
 FOLDER = r"""(?:'([^']*)'|"([^"$`]*)"|([^\s'"$`;&|()]+))"""
 ONLY_THERE = re.compile(rf"\s*cd\s+{FOLDER}(?:\s+2>\S+)?\s*(?:&&|;|\n)(?!.*\b(?:cd|pushd|popd)\b)(?!.*\s-C\b)", re.DOTALL)
 
 
 HERE = re.compile(r"\$(?:PWD\b|\{PWD\}|\(pwd\))")  # wherever the line is by then
-GOES = re.compile(rf"(?:^|&&|;|\n)\s*cd\s+{FOLDER}(?=(?:\s+2>\S+)?\s*(?:&&|;|\n|$))")
+GOES = re.compile(rf"\s*cd\s+{FOLDER}(?:\s+2>\S+)?\s*")
+WELL = re.compile(r"\s*(?:echo|true|:|export|set)\b[^<>]*")  # it always ends well
+# What only the shell knows, or a way to go to a folder that is not read here.
+HIDES = re.compile(r"""(?:\bcd|\bpushd|\s-C)\s+(?:-|["']?[^\s;&|]*[$`{\\])|\bxargs\b|\s-exec|\bGIT_(?:DIR|WORK_TREE)=|\s--(?:git-dir|work-tree)\b|\bchdir\b""")
+
+
+def _bare(line):
+    """The line without the text of its documents. What follows `<<EOF` in its own line is still a part of it."""
+    line, found = line.replace("\\\n", " "), True
+    while found:
+        line, found = writes.DOCUMENT.subn(lambda text: re.sub(r"<<-?\s*(['\"]?)\w+\1", " ", text[0].partition("\n")[0], count=1), line)
+    return line
 
 
 def _walked(cwd, line):
-    """Where each commit of this line is made when it only goes from one folder to another, or None when that cannot be told for sure."""
-    # What is between quotes says nothing of it, unless it could be taken for a part of the line.
-    bare = re.sub(r"\d?>&\d", " ", re.sub(r"'[^']*'|\"[^\"]*\"", lambda text: "$" if re.search(r"[;&\n$`]|\bcd\b", text[0]) else " ", line))
-    goes = list(GOES.finditer(line))
-    if re.search(r"[(){}$`|]|(?<!&)&(?!&)|\b(?:if|for|while|until|case|pushd|popd|eval)\b", bare) or len(goes) != len(re.findall(r"\bcd\b", line)):
+    """Where each commit of this line may be made when it only goes from one folder to another, or None when that cannot be told for
+    sure. What follows `&&` runs only if what goes before it ends well, and nobody knows that yet: from then on it may be in either."""
+    def blank(text):  # of the same length. What is between quotes or in a comment says nothing, unless it could be taken for a part of the line
+        return ("$" if text[0][0] in "'\"#" and re.search(r"[;&\n$`]|\bcd\b", text[0]) else " ").ljust(len(text[0]))
+
+    bare = re.sub(r"'[^']*'|\"[^\"]*\"|(?<!\S)#[^\n]*|\d?>&\d", blank, line)
+    joints = [("", 0, 0), *((joint[0].strip(), *joint.span()) for joint in re.finditer(r"&&\s*|;|\n", bare)), ("", len(line), len(line))]
+    parts = [(joint, line[start:end]) for (joint, _, start), (_, end, _) in itertools.pairwise(joints)]
+    if (re.search(r"[(){}$`|]|(?<!&)&(?!&)|\b(?:if|for|while|until|case|pushd|popd|eval)\b", bare)
+            or sum(bool(GOES.fullmatch(part)) for _, part in parts) != len(re.findall(r"\bcd\b", line))):
         return None
-    at, found = Path(cwd), []
-    for step in sorted([*goes, *COMMITS.finditer(line)], key=lambda step: step.start()):
-        if step.re is COMMITS:
-            found.append(at.joinpath(*(os.path.expanduser(next(filter(None, name), "")) for name in re.findall(rf"-C\s+{FOLDER}", step[1]))))
-        elif not (at := at / os.path.expanduser(next(filter(None, step.groups()), ""))).is_dir():
-            return None
+    at, found = {(Path(cwd), True)}, []  # each folder where it may be, and whether what it did last ended well
+    for joint, part in parts[:1 + max((n for n, (_, part) in enumerate(parts) if COMMITS.search(part)), default=-1)]:
+        runs = {place for place, well in at if well or joint != "&&"}
+        at = {(place, well) for place, well in at if joint == "&&" and not well}
+        if go := GOES.fullmatch(part):
+            to = {place: place / os.path.expanduser(next(filter(None, go.groups()), "")) for place in runs}
+            there = {place for place, way in to.items() if way.is_dir()}
+            if not there or any(Path(os.path.normpath(way)).is_dir() != (place in there) for place, way in to.items()):
+                return None
+            # Where that folder is not there, the line stays.
+            at |= {(Path(os.path.normpath(to[place])), True) for place in there} | {(place, False) for place in runs - there}
+            continue
+        for commit in COMMITS.finditer(part):
+            names = [os.path.expanduser(next(filter(None, name), "")) for name in re.findall(rf"-C\s+{FOLDER}", commit[1])]
+            found += [place.joinpath(*names) for place in runs]
+        at |= {(place, well) for place in runs for well in ((True,) if WELL.fullmatch(part) else (True, False))}
     return found
 
 
-def _commits_in(cwd, line):
+def _commits_in(cwd, line, known=()):
     """The repositories of Git in which this line may commit, or an empty set when it does not. It is the folder that it goes to before
     anything else, the one that each commit names, or where the line is by then. In any other case, where it runs and every folder that it
-    names: in a doubt it waits."""
-    line = HERE.sub(".", writes.DOCUMENT.sub(" ", line.replace("\\\n", " "))).strip()
+    names, or all the ones of the workspace (``known``) when only the shell can tell: in a doubt it waits."""
+    line = HERE.sub(".", _bare(line)).strip()
     if not (commits := list(COMMITS.finditer(line))):
         return set()
+    if known and HIDES.search(line):
+        return {git(folder, "rev-parse", "--show-toplevel").stdout for folder in known}
     if re.fullmatch(r"\([^()]*\)", line):
         line = line[1:-1]
     named = [[next(filter(None, name), "") for name in re.findall(rf"-C\s+{FOLDER}", told[1])] for told in commits]
@@ -643,6 +671,10 @@ def _commits_in(cwd, line):
         folders = walked
     else:
         folders = [".", *(next(filter(None, name), "") for name in re.findall(rf"(?:\bcd|\bpushd|\s-C)\s+{FOLDER}", line))]
+        ways = {Path(cwd)}  # one after another
+        for name in folders[1:]:
+            ways |= {way for place in ways if (way := Path(os.path.normpath(place / os.path.expanduser(name)))).is_dir()}
+        folders += ways
         folders += {os.path.join(*map(os.path.expanduser, pair)) for pair in itertools.permutations(dict.fromkeys(folders), 2)}  # one may be said from another
         if re.search(r"(?:\bcd|\bpushd|\s-C)\s+[\"']?[^\s;&|]*[$`]", line):  # the shell knows which one: any repository that the line names
             words = {word for word in re.split(r"[\s;&|(){}'\"`=,]+", line) if word and "$" not in word}
@@ -655,7 +687,7 @@ def _commits_page(ws, cwd, line):
     """The specification that this line writes and commits at once, or None. Git would have it before a person accepts it, and from
     then on nothing could tell it from what somebody brought: a branch, a merge, a teammate. In two lines, what they had accepted is
     back in its place when it is committed. What resolves a conflict of Git in it is no different."""
-    if "specs" not in line or not COMMITS.search(writes.DOCUMENT.sub(" ", line.replace("\\\n", " "))):
+    if "specs" not in line or not COMMITS.search(_bare(line)):
         return None
     said = writes.said(line)  # where a `cd` leaves it in doubt between two folders, both are there: it is the deepest one
     if re.search(r"(?<!git )\bmv\b", line) and any("specs/" not in name for name in said.trees):  # the draft, or a file of its own, that takes the place of the page
@@ -939,7 +971,7 @@ def _forward(ws, name, event, payload):
             options["says"] = lambda: _says(ws, cwd, line)
             options.setdefault("command", bounded_command(line, LONGEST_COMMAND))
         if line and asked is None and effect.writes:
-            options["commits"] = _commits_in(cwd / str(args.get("workdir") or ""), line)
+            options["commits"] = _commits_in(cwd / str(args.get("workdir") or ""), line, [ws.repository(repo) for repo in ws.repos])
             options.update(mentions=_mentioned(ws, cwd, line), rewrites=bool(WRITING.search(line)),
                            aside=_aside(ws.root, command_of(_said_scratch(args, _own_scratch(ws, payload), payload.get("scratchpad_dir"), ws.root))))
     elif event == "PostModelRequest":

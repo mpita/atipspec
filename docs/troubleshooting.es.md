@@ -116,7 +116,7 @@ Es un proyecto muy grande, recién clonado o tras una actualización que lee los
 ## Algo es de una versión posterior { #later }
 
 ```text
-AtipSpec: error: .atipspec/workspace.json: The setting future is not known here: it may be of a later AtipSpec than this one (1.0.0). If a teammate uses it, update yours: uv tool install --upgrade atipspec. If not, correct it. Nothing runs until then
+AtipSpec: error: .atipspec/workspace.json: The setting future is not known here: it may be of a later AtipSpec than this one (1.0.1). If a teammate uses it, update yours: uv tool install --upgrade atipspec. If not, correct it. Nothing runs until then
 ```
 
 Actualiza el programa. Ver [compatibilidad](reference/compatibility.md).

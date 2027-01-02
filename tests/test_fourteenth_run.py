@@ -514,8 +514,7 @@ class EachFileThatIsListed(Before):
                 self.setUp()
                 self.says("Genera el cliente", at)
                 for line in READS:
-                    self.assertIsNone(self.do(line, at=at), line)
-                    self.assertIsNotNone(self.do(f"{line}; node --test tests/", lambda: self.fail("tests ran"), at=at), line)
+                    self.assertIsNone(self.do(f"{line}; node --test tests/", at=at), line)
                 self.assertEqual(self.authorized(), [])
 
     @unittest.skipIf(os.name == "nt", "its lines are of a shell")

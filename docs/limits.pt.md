@@ -33,14 +33,12 @@ Uma [regra que pergunta antes](decide/approve.md#before) se baseia no que cada c
 | Um comando que nomeia seus arquivos | Igual | Igual |
 | Código na linha que não os diz | Não é executado. O assistente usa o editor dele | Igual |
 | Um programa que os decide: um gerador, um formatador, `./script` | Pede permissão, para esse comando exato, e outra vez se mudar um programa ou uma configuração que ele possa executar. Um sim o deixa escrever em qualquer arquivo | Igual, na pergunta dele ou no seu terminal |
-| Testes, compilações e servidores com o nome de costume (`npm test`, `pytest`, `npm run build`, `make test`) | Quando executam código do projeto que pode escolher onde escrever, pedem permissão antes de executar a ordem. Isso inclui pré-carregamentos reconhecidos do Node e do Ruby. | Igual |
+| Testes, compilações e servidores com o nome de costume (`npm test`, `pytest`, `npm run build`, `make test`) | São executados. Se algum escreve um arquivo sensível, isso é visto quando termina, e nada mais é escrito até você decidir | Igual |
 | Uma ferramenta que não chega aos hooks, um programa que já estava em execução, ou você | É visto depois, ou no final | Igual |
 
-Se uma regra proíbe escritas e o programa escolhe seus destinos, a operação é bloqueada. Use o editor quando a regra depende do conteúdo e a ordem não mostra o código novo. Um teste não precisa de nova permissão para arquivos sensíveis nomeados individualmente quando todos já foram autorizados.
+Em `usage.context`, `decisions` conta as perguntas feitas e resolvidas, e as ações recusadas. Uma pergunta que é mostrada outra vez é a mesma, e uma resposta pode valer para várias. `mean_ms` é o tempo que levou para perguntar ou recusar, sem contar o início do programa. `measured.cache_reports` conta os relatórios que distinguem entradas com e sem cache. Os tokens de cache já fazem parte da entrada.
 
-Em `usage.context`, `decisions` conta solicitações, resoluções e recusas registradas. Uma resposta pode cobrir várias decisões. `mean_ms` mede o tempo desde a entrada no hook até o pedido ou recusa. `measured.cache_reports` conta os relatórios que distinguem entradas com e sem cache. Os tokens de cache já fazem parte da entrada.
-
-Restaurar um arquivo não é ter perguntado antes, e por isso o AtipSpec não o apresenta assim. Os hooks só podem impedir chamadas que recebem e reconhecem. Processos externos e ferramentas que ocultam seu comportamento podem escrever fora desse controle. Para impedir também essas escritas, restrinja as permissões do processo no sistema operacional.
+Restaurar um arquivo não é ter perguntado antes, e por isso o AtipSpec não o apresenta assim. O que um código abre, em um arquivo que não dizia nada de acessos, é conhecido pelo conteúdo: só o editor o diz antes. Para fechar o resto use o que o sistema impõe: [o sandbox](#sandbox), um contêiner, ou `CODEOWNERS` no seu repositório. Sobre um programa iniciado com `node -r` ou `ruby -r` não se pergunta: o que ele escreve é visto quando termina.
 
 Quando você já autorizou esse código e o trabalho está verificado, não se pede que você o aceite no final: os testes, e as revisões do código e da segurança dele feitas por outros agentes, ocupam o lugar do seu olhar. O AtipSpec sabe sobre qual conteúdo foi cada revisão, e não o quão bem foi lida. Se você quer ver cada mudança assim antes que termine, dê à regra o nível `HIGH`: então ela é aceita no final.
 

@@ -7,7 +7,7 @@
 * ``mcp``: calls made by the model to AtipSpec tools and the size of their answers.
 * ``measured``: provider-reported tokens (Codex ``PostModelRequest``); never estimated.
 * ``decisions``: recorded requests, resolutions and denials, with time from hook entry to a request or denial.
-  Multiple decisions may share a human interaction. Client-native prompts are outside this window.
+  A question that is shown again is the same one. Client-native prompts are outside this window.
 * ``redundant``: requests, queries, retrievals and files read again with nothing changed.
 
 Figures cover the retained event window; they are not billing data.
@@ -45,13 +45,13 @@ def accounting(db):
                       "repeated_indexing": 0},
         "budget_exceeded": 0,
     }
-    elapsed = 0
+    elapsed, asked = 0, set()
     decisions = totals["decisions"]
     counts = {"approval.requested": "requests", "approval.resolved": "resolved", "action.denied": "denials"}
     for row in db.execute(
-        """SELECT topic, metrics FROM events WHERE topic IN
+        """SELECT topic, metrics, task_id FROM events WHERE topic IN
         ('context.retrieved','context.delivered','mcp.called','usage.reported','task.updated','budget.exceeded',
-         'loop.suspected','context.unnecessary','index.repeated','indexed','approval.requested','approval.resolved','action.denied')"""
+         'loop.suspected','context.unnecessary','index.repeated','indexed','approval.requested','approval.resolved','approval.unanswered','action.denied')"""
     ):
         metrics, topic, redundant = metrics_of(row), row["topic"], totals["redundant"]
         if topic in ("context.retrieved", "context.delivered", "mcp.called"):
@@ -68,7 +68,13 @@ def accounting(db):
                 measured["cache_reports"] = measured.get("cache_reports", 0) + 1
                 for field in ("cached_input_tokens", "uncached_input_tokens"):
                     measured[field] = measured.get(field, 0) + metrics[field]
-        elif topic in counts:
+        elif topic in ("approval.resolved", "approval.unanswered"):
+            asked.discard(row["task_id"])
+        elif topic == "approval.requested" and row["task_id"]:
+            if row["task_id"] in asked:
+                continue  # the same question, shown in the chat or asked again: nobody has answered it yet
+            asked.add(row["task_id"])
+        if topic in counts:
             decisions[counts[topic]] += 1
             if isinstance(metrics.get("decision_ms"), (float, int)):
                 elapsed += metrics["decision_ms"]

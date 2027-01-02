@@ -1156,7 +1156,7 @@ class NothingIsAskedInVain(Fifth):
                 self.assertEqual(self.body()["reviews"]["code"]["other"], other)
 
     def test_what_was_written_before_their_yes_is_accepted_at_its_end(self):
-        """An external process changes the guarded file during an ordinary command. They authorize it when the next change asks: that yes
+        """A command that nobody stops writes the file that the rule guards. They authorize it when the next change asks: that yes
         takes it as it is, and was not before it was written."""
         for at in CLIENTS:
             with self.subTest(at[1]):
@@ -1164,7 +1164,7 @@ class NothingIsAskedInVain(Fifth):
                 self.ruled([RULE])
                 self.command("index")
                 self.says("Cambia cómo se atiende, que pase primero quien tiene prioridad", at)
-                self.assertIsNone(self.do("mkdir -p web", lambda: self.write(SENSITIVE, LAST), at=at))
+                self.assertIsNone(self.do("npm run build", lambda: self.write(SENSITIVE, LAST), at=at))
                 asked = self.edit("web/index.html", "<p>hola\n", *at)
                 if at == CLAUDE:
                     rows = [row.removeprefix("- ") for row in asked.split("\n") if row.startswith("- ")]

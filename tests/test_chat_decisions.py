@@ -105,13 +105,13 @@ class Chat(Real):
     def decided(self):
         return [(a["decision"], a["approver"], a["note"]) for a in self.command("approvals")]
 
-    def built(self, at=None, *, authorize_tests=False):
+    def built(self, at=None):
         """The code, its tests, and the review, after the page was accepted."""
         at = at or self.at
         self.assertIsNone(self.script("t", {"tests/test_queue.py": HEAD + ADAPTED + PRIORITY}, at))
-        self.assertFalse(self.run_tests(*at, authorize=authorize_tests))
+        self.assertFalse(self.run_tests(*at))
         self.assertIsNone(self.script("c", {"queue_app.py": LAST}, at))
-        self.assertTrue(self.run_tests(*at, authorize=authorize_tests))
+        self.assertTrue(self.run_tests(*at))
         self.review(*at)
 
 

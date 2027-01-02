@@ -845,7 +845,7 @@ EDITOR = ("In this project some files are authorized before they are changed, an
 def _before(db, ws, task, files, factors, extra):
     """In a project where some changes are authorized before they are made, what this call says that it writes. Returns why it does
     not run, the files that nobody authorized, and the factors of the call. Nobody is asked about a script: the editor says it."""
-    if not (rules := policy.before(db, ws)):
+    if not policy.before(db, ws):
         return None, {}, factors
     start = started(ws, task, db) if task and task.get("execution") else None
     names, code, program, future = list(files), False, None, None
@@ -853,17 +853,14 @@ def _before(db, ws, task, files, factors, extra):
         future = extra["future"]() if callable(extra.get("future")) else {}
     elif callable(extra.get("says")):
         names, code, program, named = extra["says"]()
-        if named and not program:
-            program = named  # a familiar task name does not constrain the program it runs
+        if named and not program and any(writes.DEFINES.search(ref) for ref in [*names, *((task or {}).get("changed") or ())]):
+            program = named  # this work changed what that name runs
     unread = policy.unread_access(db, ws, [f for f in names if f not in (future or {})])
     # What is there already and nobody authorized is asked now, before anything else is written.
     guard = policy.guarded(db, ws, names, start, future)
-    if any("forbidden" in why for why in guard.values()) or (program and any(rule["level"] == "FORBIDDEN" for rule in rules)):
+    if any("forbidden" in why for why in guard.values()):
         return "forbidden", {}, factors
     waits = {**policy.left(task, policy.guarded(db, ws, set((task or {}).get("changed") or ()) - set(names), start), written=True), **policy.left(task, guard)}
-    # A new access check can be introduced even in a file with no previous access profile.
-    if not files and policy.by_access(db, ws) and any(not access.inert(ref) and ":.atipspec/" not in ref for ref in names):
-        code = True
     if not waits and (code or unread and not files):
         return words.say(EDITOR, get(db, SPEAKS, "en")), {}, factors
     if files and (hidden := [f for f in names if f not in (future or {})]) and policy.by_access(db, ws) and (unread or len(names) > 1):
@@ -908,6 +905,7 @@ def _act(db, ws, provider, session, task, stage, files, action, factors, extra):
     if stage == "pre_action" and (action == "edit" or action == "inspect" and extra.get("says") and extra.get("tool") in SHELLS or action == "delete" and files) and "credentials" not in factors:
         refused, waits, factors = _before(db, ws, task, files, factors, extra)
         if refused:
+            emit(db, "action.denied", action=action, reason="forbidden" if refused == "forbidden" else "use-the-editor", files=list(files)[:16])
             return _response(task, reason=refused)
         if "unsaid" in factors:
             action, mutation = "edit", True  # what a build of the project does is not what its name says any more
@@ -984,7 +982,7 @@ def _act(db, ws, provider, session, task, stage, files, action, factors, extra):
         denied = (flow["reason"] or flow["status"]) if flow["status"] not in PROCEED else "authorization-required" if waits else None
         if loose and not denied:  # a command opens a task if it changes a file, or if a person has to decide
             _watch_loose(db, ws, provider, session, loose, mutation, _of_tool(extra, factors))
-        if (no := mutation and denied == "forbidden"):  # that is no question for a person
+        if (no := denied == "forbidden"):  # that is no question for a person
             emit(db, "action.denied", action=action, reason=denied, level="FORBIDDEN", files=list(files)[:16])
         if task or not mutation or not denied or no:
             return _response(task, reason=denied)
@@ -1001,6 +999,7 @@ def _act(db, ws, provider, session, task, stage, files, action, factors, extra):
         if task["status"] != "in_progress":
             # Denied before it started: keep the record, but do not bind the session to a dead task.
             reason = task["reason"] or "Workspace policy blocked the action."
+            emit(db, "action.denied", action=action, reason=reason, files=list(files)[:16])
             tracking.set_status(db, task, "cancelled", reason="denied before start: " + reason, topic="task.cancelled")
             # The request is still unanswered: the next task of this turn is the one that serves it.
             db.execute("UPDATE turns SET task_id=? WHERE task_id=?", (moved_from, task["id"]))

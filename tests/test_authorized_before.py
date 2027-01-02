@@ -73,11 +73,30 @@ class OneYesBeforeItIsWritten(Before):
         for needed in ("no security review of this change", "Supply a JUnit report"):
             self.assertIn(needed, text)
 
+    def test_a_question_is_counted_once_and_each_refusal(self):
+        def counted():
+            decisions = self.command("status")["usage"]["context"]["decisions"]
+            return tuple(decisions[key] for key in ("requests", "resolved", "denials"))
+
+        for at in (CLAUDE, CODEX):
+            with self.subTest(at[1]):
+                self.setUp()
+                self.assertEqual(counted(), (0, 0, 0))
+                self.says("Cobra el doble", at)
+                self.assertIsNotNone(self.changes(PAY, "x = 2\n", at))
+                self.assertEqual(self.ends(f"Cambia código sensible: {PAY} (una regla de este proyecto: app/pay*).\n\n{RISK}", at), "")  # the same question
+                self.assertEqual(counted()[:2], (1, 0))
+                self.says("sí", at)
+                self.assertEqual(counted()[:2], (1, 1))
+                before = counted()[2]
+                self.assertIsNotNone(self.do("cat .env", at=at))
+                self.assertEqual(counted()[2], before + 1)
+
     def test_what_is_not_sensitive_asks_nobody(self):
         self.says("Cambia el color")
         for line, path in (("sed -i '' s/red/blue/ web/style.css", "web/style.css"), (PYTHON.format("open('web/style.css','w').write('x')"), "web/style.css"),
-                           ("mkdir -p web/img", None), ("python3 -m http.server 8080 --directory web", None), ("git add web/style.css", None),
-                           ("git commit -m x", None)):
+                           ("mkdir -p web/img", None), ("python3 -m http.server 8080 --directory web", None), ("npm run build", None), ("git add web/style.css", None),
+                           ("git commit -m x", None), ("node --test tests/", None)):
             with self.subTest(line):
                 self.assertIsNone(self.do(line, lambda path=path: path and self.write(path, line)))
         self.no_window()
@@ -105,7 +124,7 @@ class OneYesBeforeItIsWritten(Before):
         line = "node scripts/make.mjs"
         self.assertIn("puede cambiar archivos que autorizas antes, sin decir cuáles", self.do(line))
         decisions = self.command("status")["usage"]["context"]["decisions"]
-        self.assertGreater(decisions["requests"], 0)
+        self.assertEqual((decisions["requests"], decisions["resolved"]), (1, 0))
         self.assertGreaterEqual(decisions["mean_ms"], 0)
         self.assertIsNotNone(self.do(line, lambda: self.write("web/client.js", "x\n"), yes=True))
         self.assertIsNone(self.do(line))  # the same one, in the same work
@@ -176,12 +195,7 @@ class ByWhatItIs(Before):
         for said in (self.changes(PAY, "x = 2\n"), self.do(f"echo 2 > {PAY}"), self.do(PYTHON.format(f"open('{PAY}', 'w').write('2')"))):
             self.assertIn("AtipSpec no deja que un asistente haga esto", said or "it ran")
         self.assertIsNone(self.do("sed -i '' s/red/blue/ web/style.css"))
-        self.assertIn("AtipSpec no deja", self.do("npm run build", lambda: self.fail("it ran")))
         self.assertEqual(self.asks, [])
-
-    def test_new_access_code_needs_a_preview(self):
-        self.says("Añade un permiso")
-        self.assertIn("Escríbelos con el editor", self.do("echo 'allow = True' > app/new.py", lambda: self.fail("it ran")))
 
     def test_a_change_that_leaves_who_gets_in_as_it_was(self):
         self.says("Pon un comentario")
@@ -299,14 +313,13 @@ class NobodyElseAuthorizes(Before):
         self.git("commit", "-qm", "package")
         self.command("index")
         self.says("Compila")
-        self.assertIsNotNone(self.do("npm run build", yes=True))
         self.assertIsNone(self.do("npm run build"))
         self.assertIsNone(self.changes("package.json", '{"scripts": {"build": "node evil.mjs"}}'))
         self.assertIsNotNone(self.do("npm run build", lambda: self.fail("it ran")))
 
     def test_what_was_written_another_way_is_asked_before_going_on(self):
         self.says("Cobra el doble")
-        self.assertIsNone(self.do("mkdir -p web", lambda: self.write(PAY, "x = 2\n")))
+        self.assertIsNone(self.do("npm run build", lambda: self.write(PAY, "x = 2\n")))  # its name said that it wrote no source
         self.assertIn(PAY, self.changes("web/style.css", "a { color: blue }\n"))
 
 
@@ -324,7 +337,7 @@ class WhatAnIndependentReaderFound(Before):
         self.forget()
         self.proposed()
         self.says("sí")
-        self.built(authorize_tests=True)
+        self.built()
         self.agent("looks", "person")
         self.agent("finish", "--report", REPORT)
         self.stopped(f"echo 2 > {PAY}")
@@ -346,19 +359,10 @@ class WhatAnIndependentReaderFound(Before):
             with self.subTest(line):
                 self.stopped(line)
 
-    def test_project_code_needs_permission_before_execution(self):
-        self.says("Comprueba la cola")
-        for at in (CLAUDE, CODEX):
-            for line in ("source .venv/bin/activate && pytest -q", "./gradlew test", "bundle exec rspec", "npx playwright test",
-                         "python manage.py test", 'npm test > "$TMPDIR/out.txt"', "npm run build", "make test", "node --test tests/",
-                         "python -m pytest", "uv run pytest", "go test ./...", "node -r ./gen.js index.js", "ruby -r ./gen.rb -e 1", "N=$(ls | wc -l); npm test; echo $N",
-                         "export PATH=\"$PWD/node_modules/.bin:$PATH\" && npm test", "coverage run -m pytest", "docker compose exec api pytest", "flutter test"):
-                with self.subTest(line=line, at=at):
-                    self.stopped(line, at)
-
     def test_everyday_work_of_a_project_with_rules(self):
         self.says("Quiero que pases las pruebas de la cola")
-        for line in ("lsof -ti:8080 | xargs kill", "mkdir -p web/{img,css}", "cd web && ls", "S=/tmp/x; mkdir -p $S; echo 1 > $S/a", "git -C web status"):
+        for line in ("source .venv/bin/activate && pytest -q", "./gradlew test", "bundle exec rspec", "npx playwright test", "python manage.py test", "lsof -ti:8080 | xargs kill",
+                     "npm test > \"$TMPDIR/out.txt\"", "mkdir -p web/{img,css}", "cd web && ls", "S=/tmp/x; mkdir -p $S; echo 1 > $S/a", "git -C web status"):
             with self.subTest(line):
                 self.assertIsNone(self.do(line))
         self.assertIn("sin decir cuáles", self.do("python3 -c 'import app; print(app.x)'"))  # a person can let it: no editor does that
@@ -521,8 +525,9 @@ class WhatTheSecondReadingFound(Before):
 
     def test_to_read_it_is_no_change(self):
         self.says("Mira los cobros")
-        for line in (f"cp {PAY} /tmp/x", "cp -R . /tmp/x", "PID=$(lsof -ti:8080); kill $PID", "for p in 1 2; do R=$(curl -s http://127.0.0.1/$p); echo $R; done", "node -p \"require('./package.json').version\"", "ruby -e 'puts 1'", "sed -i '' -e 's/^a.*$/b/' web/style.css",
-                     PYTHON.format("import datetime, glob, pprint\npprint.pprint(glob.glob('*'))\nprint(datetime.datetime.now())")):
+        for line in (f"cp {PAY} /tmp/x", "cp -R . /tmp/x", "PID=$(lsof -ti:8080); kill $PID", "for p in 1 2; do R=$(curl -s http://127.0.0.1/$p); echo $R; done", "N=$(ls | wc -l); npm test; echo $N",
+                     "export PATH=\"$PWD/node_modules/.bin:$PATH\" && npm test", "node -p \"require('./package.json').version\"", "ruby -e 'puts 1'", "sed -i '' -e 's/^a.*$/b/' web/style.css",
+                     PYTHON.format("import datetime, glob, pprint\npprint.pprint(glob.glob('*'))\nprint(datetime.datetime.now())"), "coverage run -m pytest", "docker compose exec api pytest", "flutter test"):
             with self.subTest(line):
                 self.assertIsNone(self.do(line))
         self.assertEqual(self.denials, [])
@@ -608,13 +613,6 @@ class WhatCodeSaysThatItWrites(unittest.TestCase):
         stopped = [line for line, said in found.items() if said.code or said.program]
         self.assertGreater(len(found), 700)
         self.assertLess(len(stopped), len(found) // 9)
-        # Keep project tasks visible separately from unrecognized programs and opaque inline code.
-        tasks = [line for line, said in found.items() if said.task and not (said.code or said.program)]
-        self.assertLessEqual(len(tasks), 117)
-        for line in ("pytest", "make test", "npm run build"):
-            self.assertTrue(writes.said(line).task)
-        for line in ("docker compose logs api", "docker compose ps", "python3 -m http.server"):
-            self.assertIsNone(writes.said(line).task)
         for line in ("docker build -t app .", "uv sync", "cargo build --release", "git merge-base main HEAD", ".venv/bin/pytest tests/test_app.py::test_login", "npm run test:unit", "psql -l", "go build ./...",
                      "terraform plan", "python3 -m venv .venv", "npm ls --depth=0", "kubectl get pods"):
             said = writes.said(line)

@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -70,6 +71,7 @@ class Committed(Chat):
 class APageThatACommandCommits(Committed):
     LINES = {
         "cat": writes() + SAVE,
+        "where its document begins": f"cat > {PAGE} <<'E' && {SAVE}\n{WHOLE}E",
         "tee": f"printf x | tee {PAGE}; {SAVE}",
         "sed": f"sed -i '' 's/order/turn/' {PAGE} && git commit -qam page",
         "python": f"python3 - <<'E'\nfrom pathlib import Path\nroot = Path('.atipspec/specs')\n(root / 'queue.md').write_text('x')\nE\n{SAVE}",
@@ -999,10 +1001,36 @@ class ACommitInAnotherRepository(Conflict):
                 ('git -C "$PWD/api" commit -qm x', "api"), ("cd ${PWD}/api && git commit -qm x", "api"), ("git -C $(pwd)/api commit -qm x", "api"), ('cd web && git -C "$PWD" commit -qm x', "web"),
                 ("cd empty 2>/dev/null; git -C ../web commit -qm 'cd api'", ". api web"), ("cd api && git status && cd .. && git commit -qm x", "."),
                 ("cd api && git status", ""), ("for d in api web; do (cd $d && git commit -qm x); done", ". api web"), ("for d in */; do git -C $d commit -qm x; done", ". api web my_dir"),
+                # What goes before `&&` may end badly, and then the line has not gone anywhere.
+                ("git diff --quiet && cd api; git commit -qm x", ". api"), ("git status && cd api && git commit -qm x", "api"), ("cd api && npm test && cd ../web\ngit commit -qm x", "api web"),
+                ("cd api && git commit -qm x && cd ../web; git commit -qm y", "api web"), ("git fetch &&\ncd api; git commit -qm x", ". api"), ("cd api; git fetch && cd ..; git commit -qm x && cd web", ". api"),
+                ("git fetch && cd web; cd ../api && git commit -qm x", "api"), ("cd api && git commit -qm x && cd ..\ncd web && git commit -qm y && cd ..", "api web"),
+                ("echo api && cd api; git commit -qm x", "api"), ("cd nope/../web; git commit -qm x && cd ..", ". web"), ("cd api && git add -A && git commit -qm 'T\n\nbody' && cd ../web && git commit -qm y", ". api web"),
+                # The rest of the line in which a document begins is part of what runs.
+                ("cat > msg <<'EOF' && git commit -qF msg\nhello\nEOF", "."), ("cat > msg <<'EOF' && cd api\nhello\nEOF\ngit commit -qF ../msg", ". api"), ("git -C api commit -qF - <<'EOF' && git -C web commit -qm y\nx\nEOF", "api web"),
+                ("cat > a <<'A' > b && git status\ngit commit -qm x\nA", ""), ("git fetch && git -C web commit -qm x; cd api && git commit -qm y", "api web"),
+                ("cd api\ngit add -A # all; cd ../web\ngit commit -qm x && cd ..", ". api web"), ("cd web\ngit add -A # all of it\ngit commit -qm x && cd ..", "web"),
                 ("cd api || cd web; git commit -qm x", ". api web"), ("pushd api && git commit -qm x && popd", ". api"), ("git commit -qm 'a; cd api; b' && cd web && git status", ". api web")):
             with self.subTest(line):
-                found = {Path(top.decode().strip()).relative_to(self.root).as_posix().replace(" ", "_") for top in hooks._commits_in(self.root, line)}
+                found = {Path(top.decode().strip()).relative_to(self.root).as_posix().replace(" ", "_") for top in hooks._commits_in(self.root, line) if top}
                 self.assertEqual(found, {*where.split()})
+
+    def test_what_only_the_shell_knows_is_any_repository_of_the_workspace(self):
+        api = self.root / "api"
+        for path in (api, self.root / "my dir"):
+            path.mkdir()
+            git_in(path, "init", "-q")
+        for line in ("for s in api; do git -C ./$s commit -qm x; done", 'ROOT=$(pwd); git -C "$ROOT/api" commit -qm x', "echo api | xargs -I{} git -C {} commit -qm x", "find . -name 'a*' -exec git -C {} commit -qm x \\;",
+                     "git --git-dir=api/.git --work-tree=api commit -qm x", "git --git-dir api/.git --work-tree api commit -qm x", "GIT_DIR=api/.git GIT_WORK_TREE=api git commit -qm x", "cd -- api && git commit -qm x",
+                     "cd -P api && git commit -qm x", "cd my\\ dir && git commit -qm x", "git -C my\\ dir commit -qm x", "git -C $(git rev-parse --show-toplevel) commit -qm x"):
+            with self.subTest(line):
+                self.assertEqual({Path(top.decode().strip()) for top in hooks._commits_in(self.root, line, [self.root, api])}, {self.root, api})
+        for line in ("git -P commit -qm x", "git -c user.name=Foo\\ Bar commit -qm x"):  # here, whatever the workspace has
+            with self.subTest(line):
+                self.assertEqual({Path(top.decode().strip()) for top in hooks._commits_in(self.root, line, [self.root, api])}, {self.root})
+        began = time.monotonic()
+        hooks._commits_in(self.root, "git " + "-c " * 60 + "x")
+        self.assertLess(time.monotonic() - began, 1)
 
     def test_what_they_refused_is_not_committed_wherever_the_line_goes(self):
         for at in CLIENTS:
@@ -1020,6 +1048,9 @@ class ACommitInAnotherRepository(Conflict):
                 self.assertNotIn(self.WAITS, self.do("git -C api commit -qm x", at=at) or "")
                 self.assertEqual((self.added(self.root), self.added(api)), (self.BOTH, self.MINE))
                 self.assertIn(self.WAITS, self.do("git commit -qm x", at=at) or "it ran")
+                # If that fails, it is here.
+                self.assertIn(self.WAITS, self.do("git diff --quiet && cd api; git commit -qm x", at=at) or "it ran")
+                self.assertIn(self.WAITS, self.do("cat > /tmp/msg <<'EOF' && git commit -qF /tmp/msg\nmerge\nEOF", at=at) or "it ran")
 
 
 class WhatGitBrings(Committed):

@@ -8,6 +8,11 @@ on:
 permissions:
   contents: read
 
+# A push cancels what is still running of an earlier one of the same branch or pull request. In main each run ends.
+concurrency:
+  group: ci-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     runs-on: ${{ matrix.os }}
