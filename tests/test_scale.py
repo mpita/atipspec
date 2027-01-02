@@ -117,9 +117,9 @@ class Limits(unittest.TestCase):
         self.assertEqual(scale.few([self.row(), self.row(part="commands", event=False, times=1), self.row(part="drafts-20", times=1)]), [])
         self.assertEqual(scale.few([self.row(), self.row(what="end of a response", times=3)]),
                          ["medium, events: something was done only 3 times, and it takes 20 to say how long 95 of 100 take"])
-        self.assertEqual(scale.few([self.row(part="together", times=100), self.row(part="together", times=200)]), [])
+        self.assertEqual(scale.few([self.row(part="together", times=400), self.row(part="together", times=600)]), [])
         self.assertEqual(scale.few([self.row(part="together", times=100), self.row(part="together", times=19)]),
-                         ["medium, together: 119 events, and with fewer than 300 the next time may say another thing"])
+                         ["medium, together: 119 events, and with fewer than 1000 the next time may find one that goes wrong"])
 
     def test_what_is_not_known_is_not_a_0(self):
         sample = {"ended": 0, "seconds": 0.5, "characters": 9, "refused": None, "gave_up": False, "processor": None, "mib": None}

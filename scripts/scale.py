@@ -10,7 +10,7 @@ part starts from a copy of the project as AtipSpec has read it, so parts may run
 else the machine does; those of the processor, less.
 
 It ends with 1 when something that was to be measured fails or, with --limits, when one is not met. It ends with 2 when nothing is
-over them and it was done too few times to say so: then give it more --seconds, and --times 60 for eight sessions at once.
+over them and it was done too few times to say so: then give it more --seconds. Eight sessions at once take --times 150 --seconds 330.
 """
 
 from __future__ import annotations
@@ -51,9 +51,9 @@ NEVER = 5  # seconds that no event takes
 PATIENCE = 30  # seconds: then a client goes on without an answer
 THINKS = 3  # seconds, at most, until an assistant does the next thing, where there are several at once
 ENOUGH = 20  # times that each thing is done, to say how long 95 of 100 take
-# Events, where there are several sessions at once. What goes wrong there goes wrong now and then: with fewer, the same code passes one day
-# and not the next. With none wrong in 300, it is fewer than 1 in 100.
-ENOUGH_TOGETHER = 300
+# Events, where there are several sessions at once. What goes wrong there goes wrong now and then: with 1.0.1, 10 of 2821. Of each three runs
+# of 300 events one finds nothing; of 1000, 3 of each 100.
+ENOUGH_TOGETHER = 1000
 # Files, specifications, decisions and yeses.
 SIZES = {"small": (500, 50, 50, 250), "medium": (2000, 200, 200, 1000), "large": (10_000, 2000, 2000, 10_000)}
 AREAS = ("billing orders stock shipping members payroll reports catalogue refunds support pricing suppliers returns loyalty "
@@ -563,7 +563,7 @@ def few(rows):
         if least < ENOUGH:
             said.append(f"{size}, {part}: something was done only {least} times, and it takes {ENOUGH} to say how long 95 of 100 take")
         if part == "together" and events < ENOUGH_TOGETHER:
-            said.append(f"{size}, {part}: {events} events, and with fewer than {ENOUGH_TOGETHER} the next time may say another thing")
+            said.append(f"{size}, {part}: {events} events, and with fewer than {ENOUGH_TOGETHER} the next time may find one that goes wrong")
     return said
 
 
