@@ -406,7 +406,7 @@
     [".atipspec/decisions/DEC-001-one-database.md", "`backend/shared/tenant.py` says which one the work is for."]
    ]
   },
-  {"kind": "for", "asks": "What is backend/notices for?", "about": "backend/notices", "nobody": ["backend/notices", "notices/"]},
+  {"kind": "for", "asks": "What is backend/notices for?", "about": "backend/notices", "nobody": ["notices"]},
   {
    "kind": "depends_on",
    "asks": "What does backend/loans depend on?",

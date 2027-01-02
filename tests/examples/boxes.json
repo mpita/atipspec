@@ -140,8 +140,16 @@
     ["docs/how-it-is-built.md", "That day is worked out in `packages/dates/src/week.ts` and nowhere else."]
    ]
   },
-  {"kind": "for", "asks": "What is packages/prices for?", "about": "packages/prices", "nobody": ["packages/prices", "@boxes/pricing"]},
-  {"kind": "for", "asks": "What is apps/drivers for?", "about": "apps/drivers", "nobody": ["apps/drivers"]},
+  {"kind": "for", "asks": "What is packages/prices for?", "about": "packages/prices", "nobody": ["prices", "pricing"]},
+  {
+   "kind": "for",
+   "asks": "What is apps/drivers for?",
+   "about": "apps/drivers",
+   "written": [
+    ["README.md", "the drivers take all of them round on one day"],
+    ["docs/how-it-is-built.md", "The drivers see what people ordered through `apps/shop/openapi.json`."]
+   ]
+  },
   {
    "kind": "depends_on",
    "asks": "What does apps/shop depend on?",
