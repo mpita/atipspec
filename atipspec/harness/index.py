@@ -20,7 +20,7 @@ from . import access, openapi, reading
 from .extract import EXTRACTORS, knowledge
 from .graph import Graph
 from .memory import contract_issues, signatures
-from .modules import CONFIG, Modules
+from .modules import SETTINGS, Modules
 from .store import UNKNOWN, Busy, Told, clean_text, emit, get, put, transaction, unread
 from .drafts import held as drafts_of
 from .workspace import LANGUAGES, SKIP, TECH, Workspace, decode, local, relative, require
@@ -276,22 +276,25 @@ def reads():
     return reading.mark(_enter, _content, Graph)
 
 
-def _enter(graph, ws, owner, revision, raw, closed=None):
-    """Put a file and what it defines in the graph. Returns why it cannot be read, or None."""
+def _enter(graph, ws, owner, revision, raw, closed=None, new=False):
+    """Put a file and what it defines in the graph. Returns why it cannot be read, or None. ``new``: nothing of it is there."""
     _, repo, name = owner.split(":", 2)
     path = Path(name)
-    graph.remove(owner)
-    _place(graph, owner, repo, path, revision, access.profile(name, raw))
-    graph.words(owner, name, raw)
-    return closed or extract(graph, ws, owner, path, raw, revision)
+    if not new:
+        graph.remove(owner)
+    with graph.reading(owner):
+        _place(graph, owner, repo, path, revision, access.profile(name, raw))
+        graph.words(owner, name, raw)
+        return closed or extract(graph, ws, owner, path, raw, revision)
 
 
 def _place(graph, owner, repo, path, revision, profile=None):
     """The file itself, in its folder."""
-    kind = "test-file" if path.stem.startswith("test_") or "tests" in path.parts else "file"
-    graph.node(owner, owner, kind, path.as_posix(), scope="repo:" + repo, payload=profile)
-    folder = "repo:" + repo if path.parent == Path(".") else f"dir:{repo}:{path.parent.as_posix()}"
-    graph.edge(owner, folder, owner, "contains", "filesystem", revision)
+    name = path.as_posix()  # strings from here on: it runs once per file
+    folder, _, last = name.rpartition("/")
+    kind = "test-file" if last.startswith("test_") or "tests" in name.split("/") else "file"
+    graph.node(owner, owner, kind, name, scope="repo:" + repo, payload=profile)
+    graph.edge(owner, f"dir:{repo}:{folder}" if folder else "repo:" + repo, owner, "contains", "filesystem", revision)
 
 
 def _content(source, stat):
@@ -300,6 +303,17 @@ def _content(source, stat):
         return *fingerprint(source, stat), None, file_stamp(stat)
     except PermissionError:  # without its stamp: in Windows another program may have it open for a while
         return digest(b"\0closed"), None, "it cannot be opened: no permission", ""
+
+
+def _other(db, modules, near):
+    """The files with an import that means something else now, also if they did not change. ``near``: see Modules.about()."""
+    query, words, fits = "SELECT owner,specs,means FROM imports", [], None
+    if near:
+        words, below, fits = near
+        query += " WHERE instr(specs,'*') OR instr(specs,'.'||char(10)) OR instr(specs,'/'||char(10))" + " OR instr(specs,?)" * len(words) + " OR substr(owner,1,length(?))=?" * len(below)
+        words = [*words, *(folder for folder in below for _ in range(2))]
+    return sorted(owner for owner, specs, means in db.execute(query, words)
+                  if any((not fits or fits(owner, spec)) and modules.meant(owner, spec)[2] != meant for spec, meant in zip(specs.split("\n"), means.split("\n")) if spec))
 
 
 def _nested(ws):
@@ -325,13 +339,15 @@ def _forget(db):
             raise Busy("Another installation of AtipSpec is reading this project, try again.")  # each would undo what the other reads
     if get(db, "fts"):
         db.execute("DELETE FROM search")
-    db.execute("CREATE TABLE IF NOT EXISTS imports(owner TEXT, spec TEXT, target TEXT, PRIMARY KEY(owner,spec)) WITHOUT ROWID")
+    db.execute("DROP TABLE IF EXISTS imports")  # what each file says that it imports, a line for each, and what each line means
+    db.execute("CREATE TABLE imports(owner TEXT PRIMARY KEY, specs TEXT, means TEXT) WITHOUT ROWID")
     db.execute("CREATE TABLE IF NOT EXISTS names(owner TEXT PRIMARY KEY, taken TEXT, given TEXT)")
     db.execute("CREATE TABLE IF NOT EXISTS words(owner TEXT PRIMARY KEY, said TEXT)")
-    for table in ("nodes", "edges", "files", "cache", "imports", "names", "words"):
+    for table in ("nodes", "edges", "files", "cache", "names", "words"):
         db.execute(f"DELETE FROM {table}")
     put(db, "format", reads())
     put(db, "snapshot", None)
+    put(db, "declared", None)
 
 
 def catch_up(db, ws, seconds=None):
@@ -347,8 +363,9 @@ def catch_up(db, ws, seconds=None):
     found = [(f"file:{repo}:{name}", *checked) for repo, files in listed.items() for name, checked in files.items()]
     if len(found) <= AT_ONCE:
         return {}, 0
-    modules = Modules(lambda: {repo: {name: source for name, (source, _) in files.items()} for repo, files in listed.items()})
+    modules = Modules(lambda: {repo: {name: source for name, (source, _) in files.items()} for repo, files in listed.items()}, len(listed) < len(roots))
     found.reverse()
+    db.execute("PRAGMA main.cache_size=-16000")  # 16 MB: each link goes in three places, and with the 2 MB of SQLite most are read again from the disk
     while found:
         with transaction(db, write=True):
             if get(db, "format") != reads():
@@ -361,9 +378,10 @@ def catch_up(db, ws, seconds=None):
             found = [item for item in found if known.get(item[0]) != file_stamp(item[2])]
             while found:
                 owner, source, stat = found.pop()
+                done[owner] = None
                 with suppress(FileNotFoundError):  # removed meanwhile
                     sha, raw, closed, stamp = _content(Path(source), stat)
-                    issue = _enter(graph, ws, owner, sha, raw, closed)
+                    issue = _enter(graph, ws, owner, sha, raw, closed, owner not in known)
                     db.execute("INSERT OR REPLACE INTO files VALUES(?,?,?,?,?,?,?)",
                                (owner, *owner.split(":", 2)[1:], sha, stamp, None, issue))
                     done[owner] = sha
@@ -517,6 +535,7 @@ def _refresh(db, ws, rebuild, asked, done):
         # What a record of the memory may name (a repository, for one) depends on the configuration.
         db.execute("UPDATE files SET stamp='',sha='' WHERE issue IS NOT NULL AND path GLOB '.atipspec/memory/*'")
     previous = {row["id"]: row for row in db.execute("SELECT * FROM files")}
+    at_once = not indexed and done.keys() == previous.keys()  # a first reading, all of it with one list of files
     coverage, limits = {}, []
     added, changed, removed, invalidated, dirs, unsure = {}, [], {}, set(), {}, {}
     rehashed = 0
@@ -601,7 +620,8 @@ def _refresh(db, ws, rebuild, asked, done):
             info["dependencies"] = spec.get("depends") or None
             continue
         listed[repo] = list(_scan(root, children[root], info))
-    graph.modules = Modules(lambda: {repo: {name: checked[0] for name, checked in listing if checked and S_ISREG(checked[1].st_mode)} for repo, listing in listed.items()})
+    graph.modules = Modules(lambda: {repo: {name: checked[0] for name, checked in listing if checked and S_ISREG(checked[1].st_mode) and not name.startswith(".atipspec/")} for repo, listing in listed.items()},
+                            len(listed) < len(roots))
     for repo, listing in listed.items():
         root, info = roots[repo], coverage[repo]
         technologies = set()
@@ -650,7 +670,7 @@ def _refresh(db, ws, rebuild, asked, done):
                 added[owner] = sha
             if memory := name.startswith(".atipspec/memory/"):
                 db.execute("SAVEPOINT memory")
-            issue = _enter(graph, ws, owner, sha, raw, closed)
+            issue = _enter(graph, ws, owner, sha, raw, closed, not old)
             if memory and issue:  # until it can be read again, the rules that it gave last hold
                 db.execute("ROLLBACK TO memory")
                 if old and asked and "Git conflict" not in issue:  # it is told, and the index stays as it was
@@ -688,15 +708,16 @@ def _refresh(db, ws, rebuild, asked, done):
         former_dependents.update(dependents(owner))
         graph.remove(owner)
         db.execute("DELETE FROM files WHERE id=?", (owner,))
-    settings = not indexed or any(map(CONFIG.search, [*changed, *added, *removed]))
-    if settings or added or removed:
-        # What is written in a file that did not change can mean another one now. Also in a first reading, that is done in turns: who
-        # imports a file can be read before that one was there. When only files came or went, most imports cannot be about them.
-        query, words = "SELECT owner,spec,target FROM imports", None if settings else graph.modules.about([*added, *removed])
-        if words is not None:
-            query += " WHERE instr(spec,'*') OR substr(spec,1,1)!='.' AND owner NOT GLOB '*.py'" + " OR instr(spec,?)" * len(words)
-        rows = db.execute(query, [*(words or ())])
-        for owner in sorted({owner for owner, spec, means in rows if graph.modules.meant(owner, spec)[2] != means}):
+    # What is written in a file that did not change can mean another one now, as when who imports a file was read before that one was there.
+    came = [] if at_once and not done else [owner for owner in (*(added.keys() - done.keys()), *removed) if ":.atipspec/" not in owner]
+    declared, settings = get(db, "declared"), any(owner.endswith(SETTINGS) and ":.atipspec/" not in owner for owner in (*came, *changed))
+    every = not (indexed or at_once) or settings and declared is None
+    if settings or declared is None or declared["away"] != graph.modules.away:
+        now = {"away": graph.modules.away, **graph.modules.settings()}
+        put(db, "declared", now)
+        every = every or declared is not None and now != declared
+    if every or came:
+        for owner in _other(db, graph.modules, None if every else graph.modules.about(came)):
             _, repo, name = owner.split(":", 2)
             source = Path(graph.modules.repos[repo].files[name])
             sha, raw, closed, stamp = _content(source, os.lstat(source))

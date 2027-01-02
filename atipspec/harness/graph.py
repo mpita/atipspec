@@ -8,14 +8,14 @@ import re
 import shlex
 import tomllib
 from collections import Counter, defaultdict, deque
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from functools import cache
 from pathlib import Path, PurePosixPath
 
 from ..errors import AtipSpecError
 from ..trust import read_regular
 from .given import BINDS, accepted, telling, waiting
-from .modules import DEPENDENCIES, OUTSIDE, UNRESOLVED, Modules, gone
+from .modules import DEPENDENCIES, OUTSIDE, UNRESOLVED, Modules, gone, stem, told, unsure
 from .reader import SCRIPT
 from .store import clean_text, get
 from .workspace import local, require
@@ -66,12 +66,16 @@ def stored_types(term: str) -> list[str]:
     return [term]
 
 
+EDGE = "INSERT OR IGNORE INTO edges VALUES(?,?,?,?,?,?,?,?)"
+
+
 class Graph:
     def __init__(self, db):
         self.db = db
         self.fts = get(db, "fts")
         self.repeated = []  # what a file defines more than once: the first one stays
         self.modules = Modules()  # which file an import names
+        self.held, self.said = None, {}  # the links of the file that is being read, and what it imports: they are put in together
 
     def remove(self, owner):
         if self.fts:
@@ -92,10 +96,20 @@ class Graph:
                 said = sorted(word for word in set(WORD.findall(bare(name, raw.decode("utf-8")))) if not word.strip(".")[0].isdigit())
                 self.db.execute("INSERT OR REPLACE INTO words VALUES(?,?)", (owner, f" {' '.join(said)} "))
 
+    @contextmanager
+    def reading(self, owner):
+        self.held, self.said = [], {}
+        try:
+            yield
+        finally:
+            held, self.held = self.held, None
+            self.db.executemany(EDGE, held)
+            if self.said:
+                self.db.execute("INSERT INTO imports VALUES(?,?,?)", (owner, "".join(f"{spec}\n" for spec in self.said), "".join(f"{means}\n" for means in self.said.values())))
+
     def imports(self, owner, spec, origin, revision, confidence):
         """Link a file to what it imports. What it says is stored too: a file that comes or goes can change what it means."""
-        target, could, means = self.modules.meant(owner, spec)
-        self.db.execute("INSERT OR REPLACE INTO imports VALUES(?,?,?)", (owner, spec, means))
+        target, could, self.said[spec] = self.modules.meant(owner, spec)
         for file, relation, sure in ((target.partition("#")[0], "imports", confidence), *((file, "could-import", 0) for file in could)):
             if file != owner:
                 self.edge(owner, owner, file, relation, origin, revision, sure)
@@ -113,10 +127,11 @@ class Graph:
             )
 
     def edge(self, owner, source, target, relation, origin, revision, confidence=1.0):
-        self.db.execute(
-            "INSERT OR IGNORE INTO edges VALUES(?,?,?,?,?,?,?,?)",
-            (owner, source, target, relation, origin, revision, confidence, confidence == 1),
-        )
+        row = owner, source, target, relation, origin, revision, confidence, confidence == 1
+        if self.held is None:
+            self.db.execute(EDGE, row)
+        else:
+            self.held.append(row)
 
 
 def search(db, query, *, limit=15, history=False, request=False, kind="", scope="", among=None):
@@ -284,7 +299,8 @@ class _Map:
         row = self.db.execute("SELECT taken,given FROM names WHERE owner=?", (ref,)).fetchone()
         if not row:
             return None
-        means = {spec: json.loads(target)[0].partition("#") for spec, target in self.db.execute("SELECT spec,target FROM imports WHERE owner=?", (ref,))}
+        said = self.db.execute("SELECT specs,means FROM imports WHERE owner=?", (ref,)).fetchone() or ("", "")
+        means = {spec: target.partition("\t")[0].partition("#") for spec, target in zip(*(text.split("\n") for text in said))}
 
         def there(spec, name):
             file, _, inner = means.get(spec, ("", "", ""))
@@ -324,17 +340,32 @@ class _Map:
         return {(owner, span.get("line") or 1) for owner, span in spans.items()}, {owner for owner, span in spans.items() if not span.get("inside")} | {row[0] for row in users}
 
     def naming(self, ref, but):
-        """The lines that write the name of a file with its extension: a page that loads it, a module that imports it."""
-        name = PurePosixPath(_file(ref)[1]).name
+        """The lines that write the name of a file: with its extension, as a page that loads it, or as a module of Python with its folders,
+        as the settings of a program. One that is in no package is also a word alone between quotes, or before what is taken from it."""
+        repo, path = _file(ref)
+        name = PurePosixPath(path).name
         if name.lower().endswith(PROSE):
             return
-        said = re.compile(rf"(?<![\w$.-]){re.escape(name)}(?![\w$-]|\.\w)")
-        words = {word for word in re.findall(r"[\w$]+", name) if not word[0].isdigit()}
+        said = rf"(?<![\w$.-]){re.escape(name)}(?![\w$-]|\.\w)"
+        if path.endswith(".py"):
+            *folders, last = stem(path).split("/")
+            if folders:
+                before = ""
+                for folder in folders[:-1]:
+                    before = rf"(?:{before}{re.escape(folder)}\.)?"
+                said += rf"|(?<![\w$./-]){before}{re.escape(folders[-1])}\.{re.escape(last)}(?![\w$-])"
+            if f"file:{repo}:{'/'.join([*folders, '__init__.py'])}" not in self.files:
+                said += rf"""|(?<=["']){re.escape(last)}(?=["':.])|(?<![\w$./-]){re.escape(last)}(?=:\w)"""
+        said = re.compile(said)
+        words = {word for word in re.findall(r"[\w$]+", last if path.endswith(".py") else name) if not word[0].isdigit()}
         others = set.intersection(*map(set, self.writing(words).values())) if words else self.files.keys()
         for other in sorted(others - {ref} - but):
-            number = next((number for number, line in enumerate(bare(other, self.text(other)).split("\n"), 1) if said.search(line)), None)
-            if number:
-                yield {"path": self.files[other], "line": number, "symbol": "", "uses": name, "how": "mentions", "by": "name"}
+            text = self.text(other)
+            for number, (line, whole) in enumerate(zip(bare(other, text).split("\n"), text.split("\n")), 1):
+                found = said.search(line)
+                if found and (found[0] == name or not IMPORTING.search(whole)):  # what an import means has its link
+                    yield {"path": self.files[other], "line": number, "symbol": "", "uses": found[0], "how": "mentions", "by": "name"}
+                    break
 
     def by_itself(self, repo):
         """Whether a tool of this repository imports by itself what its scripts only name."""
@@ -489,7 +520,8 @@ def _uses(m, key, *, types=(), by_name=True):
         node = db.execute("SELECT payload FROM nodes WHERE id=?", (key,)).fetchone() if symbol else None
         span = (json.loads(node[0]) or {}) if node else {}
         own = {*range(span.get("line", 1), span.get("end", 0) + 1), *span.get("also", ())}  # this definition
-        if _is_module(m, home):
+        module = _is_module(m, home)
+        if module:
             taken, reach = _taken(m, home, symbol, names, linked)
             here = _row(m, home, symbol, but=own) if symbol and home not in linked else None
             taken += [here] if here and here["how"] != "imports" else []
@@ -497,9 +529,11 @@ def _uses(m, key, *, types=(), by_name=True):
             linked.update(m.refs[row["path"]] for row in taken if row)
             left = OF_THE_PAGE.findall(m.text(home))  # what it leaves in the page, for who does not import it
             names = names if any(every for _, every in left) else names & {name for name, _ in left}
-        if names or not found:
+        if names or not module:
             written, near = _written(m, home, symbol, names, own, linked, types)
             found, reach = found + written, reach | near
+        if not (symbol or types or found and (module or names)):  # nothing in it has a name that others write: who writes that of the file
+            found += m.naming(home, linked)
     for user in found:
         ref = m.refs.get(user["path"])
         if ref and (user["by"] == "link" or ref in reach):
@@ -524,8 +558,7 @@ def _link(m, row):
 
 def _written(m, home, symbol, names, own, linked, types):
     """(every other indexed file that writes one of these names, the files that take them or import it), where no import has to say it."""
-    found = [] if symbol or names or types else [*m.naming(home, linked)]  # nothing in it has a name that can be looked for: what says the file's own
-    every, reach, _ = m.reach(home, names)
+    found, (every, reach, _) = [], m.reach(home, names)
     # Asked once, as there can be thousands of names; its own go first, as a file is listed by the first that it writes.
     for name, written in sorted(m.writing(_words(every)).items(), key=lambda item: (item[0] not in names, item[0])):
         # A method is called on an object; a function or class of the same name elsewhere is another one.
@@ -579,7 +612,8 @@ def _reaching(m, files):
 
 def _could_use(m, key, users):
     """Who imports something that could be this file, or one of this folder, and nobody can know by reading: [{path, line, what it imports}].
-    If nobody uses it, also who imports what has no name until it runs, that can be any file."""
+    If it is not there, also who imports a library that nobody asks for, with its name. And if nobody uses it, who imports what has no name
+    until it runs."""
     where, folder = _file(key), holds(key)
     if not where and not folder:
         return []
@@ -588,12 +622,13 @@ def _could_use(m, key, users):
     linked = {user["path"] for user in users if user["by"] == "link"}
     rows = m.db.execute("""SELECT c.owner,c.provenance,i.target FROM json_each(?) CROSS JOIN edges c ON c.target=value JOIN edges i ON i.owner=c.owner AND i.type='imports'
         AND i.provenance=c.provenance WHERE c.type='could-import' ORDER BY c.owner,c.provenance""", (json.dumps(homes),)).fetchall()
+    for library in unsure(m.db, key) if where else ():
+        rows += m.db.execute("SELECT owner,provenance,target FROM edges WHERE target=? AND type='imports' ORDER BY owner", (library,))
     if not rows and not users:
         rows = m.db.execute("SELECT owner,provenance,target FROM edges WHERE target=? AND type='imports' ORDER BY owner", (f"{UNRESOLVED}{repo}:*",)).fetchall()
-        python = {home.endswith(".py") for home in homes if where or home.endswith(CODE)}  # one language does not import the other
-        rows = [row for row in rows if row["owner"].endswith(".py") in python]
+        rows = [row for row in rows if any(home.endswith(".py" if row["owner"].endswith(".py") else (*SCRIPT, ".json")) for home in homes)]
     rows = [row for row in rows if row["owner"] not in homes]
-    found = {m.files[owner]: {"path": m.files[owner], "line": int(origin.rpartition(":")[2]), "imports": target.split(":", 2)[2]}
+    found = {m.files[owner]: {"path": m.files[owner], "line": int(origin.rpartition(":")[2]), "imports": told(target)}
              for owner, origin, target in rows if owner in m.files and m.files[owner] not in linked}
     return list(found.values())
 
@@ -754,9 +789,10 @@ def resolve(db, ws, start, cwd=None):
     # What is gone is still what others import.
     gone_file = [k for k in [*near, *others] if any(db.execute(linked, (t, t + "#", t + "$")).fetchone() for t in (k, gone(k)))]
     gone_folder = [folder(k) for k in [*near, *others] if any(db.execute(linked, ("", t + "/", t + "0")).fetchone() for t in (k, k.replace("file:", UNRESOLVED, 1)))]
+    gone_library = [k for k in near[:1] if any(db.execute(linked, (t, t, t)).fetchone() for t in unsure(db, k))]
     near_folder = folders(near[:1] if name.startswith(".") else near)
-    for found in (near_folder, folders(others), gone_folder, files(near), files(others), gone_file) if name.endswith(("/", os.sep)) else (
-            files(near), near_folder, files(others), folders(others), gone_file, gone_folder):
+    for found in (near_folder, folders(others), gone_folder, files(near), files(others), gone_file, gone_library) if name.endswith(("/", os.sep)) else (
+            files(near), near_folder, files(others), folders(others), gone_file, gone_folder, gone_library):
         found = list(dict.fromkeys(found))
         require(len(found) < 2, f"{start} is ambiguous. Name one of:\n" + "\n".join(
             f"  atipspec impact {shlex.quote(k + mark + symbol)}" for k in found))
@@ -889,7 +925,7 @@ def walk(db, start: str, *, direction="out", depth=1, limit=80, relation=None, h
     filters = ("" if structure else " AND type != 'contains'") + ("" if history else CURRENT_ENDS)
     kinds = stored_types(relation) if relation else []
     filters += f" AND type IN ({','.join('?' for _ in kinds)})" if relation else ""
-    others = [gone(start)] if start.startswith("file:") and "#" not in start and not _entity(db, start) else []  # a deleted file, for who imports it
+    others = [gone(start), *unsure(db, start)] if start.startswith("file:") and "#" not in start and not _entity(db, start) else []  # a deleted file, for who imports it
     pending = deque((key, 0) for key in (start, *others))
     seen = {start, *others}
     edges = {}

@@ -35,7 +35,7 @@ def _running(call):
             return "".join(map(said, node.values))
         if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
             return said(node.left) + said(node.right)
-        return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else "*"
+        return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) and "\n" not in node.value else "*"
 
     text, package = said(call.args[0]), [ast.unparse(node) for node in (*call.args[1:2], *(k.value for k in call.keywords if k.arg == "package"))]
     return text if text and (text[0] != "." or package in (["__package__"], ["__name__"])) else "*"
@@ -165,17 +165,23 @@ JS_KEYWORDS = {"if", "for", "while", "switch", "catch", "function", "return", "t
                "import", "require", "super", "constructor", "class", "with", "do", "else", "in", "of", "void"}
 
 
-COMMENT = re.compile(rf"({TEXT})|//[^\n]*+|/\*(?:[^*]++|\*(?!/))*+(?:\*/|\Z)", re.DOTALL)
-IMPORT = re.compile(rf"(?<![\w$.])(?:(?:from|import)\s*+(?=['\"])|(?:import|require)\s*+(\()\s*+)({TEXT})?+|{TEXT}", re.DOTALL)
+# What is between quotes or is a regular expression: what looks like a comment or an import inside of it is none.
+PATTERN = r"/(?:(?<=[(,=:\[!&|?{;]/)|(?<=[(,=:\[!&|?{;] /)|(?<=return /))(?![*/])(?:[^\\/\[\n]|\\.|\[(?:[^\]\\\n]|\\.){0,200}+\]){1,1000}+/"
+COMMENT = re.compile(rf"{TEXT}|{PATTERN}|//[^\n]*+|/\*(?:[^*]++|\*(?!/))*+(?:\*/)?", re.DOTALL)
+# `import ... from`, `export ... from` and `import`, or a call, and then what it imports. Three dots before it are no member of anything.
+IMPORT = re.compile(
+    r"""(?<![\w$])(?<!(?<!\.\.)\.)(?:(?:import|export)\b(?P<clause>(?:[\s{},*]++|(?!(?:import|export)\b)[\w$]++)*+)(?=["'])"""
+    r"""|(?:import|require|(?P<glob>import\.meta\.glob(?:Eager)?)(?:<[^'"`;]{0,200}?>(?=\s*+\())?)\s*+(?P<call>\()\s*+)"""
+    rf"(?P<said>{TEXT})?+|{TEXT}", re.DOTALL)
 
 
 # What a script takes from each file, and what it hands on. What one of these begins to read, it reads once, whatever comes after.
-TAKES = re.compile(r"""import\s((?:[^;'"\s]++|\s++(?!from\b\s*+['"]))*+)(?:\s++from\s++['"]([^'"\s]+)['"])?+""")
-REQUIRES = re.compile(r"""(?:const|let|var|import)\s+(\{[^{}]*+\}|[\w$]+)\s*=\s*(?:await\s+)?(?:require|import)\(\s*['"]([^'"\s]+)['"]\s*\)(?:\.([\w$]+))?""")
-GIVES = re.compile(r"""export\b\s*+(?:type\s*+(?=[{*]))?+(?:\{([^{}]*+)\}|(\*)(?:\s*+as\s++([\w$]++))?+)(?:\s*+from\s*+['"]([^'"\s]++)['"])?+""")
+TAKES = re.compile(r"""import\s((?:[^;'"\s]++|\s++(?!from\b\s*+['"]))*+)(?:\s++from\s++['"](\.[^'"\n]+|[^'"\s]+)['"])?+""")
+REQUIRES = re.compile(r"""(?:const|let|var|import)\s+(\{[^{}]*+\}|[\w$]+)\s*=\s*(?:await\s+)?(?:require|import)\(\s*['"](\.[^'"\n]+|[^'"\s]+)['"]\s*\)(?:\.([\w$]+))?""")
+GIVES = re.compile(r"""export\b\s*+(?:type\s*+(?=[{*]))?+(?:\{([^{}]*+)\}|(\*)(?:\s*+as\s++([\w$]++))?+)(?:\s*+from\s*+['"](\.[^'"\n]++|[^'"\s]++)['"])?+""")
 DEFINES = re.compile(r"""export\s++(default\s++)?+(?:(?:declare|abstract|async)\s++)*+(?:(?:const\s++enum|const|let|var|class|interface|type|enum|namespace|module|function)\b
                      \s*+\*?\s*+([\w$]++|\{[^{}]*+\}|\[[^\[\]]*+\])|([^\n;{]*+))""", re.VERBOSE)
-WHOLE = re.compile(r"""\bexports\s*+=\s*+require\(\s*+['"]([^'"\s]++)""")
+WHOLE = re.compile(r"""\bexports\s*+=\s*+require\(\s*+['"](\.[^'"\n]++|[^'"\s]++)""")
 
 
 def _pieces(said):
@@ -215,22 +221,31 @@ def _names(code, specs):
 
 
 def script_imports(graph: Graph, owner: str, path: Path, text: str, revision: str):
-    """Link a script, or the page that has one, to what it imports. Returns its text without comments, with every line where it was, and
-    what it takes, as _names() says."""
-    code = COMMENT.sub(lambda found: found[1] or re.sub(r"[^\n]", " ", found[0]), text)
+    """Link a script, or the page that has one, to what it imports. Returns its text without comments and regular expressions, with every
+    line where it was, and what it takes, as _names() says."""
+    def bare(found):
+        said = found[0]
+        open_ = said[:2] == "/*" and (len(said) < 4 or said[-2:] != "*/")  # one that never ends is no comment
+        return said if said[0] != "/" or open_ else re.sub(r"[^\n]", " ", said)
+
+    code = COMMENT.sub(bare, text)
     line, at, specs = 1, 0, {}
     for found in IMPORT.finditer(code):
-        called, said = found.groups()
+        clause, glob, called, said = found.group("clause", "glob", "call", "said")
+        if said and not called and (clause := clause.rstrip()) and not (clause.endswith("from") and re.match(r"[^\w$]", clause[-5:])):
+            continue  # a text of an export, or of a page
         if said:  # with something else after it, as in "./a/" + name, that is only how it starts
             whole = not called or re.compile(r"\s*+[,)]").match(code, found.end())
             spec = re.sub(r"\$\{[^}]*+\}", "*", said[1:-1]) + "*" * (not whole)
-        elif not called or re.compile(r"[^()]*+\)\s*+[:{]").match(code, found.end()):
+        elif not called or not glob and re.compile(r"[^()]*+\)\s*+[:{]").match(code, found.end()):
             continue  # a text that is not what an import says, or a method with that name
         else:
             spec = "*"
-        start = found.start(2) if said else found.start()
+        if glob and spec[:1] != ".":  # from the root of the project, or several at once
+            spec = "*"
+        start = found.start("said") if said else found.start()
         line, at = line + code.count("\n", at, start), start
-        if spec and not re.search(r"\s", spec):  # with a space it is a text of the page
+        if spec and "\n" not in spec and (spec[0] == "." or spec.split() == [spec]):  # with a space it is a text of the page
             graph.imports(owner, spec, f"js-pattern:{line}", revision, 0.65)
             specs[spec] = None
     taken, given = _names(code, specs)
