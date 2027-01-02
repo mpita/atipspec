@@ -13,17 +13,21 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
+import tempfile
+import time
 from contextlib import suppress
 from pathlib import Path
 
 from ..errors import AtipSpecError
 from ..gitrepo import conflict, git
 from ..trust import digest, read_regular
-from .workspace import atomic, local
+from .workspace import HALF, atomic, file_stamp, local, require
 
 FOLDER, SPECS = ".atipspec/drafts", ".atipspec/specs"
 DRAFT = re.compile(rf"{re.escape(FOLDER)}/([^/]+\.md)")
 KEPT = ".atipspec/state/pages"  # what each specification said before the action that runs
+STAMPS = f"{KEPT}/stamps.json"  # how each page and its copy were when they said the same: while they are so, nobody reads them again
 RUNNING = f"{KEPT}/running.json"  # the ones that were named by the actions of a response that is not over
 HEADS = f"{KEPT}/heads.json"  # what Git was bringing in each repository before the action that runs
 RESOLVED = f"{KEPT}/resolved.json"  # the ones with a conflict of Git that the assistant resolved, as it left each one
@@ -33,34 +37,39 @@ def page(name, root=None):
     """The specification that this path is a draft of, or the same path. With ``root``, as it is called there: two names that only
     differ in their capitals are one specification, and on many disks one file."""
     match = DRAFT.fullmatch(name)
-    return _called(root, match[1]) if match else name
+    return _called(root, match[1])[match[1]] if match else name
 
 
-def _called(root, name):
-    """The specification of this name, with the capitals that it has already."""
+def _called(root, *names):
+    """The specification of each of these names, with the capitals that it has already. What there is in the folders is looked at once for all."""
+    found = {}
     for folder in (SPECS, FOLDER) if root else ():
+        same = {}
         with suppress(OSError):
-            same = [other for other in sorted(os.listdir(root / folder)) if other.casefold() == name.casefold()]
-            if same:
-                return f"{SPECS}/{name if folder == SPECS and name in same else same[0]}"
-    return f"{SPECS}/{name}"
+            for other in sorted(os.listdir(root / folder)):
+                same.setdefault(other.casefold(), []).append(other)
+        for name in names:
+            if name not in found and (its := same.get(name.casefold())):
+                found[name] = f"{SPECS}/{name if folder == SPECS and name in its else its[0]}"
+    return {name: found.get(name, f"{SPECS}/{name}") for name in names}
 
 
-def _all_of(root, name):
-    """Every draft of this specification, the one that was written last first."""
-    with suppress(OSError):
-        return sorted((entry for entry in os.scandir(root / FOLDER) if entry.name.endswith(".md") and entry.is_file(follow_symlinks=False)
-                       and _called(root, entry.name) == name), key=lambda e: (-e.stat().st_mtime_ns, e.name != name.rpartition("/")[2]))
-    return []
+def _every(root):
+    """The drafts of each specification of this repository, the one that was written last first: {its path: [the names of its drafts]}."""
+    written, found, folder = {}, {}, root / FOLDER
+    for entry in os.scandir(folder) if folder.is_dir() else ():
+        if entry.name.endswith(".md") and entry.is_file(follow_symlinks=False):
+            with suppress(FileNotFoundError):  # it was removed meanwhile
+                written[entry.name] = entry.stat().st_mtime_ns
+    pages = _called(root, *written) if written else {}
+    for name in sorted(written, key=lambda name: (-written[name], f"{SPECS}/{name}" != pages[name])):
+        found.setdefault(pages[name], []).append(name)
+    return found
 
 
 def held(root):
     """The specifications that have a draft in this repository: {its path: that of the draft}."""
-    folder = root / FOLDER
-    if not folder.is_dir() or folder.is_symlink():
-        return {}
-    names = {_called(root, entry.name) for entry in os.scandir(folder) if entry.name.endswith(".md") and entry.is_file(follow_symlinks=False)}
-    return {name: f"{FOLDER}/{its[0].name}" for name in sorted(names) if (its := _all_of(root, name))}
+    return {} if (root / FOLDER).is_symlink() else {page: f"{FOLDER}/{names[0]}" for page, names in sorted(_every(root).items())}
 
 
 def place(root, name):
@@ -117,9 +126,10 @@ def accept(ws, ref):
     source.unlink()
     if _conflict(git(root, "show", f":./{name}").stdout) and not _conflict(_page_at(root, name, "HEAD")):  # it was added with the marks while it waited
         git(root, "add", "--", name)
-    for other in _all_of(root, name):  # an earlier idea with other capitals: nobody was shown it
-        _aside(ws, Path(other.name).stem, "earlier-draft", read_regular(Path(other.path)))
-        Path(other.path).unlink()
+    for other in _every(root).get(name, ()):  # an earlier idea with other capitals: nobody was shown it
+        path = root / FOLDER / other
+        _aside(ws, path.stem, "earlier-draft", read_regular(path))
+        path.unlink()
     return True
 
 
@@ -150,27 +160,100 @@ def _running(ws):
     return None
 
 
+def _files(folder):
+    """The pages that are in a folder: {name: path}."""
+    with suppress(OSError):
+        return {entry.name: Path(entry.path) for entry in os.scandir(folder) if os.path.normcase(entry.name).endswith(".md") and entry.is_file(follow_symlinks=False)}
+    return {}
+
+
+def _known(ws):
+    """The stamps of each page and of its copy, of when they said the same: {specification: [that of the page, that of the copy]}."""
+    with suppress(OSError, ValueError, AtipSpecError):
+        its = json.loads(read_regular(local(ws.root, STAMPS)))
+        return its if isinstance(its, dict) else {}
+    return {}
+
+
+def _stamps(path, copy):
+    with suppress(OSError):
+        return [file_stamp(os.lstat(path)), file_stamp(os.lstat(copy))]
+    return None
+
+
+def _settled(stamp):
+    """Whether what changes this file from now on gives it another date for sure, also where a disk counts in seconds."""
+    return time.time_ns() - max(map(int, stamp.split(":")[1:3])) > 2 * 10**9
+
+
+def _copied(page, copy):
+    """Copy a page where there is no copy of it. Returns the stamps of both, or nothing when it was written a moment ago or cannot be read."""
+    try:
+        stamp = file_stamp(os.lstat(page))  # before it is read: what changes meanwhile has another one
+        with open(page, "rb") as stream:
+            said = stream.read()
+    except OSError:
+        return None  # it was removed meanwhile, or nobody can open it
+    with open(copy, "wb") as stream:
+        stream.write(said)
+    return [stamp, file_stamp(os.lstat(copy))] if _settled(stamp) else None
+
+
+def _copy_all(there, names, folder):
+    """The first time all the pages are copied at once: to a folder of their own, that takes its name when they are all in it. If one cannot be
+    written there is none of them, as half a copy would say another thing. Returns the stamps of each one, or nothing when another session
+    did it meanwhile."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    found = {}
+    with suppress(OSError, AtipSpecError):
+        require(not any(part.is_symlink() for part in (there, *there.parents)), f"Symlink refused: {there}")
+        folder.parent.mkdir(parents=True, exist_ok=True)
+        half = tempfile.mkdtemp(prefix=HALF, dir=folder.parent)
+        with ThreadPoolExecutor(4) as pool:  # with thousands of them, what takes time is to wait for the disk
+            stamps = list(pool.map(lambda name: _copied(f"{there}{os.sep}{name}", f"{half}{os.sep}{name}"), names))
+        os.rename(half, folder)
+        found = {name: its for name, its in zip(names, stamps, strict=True) if its}
+    for left in folder.parent.glob(f"{HALF}*"):  # also of one that was stopped half way
+        shutil.rmtree(left, ignore_errors=True)
+    return found
+
+
 def keep(ws, asks, named):
     """Remember what each specification says before an action that may write it, and which ones it names. One that never said
     that it ended may have written what it named before it failed: that is set aside first. What changed between two actions, and
     none named, is of a person. Without ``asks`` nothing is moved: the client of this session asks by itself, or it is not known
-    yet. Returns what was moved."""
+    yet. A page that nobody touched since it was copied is not read again. Returns what was moved."""
     before = _running(ws)
     moved = set_aside(ws, asks, before) if before and asks else []
+    there_were, left = _known(ws), {}
+    known = {**there_were}
     for repo, root in _pages(ws):
         ready(root)
-        folder, there = local(ws.root, f"{KEPT}/{repo}"), root / SPECS
-        now = {p.name: p for p in there.glob("*.md") if p.is_file() and not p.is_symlink()} if there.is_dir() else {}
+        folder, now = local(ws.root, f"{KEPT}/{repo}"), _files(root / SPECS)
+        # Another session is writing these, and what each one said before is what counts.
+        written = set() if asks else {name for name in now if f"file:{repo}:{SPECS}/{name}" in (before or ())}
+        if now.keys() - written and not folder.exists():
+            known.update({f"file:{repo}:{SPECS}/{name}": its for name, its in _copy_all(root / SPECS, sorted(now.keys() - written), folder).items()})
         for name, path in now.items():
-            if not asks and f"file:{repo}:{SPECS}/{name}" in (before or ()):
-                continue  # another session is writing it, and what it said before is what counts
+            ref, copy = f"file:{repo}:{SPECS}/{name}", folder / name
+            if name in written:
+                left.update({ref: known[ref]} if ref in known else {})
+                continue
             with suppress(OSError, ValueError, AtipSpecError):
-                said, copy = read_regular(path), folder / name
-                if not copy.is_file() or read_regular(copy) != said:
-                    atomic(copy, said)
-        for copy in folder.glob("*.md") if folder.is_dir() else ():
-            if copy.name not in now:
+                stamps = _stamps(path, copy)
+                if not stamps or stamps != known.get(ref):
+                    said = read_regular(path)
+                    if not copy.is_file() or read_regular(copy) != said:
+                        atomic(copy, said)
+                        continue  # the next action looks at both again, and no other one
+                if stamps and _settled(stamps[0]):
+                    left[ref] = stamps
+        for name, copy in _files(folder).items():
+            if name not in now:
                 copy.unlink(missing_ok=True)
+    if left != there_were:
+        atomic(local(ws.root, STAMPS), json.dumps(left).encode())
     if asks:
         atomic(local(ws.root, RUNNING), json.dumps(sorted({*named, *(before or ())})).encode())
         atomic(local(ws.root, HEADS), json.dumps({repo: _heads(root) for repo, root in _pages(ws)}).encode())
@@ -271,11 +354,14 @@ def _seal(text):
 def resolving(ws):
     """Those with a conflict that the action that has just ended resolved: the ones that wait for a yes, and the ones that it left as
     they were here, without what the other side had."""
-    waits, ours = [], []
+    waits, ours, known = [], [], _known(ws)
     for repo, root in _pages(ws):
+        folder = local(ws.root, f"{KEPT}/{repo}")
         for path in sorted((root / SPECS).glob("*.md")):
             with suppress(OSError, ValueError, AtipSpecError):
-                copy, ref = local(ws.root, f"{KEPT}/{repo}/{path.name}"), f"file:{repo}:{SPECS}/{path.name}"
+                copy, ref = folder / path.name, f"file:{repo}:{SPECS}/{path.name}"
+                if ref in known and _stamps(path, copy) == known[ref]:
+                    continue  # nobody touched it
                 said, was = read_regular(path), read_regular(copy) if copy.is_file() else b""
                 if said != was and resolved(ws, ref):
                     waits.append(ref)
@@ -433,7 +519,7 @@ def set_aside(ws, asks, named=None, edited=()):
     else that nobody accepted: a link that changed is no matter for them. ``edited``: these were written with an
     editor, and nothing of them comes from Git, whatever it has. What was in the draft, and a copy of what moves, are
     kept in the folder of temporary files. Returns the references."""
-    found, heads, mine = [], {}, _resolved(ws)
+    found, heads, mine, known = [], {}, _resolved(ws), _known(ws)
     with suppress(OSError, ValueError, AtipSpecError):
         heads = json.loads(read_regular(local(ws.root, HEADS)))
     for repo, root in _pages(ws):
@@ -443,9 +529,15 @@ def set_aside(ws, asks, named=None, edited=()):
             name, ref = f"{SPECS}/{path.name}", f"file:{repo}:{SPECS}/{path.name}"
             if named is not None and ref not in named or path.is_symlink():
                 continue
+            if ref in known and _stamps(path, folder / path.name) == known[ref]:
+                continue  # nobody touched it
             with suppress(OSError, ValueError, AtipSpecError):
                 said, copy = read_regular(path), folder / path.name
                 was = read_regular(copy) if copy.is_file() else None
+                if was is not None and not was.strip(b"\0") and not known.get(ref, ("", "0:"))[1].startswith("0:"):
+                    was = _page_at(root, name, "HEAD")  # the machine stopped before the disk had what was copied
+                    if was is None:
+                        continue  # nothing says what there was: it stays there, and it is asked when the work ends
                 if said == was or _conflict(said) or not asks(ref, was, said):
                     continue
                 # It is of both sides, and Git needs it there without marks. One that a person resolved, or accepted, is a page as any other.

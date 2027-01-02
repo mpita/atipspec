@@ -22,7 +22,7 @@ from .graph import Graph
 from .memory import contract_issues, signatures
 from .store import UNKNOWN, Busy, Told, clean_text, emit, get, put, transaction, unread
 from .drafts import held as drafts_of
-from .workspace import LANGUAGES, SKIP, TECH, Workspace, decode, local, relative, require
+from .workspace import LANGUAGES, SKIP, TECH, Workspace, decode, file_stamp, local, relative, require
 
 MAX_PARSE = 1_000_000
 GONE, CLOSED = os.stat_result((0,) * 10), os.stat_result((S_IFREG, *(0,) * 9))  # removed, or in a closed folder
@@ -206,10 +206,6 @@ def fingerprint(path, stat):
         return digest(raw), raw
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest(), None
-
-
-def file_stamp(stat):
-    return f"{stat.st_size}:{stat.st_mtime_ns}:{stat.st_ctime_ns}:{stat.st_ino}:{stat.st_mode}"
 
 
 def validate_projections(graph, ws):

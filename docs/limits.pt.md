@@ -80,6 +80,8 @@ O AtipSpec pede uma vez ao assistente que confira o que mudou, e só avisa você
 
 A detecção de acesso, segredos e entrada externa usa listas curtas de sinais. Detecta links quebrados entre especificação e código; não um texto errado. A linha que diz o que falta a uma funcionalidade procura arquivos novos e nomes novos de funções ou classes: não nota uma escrita dentro de uma função que já existia.
 
+Um arquivo é lido de novo quando mudam o seu tamanho ou as suas datas. No Windows não se vê um programa que escreve outro texto do mesmo comprimento e volta a pôr a data anterior.
+
 ## Entre clones e máquinas
 
 Uma funcionalidade deixada pela metade aqui e terminada por outra pessoa no clone dela pode ainda parecer pela metade aqui. A coordenação é por máquina; a equipe compartilha pelo Git. Um commit é de um colega quando está em uma branch de um remoto do Git e não foi feito aqui. O seu próprio pull request, integrado lá com squash ou rebase, volta como um dos deles. Os que chegam de outro jeito (`git cherry-pick`, `git merge --squash`, um pull de uma pasta ou de um endereço solto, `gh pr checkout`) contam como seus, e ele pergunta. Também pergunta quando um merge junta a sua alteração e a deles no mesmo teste ou verificação. Esse histórico é local: um script ou um processo em segundo plano que o falsifique pode fazer um teste enfraquecido parecer a alteração de um colega, ou pular o acordo de uma especificação. A integração em branches protegidas depende das regras do repositório.

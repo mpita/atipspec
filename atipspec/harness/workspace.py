@@ -140,6 +140,11 @@ def local(root: Path, value: str) -> Path:
     return path
 
 
+def file_stamp(stat):
+    """A file with the same stamp as before has the same in it: nobody reads it again."""
+    return f"{stat.st_size}:{stat.st_mtime_ns}:{stat.st_ctime_ns}:{stat.st_ino}:{stat.st_mode}"
+
+
 def atomic(path: Path, data: bytes):
     """Publish a complete file in one rename, never following an existing link."""
     require(not any(p.is_symlink() for p in (path, *path.parents)), f"Symlink refused: {path}")
