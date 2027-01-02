@@ -659,6 +659,9 @@ def _finish(db, ws, start, task, reports, untested=None, checked=None, evidence=
         status = task["status"] = status if optional else "waiting_approval"
         # Everything reviewable, settled before or not: this decision replaces the earlier one.
         unreviewed = [item for c in receipt["quality"] if c["name"] == "security review" for item in c.get("items", [])]
+        # Who said that they look at it is asked whether they did, and not to accept what nobody saw.
+        own = bool(by_hand) and not rest and bool(task.get("chat")) and (task["looks"] or {}).get("by") == "person" and not any(one["how"] for its in by_hand.values() for one in its.values())
+        also = {} if own or untested else deciding.also(db, ws, task, found, beside)
         review = [item for c in receipt["quality"] for item in c.get("items", []) if item not in unreviewed]
         if risk.get("spec"):  # first what is wanted, on its own; the rest is asked once it is agreed
             approvals.request(task, action="edit", level=risk["level"], files=task["files"], reason=risk["reason"], risk=risk)
@@ -673,12 +676,10 @@ def _finish(db, ws, start, task, reports, untested=None, checked=None, evidence=
                                     **({"seen": {ref: {ac: one["mark"] for ac, one in its.items()} for ref, its in by_hand.items()},
                                         "how": {ref: {ac: one["how"] for ac, one in its.items()} for ref, its in by_hand.items()},
                                         "specification": specs.to_accept(by_hand)} if by_hand else {}),
-                                    # Who said that they look at it is asked whether they did, and not to accept what nobody saw.
-                                    **({"own": True} if by_hand and not rest and task.get("chat") and (task["looks"] or {}).get("by") == "person" and not any(
-                                        one["how"] for its in by_hand.values() for one in its.values()) else {}),
+                                    **({"own": True} if own else {}), **({"also": also} if also else {}),
                                     "tests": _proof(db, ws, receipt, task, relevant, after, unattributed),
                                     **({"untested": {"reason": untested}} if untested else {}),
-                                    "accepts": {p: after.get(p) for p in relevant}})
+                                    "accepts": {p: after.get(p) for p in sorted({*relevant, *also.get("spec", ())})}})
         task["approval"].update({"optional": True} if optional else {})
         receipt["decision"] = task["approval"]["brief"]
         emit(db, "approval.requested", action=task["approval"]["action"], level=risk["level"], files=task["files"][:16])

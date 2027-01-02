@@ -38,7 +38,7 @@ atipspec workspace restore 20270110T091500-before-update-3f2a1b.db
 
 Only a person puts one back, in their terminal. What there was is copied too. To go back to an earlier version, put the copy back, and install that version before you open your assistant.
 
-A task that began with one 1.x version can end with another one, earlier or later. Only one notice is lost when 1.0 ends a task that 1.1 began: that the code of a specification changed and its page did not. It never stopped a task.
+A task that began with one 1.x version can end with another one, earlier or later. Only one notice is lost when 1.0 ends a task that 1.1 began: that the code of a specification changed and its page did not. It never stopped a task. And if the [change of something that was decided](artifacts.md#decisions) waits for your yes, 1.0 takes it for a specification that is not finished: it asks whether the work is apart from `.atipspec/specs/NAME.md`, a file that is not there. Say that it is: the draft stays as it was, for when you come back.
 
 ## Earlier versions
 

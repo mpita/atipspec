@@ -150,7 +150,8 @@ def yeses(db):
     found = {}
     for (body,) in db.execute("SELECT body FROM approvals WHERE decision='approved' AND json_extract(body,'$.given_up') IS NULL AND instr(body,?) "
                               "ORDER BY created DESC,rowid DESC", (f":{drafts.DECISIONS}/",)):
-        for ref, mark in (json.loads(body).get("spec") or {}).items():
+        its = json.loads(body)
+        for ref, mark in {**(its.get("spec") or {}), **(its.get("also") or {}).get("spec", {})}.items():
             if not mark.startswith("apart "):  # that one was to something else: see specs.beside
                 found.setdefault(ref, []).append(mark)
     return found

@@ -188,6 +188,44 @@ class WhatIsLeftAfterTheYes(Said):
         self.assertEqual(self.status(), ["completed"])
 
 
+class HowTheWorkEnds(Said):
+    """A person has to accept how it ends, and something is to be decided too: that is one question."""
+
+    LINES = ["Los correos se guardan en minúscula", "Por qué: dos personas escribieron el mismo de dos maneras."]
+    PATH = f"{DECIDED}/emails.md"
+
+    def migration(self, at):
+        self.says("Añade el correo a la tabla de usuarios, y desde ahora los correos se guardan en minúscula: apúntalo")
+        self.assertIsNone(self.edit("db/migrations/003_email.sql", "ALTER TABLE users ADD COLUMN email text;\n", *at))
+        self.writes(self.PATH, f"# {self.LINES[0]}\n\n{self.LINES[1]}\n")
+        code, text = self.agent("finish", session=at[0], name=at[1])
+        self.assertNotEqual(code, 0)
+        rows = text.split("\n")
+        self.assertIn(f"  - Decisión: {self.LINES[0]}", rows)
+        return [row.removeprefix("  - ") for row in rows[next(n for n, row in enumerate(rows) if "word for word" in row) + 1:] if row.startswith("  - ")]
+
+    @in_both
+    def test_one_yes_takes_both(self, at):
+        lines = self.migration(at)
+        self.assertEqual(self.ends(shown(lines, ASK["accept"], "La columna está.")), "")
+        self.assertIn(f"What is decided is saved: {self.PATH}", self.says("sí"))
+        code, text = self.agent("finish", session=at[0], name=at[1])
+        self.assertEqual(code, 0, text)
+        self.assertNotIn("Proposed", text)
+        self.assertEqual((self.status(), len(self.decided())), (["completed"], 1))
+        self.assertIn("Current decisions apply", self.told("Guarda los correos de los pedidos"))
+
+    @in_both
+    def test_only_what_they_read_is_decided(self, at):
+        lines = self.migration(at)
+        left = [line for line in lines if not any(its in line for its in self.LINES)]
+        self.assertIn(self.LINES[0], self.ends(shown(left, ASK["accept"], "La columna está.")))
+        self.assertEqual(self.ends(shown(lines, ASK["accept"], "La columna está.")), "")
+        self.write(".atipspec/drafts/decisions/emails.md", f"# {self.LINES[0]}, o no\n")
+        self.assertIn("nothing was approved", self.says("sí"))
+        self.assertEqual((self.there(self.PATH), self.decided()), (None, []))
+
+
 class WhatTheyAccepted(Said):
     @in_both
     def test_what_the_last_commit_says_does_not_take_its_place(self, at):

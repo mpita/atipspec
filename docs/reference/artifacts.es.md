@@ -389,18 +389,22 @@ affects: [app/store.py]
 Why: each country has its own.
 ```
 
-El título dice qué se decide. El resto es texto libre, y todo él forma parte de lo que aceptas: lees cada párrafo y cada punto de una lista como una
-línea, con el título bajo el que está. Lo que va entre los dos `---` es una pista para quien lo busca, y no se pregunta por ello, salvo
+El título dice qué se decide. El resto es texto libre, y todo él forma parte de lo que aceptas. Lees cada párrafo y cada punto de una lista como una
+línea, con lo que dice qué es: el título bajo el que está, la línea terminada en `:` que va justo antes, el punto dentro del que está y, en una lista de opciones, si es
+la elegida (`[x]`). Un párrafo largo se lee por frases. La página tal cual, pegada en el chat, también cuenta como leída. Lo que va entre los dos `---` es una pista para quien lo busca, y no se pregunta por ello, salvo
 `status: retired`, `superseded` o `rejected`, que lo deja sin vigencia.
 
 Se propone en `.atipspec/drafts/decisions/NAME.md`, fuera de Git, y tu sí lo guarda. Es el mismo camino que el de una especificación, y las dos pueden
 llamarse igual. La pregunta es «¿Lo dejamos decidido así?» o, cuando en la misma propuesta hay una especificación, la de la especificación: un solo sí
-vale para las dos. Cada sí es para lo que propuso esa sesión y tú leíste.
+vale para las dos. Cada sí es para lo que propuso esa sesión y leíste en el mensaje al que contestas: uno que no dice nada de lo que espera no decide nada.
 
 - Lo que se decide por primera vez no detiene nada: el trabajo sigue y se te pregunta al final. Si no contestas, espera como propuesto y se
-  pregunta con la siguiente propuesta de esa sesión. Si va solo, termina con tu sí, sin pruebas ni revisión.
-- Cambiar lo decidido, o retirarlo, se propone igual: lees qué se decide ahora y qué estaba decidido hasta entonces, y no se escribe código antes de tu sí. Con un no, lo decidido se queda. Su archivo no se borra: el borrador dice `status: retired`, y queda como lo que se decidió en su día.
-- Lo que el asistente escribe en `.atipspec/decisions/` pasa al borrador, y la página vuelve a decir lo que habías aceptado. Lo que escribes tú ahí a mano se queda, y lo que trae Git también.
+  pregunta con la siguiente propuesta de esa sesión. Cuando tienes que aceptar cómo termina el trabajo, va en esa misma pregunta. Si va solo, termina con tu sí, sin pruebas ni revisión.
+- Cambiar lo decidido, o retirarlo, se propone igual: lees qué se decide ahora y qué estaba decidido hasta entonces, y no se escribe código antes de tu sí. Si mientras tanto escribes sobre otra cosa, se te pregunta una vez si va aparte. Con un no, lo decidido se queda. Borrar su archivo es proponerlo: el archivo vuelve a estar ahí, su borrador dice `status: retired` y, con tu sí, queda como lo que se decidió en su día.
+- Después de tu sí, lo que quede de lo que pediste sigue en el mismo trabajo. Si escribes «no, déjalo» antes de que termine esa respuesta, la página vuelve a decir lo que decía.
+- Lo que el asistente escribe en `.atipspec/decisions/` pasa al borrador, y la página vuelve a decir lo que habías aceptado. Lo que escribes tú ahí a mano se queda, y lo que trae o se lleva Git también: una rama, un commit anterior, un revert o un stash. No se te pregunta por ello.
+- Cuenta tu último sí a cada página. De cualquier otro texto que tenga, también uno que aceptaste antes, a los asistentes se les dice que no consta ningún sí, o que después hubo otro.
+- Una página que no cabe en el chat (6.000 caracteres) no se puede aceptar: en ella queda lo que se decide y por qué, y el resto va en un documento que cite. Tampoco una que diga en su propio texto que solo está propuesta.
 - Mientras espera, a los asistentes se les dice que está propuesto y que nadie lo ha aceptado, con lo que está vigente al lado.
 
 Un proyecto con entrega guiada (tiene `.atipspec/config.yaml`) conserva su formato y la aceptación del contrato:

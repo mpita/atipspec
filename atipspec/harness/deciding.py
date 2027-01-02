@@ -6,7 +6,8 @@ proposal of the same session, in one question. What another session proposed is 
 
 from __future__ import annotations
 
-from . import approvals, chat, drafts, specs, tracking
+from ..trust import read_regular
+from . import approvals, chat, decisions, drafts, specs, tracking
 from .clients import CLIENTS
 from .records import started
 
@@ -34,6 +35,19 @@ def apart(task, changed):
     """The pages that go on waiting by themselves when this work ends, as it did something else: see goes_on."""
     waits = {*specs.pending(task)}
     return set() if not waits or task.get("beside") or specs.holding(task) or not {*changed} & {*task["files"]} - waits else waits
+
+
+def also(db, ws, task, found, refs):
+    """What this work proposes to decide, to be asked in the same question as how it ends, when a person has to accept that: {"spec": what they say yes to,
+    "must": the lines that they read}. Nothing when it is not ready, nor where a client asks it in a window of its own."""
+    asked = specs.question(db, ws, task, found) if refs and task.get("chat") else {}
+    if "missing" in asked or not asked.get("must") or asked["spec"].keys() != {*refs}:
+        return {}
+    for ref in refs:  # what its page will have is what there is now: else it would be another work than the one that they accept
+        _, repo, name = ref.split(":", 2)
+        if decisions.accepted(raw := read_regular(drafts.place(ws.repository(repo), name))) != raw:
+            return {}
+    return {"spec": asked["spec"], "must": chat.told(asked["must"], asked.get("outside"), task["chat"], asked.get("decided"))}
 
 
 def _takes(db, ws, task, refs, start, current):

@@ -38,7 +38,7 @@ atipspec workspace restore 20270110T091500-before-update-3f2a1b.db
 
 Solo una persona repone una, en su terminal. También se copia lo que había. Para volver a una versión anterior, repón la copia e instala esa versión antes de abrir tu asistente.
 
-Una tarea que empezó con una versión 1.x puede terminar con otra, anterior o posterior. Solo se pierde un aviso cuando la 1.0 termina una tarea que empezó la 1.1: que el código de una especificación cambió y su página no. Ese aviso nunca detuvo una tarea.
+Una tarea que empezó con una versión 1.x puede terminar con otra, anterior o posterior. Solo se pierde un aviso cuando la 1.0 termina una tarea que empezó la 1.1: que el código de una especificación cambió y su página no. Ese aviso nunca detuvo una tarea. Y si el [cambio de algo decidido](artifacts.md#decisions) espera tu sí, la 1.0 lo toma por una especificación sin terminar: pregunta si el trabajo va aparte de `.atipspec/specs/NAME.md`, un archivo que no existe. Di que sí: el borrador se queda como estaba, para cuando vuelvas.
 
 ## Versiones anteriores
 

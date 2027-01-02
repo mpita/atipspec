@@ -218,9 +218,10 @@ def question(approval):
 # ``untested``: why it ends without tests, which holds while the content that it accepts is the same.
 # ``seen``: what no test proves, as it was. ``own``: the person says that they looked themselves; without it they only accept it.
 # ``how``: how the assistant said that it checked each one. ``looks``: who looks at what no test proves, as they were told.
+# ``also``: what is decided with it, when that was waiting too: the texts, and the lines that they read.
 # ``words``: what they wrote. ``shown``: when they were shown it. ``removes``: the tests that go with what they no longer ask for.
 KEPT = ("whole", "content", "accepts", "spec", "no_tdd", "seen", "own", "how", "unreviewed", "unrun", "snapshot", "revisions", "untested",
-        "looks", "words", "shown", "authorizes", "verified", "factors", "held", "removes")
+        "looks", "words", "shown", "authorizes", "verified", "factors", "held", "removes", "also")
 
 
 def request(task, *, action, level, files, reason, via="cli", call=None, review=(), risk=None, command=None):
@@ -277,7 +278,7 @@ def must_show(task):
     ends = [say.say(DECIDES, task.get("chat") or task.get("speaks"))] if "accepts" in asks and asks.get("level") in RANKS[2:] and not asks.get("untested") and not asks.get("own") else []
     return [*ends, *facts, *(name for name in named if not any(name in fact for fact in facts)),
             *(text for ref, its in (asks.get("seen") or {}).items() for ac in its
-              if (text := agreed.get(ref, {}).get("criteria", {}).get(ac, {}).get("text")))]
+              if (text := agreed.get(ref, {}).get("criteria", {}).get(ac, {}).get("text"))), *(asks.get("also") or {}).get("must", ())]
 
 
 def says(asks, lang):
@@ -724,7 +725,7 @@ def _record(db, task, request_, decision, identity, requester, note, *, method="
         note = note or (request_.get("untested") or {}).get("reason")
     if decision == "approved":
         task["_note"] = task.get("_note") if any(map(request_.get, ("command", "no_tdd", "seen"))) else None  # what they asked to change is there
-        task["specified"] = {**(task.get("specified") or {}), **(request_.get("spec") or {})}
+        task["specified"] = {**(task.get("specified") or {}), **(request_.get("spec") or {}), **(request_.get("also") or {}).get("spec", {})}
         task.pop("_unwanted", None)  # what they want now is this
         for key in ("authorized_deletions", "_back"):  # one that came back, and goes again with this yes
             if request_.get("held") and task.get(key):
