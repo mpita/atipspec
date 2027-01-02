@@ -59,6 +59,8 @@ the package (`atipspec/resources/`), so both editable and regular installs work.
 - `scripts/smoke_test.py`: the installed CLI through a whole change. `scripts/save_project.py`: saves one of those projects.
 - `scripts/scale.py`: made-up projects of three sizes, up to 10,000 files and 2,000 specifications, and how long each event of a client takes in them.
   `--limits` ends with 1 when one takes more than it may or is no answer, and with 2 when it was done too few times to say so. Measure before and after a change that reads or writes more.
+- `scripts/measure.py`: what this version costs and gives in the everyday conversations of `tests/everyday.py` (text told to the
+  assistant, context that is of use, time, questions to the person), against a record kept in `tests/data/`.
 
 ## Making changes
 

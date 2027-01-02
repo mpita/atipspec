@@ -1,0 +1,573 @@
+{
+ "conversations": [
+  {
+   "client": "claude",
+   "left_open": [],
+   "name": "small_change",
+   "questions": [],
+   "request_tokens": 162,
+   "requests": 1,
+   "sessions": 1,
+   "start_characters": 281,
+   "stuck": null,
+   "tokens": 274,
+   "tokens_when_stopped": 0
+  },
+  {
+   "client": "codex",
+   "left_open": [],
+   "name": "small_change",
+   "questions": [],
+   "request_tokens": 162,
+   "requests": 1,
+   "sessions": 1,
+   "start_characters": 281,
+   "stuck": null,
+   "tokens": 274,
+   "tokens_when_stopped": 0
+  },
+  {
+   "client": "claude",
+   "left_open": [],
+   "name": "new_feature",
+   "questions": [
+    {
+     "answer": "yes",
+     "cause": "what a specification asks for",
+     "how": "chat",
+     "needless": null
+    }
+   ],
+   "request_tokens": 162,
+   "requests": 1,
+   "sessions": 1,
+   "start_characters": 281,
+   "stuck": null,
+   "tokens": 581,
+   "tokens_when_stopped": 171
+  },
+  {
+   "client": "codex",
+   "left_open": [],
+   "name": "new_feature",
+   "questions": [
+    {
+     "answer": "yes",
+     "cause": "what a specification asks for",
+     "how": "chat",
+     "needless": null
+    }
+   ],
+   "request_tokens": 162,
+   "requests": 1,
+   "sessions": 1,
+   "start_characters": 281,
+   "stuck": null,
+   "tokens": 581,
+   "tokens_when_stopped": 171
+  },
+  {
+   "client": "claude",
+   "left_open": [],
+   "name": "feature_changed_once",
+   "questions": [
+    {
+     "answer": "another thing",
+     "cause": "what a specification asks for",
+     "how": "chat",
+     "needless": null
+    },
+    {
+     "answer": "yes",
+     "cause": "what a specification asks for",
+     "how": "chat",
+     "needless": null
+    }
+   ],
+   "request_tokens": 162,
+   "requests": 1,
+   "sessions": 1,
+   "start_characters": 281,
+   "stuck": null,
+   "tokens": 810,
+   "tokens_when_stopped": 259
+  },
+  {
+   "client": "codex",
+   "left_open": [],
+   "name": "feature_changed_once",
+   "questions": [
+    {
+     "answer": "another thing",
+     "cause": "what a specification asks for",
+     "how": "chat",
+     "needless": null
+    },
+    {
+     "answer": "yes",
+     "cause": "what a specification asks for",
+     "how": "chat",
+     "needless": null
+    }
+   ],
+   "request_tokens": 162,
+   "requests": 1,
+   "sessions": 1,
+   "start_characters": 281,
+   "stuck": null,
+   "tokens": 810,
+   "tokens_when_stopped": 259
+  },
+  {
+   "client": "claude",
+   "left_open": [],
+   "name": "feature_refused",
+   "questions": [
+    {
+     "answer": "another thing",
+     "cause": "what a specification asks for",
+     "how": "chat",
+     "needless": null
+    }
+   ],
+   "request_tokens": 162,
+   "requests": 2,
+   "sessions": 1,
+   "start_characters": 281,
+   "stuck": null,
+   "tokens": 488,
+   "tokens_when_stopped": 120
+  },
+  {
+   "client": "codex",
+   "left_open": [],
+   "name": "feature_refused",
+   "questions": [
+    {
+     "answer": "another thing",
+     "cause": "what a specification asks for",
+     "how": "chat",
+     "needless": null
+    }
+   ],
+   "request_tokens": 162,
+   "requests": 2,
+   "sessions": 1,
+   "start_characters": 281,
+   "stuck": null,
+   "tokens": 488,
+   "tokens_when_stopped": 120
+  },
+  {
+   "client": "claude",
+   "left_open": [],
+   "name": "sensitive_file",
+   "questions": [
+    {
+     "answer": "yes",
+     "cause": "sensitive code, before it is written",
+     "how": "chat",
+     "needless": null
+    }
+   ],
+   "request_tokens": 0,
+   "requests": 1,
+   "sessions": 1,
+   "start_characters": 281,
+   "stuck": null,
+   "tokens": 178,
+   "tokens_when_stopped": 218
+  },
+  {
+   "client": "codex",
+   "left_open": [],
+   "name": "sensitive_file",
+   "questions": [
+    {
+     "answer": "yes",
+     "cause": "sensitive code, before it is written",
+     "how": "chat",
+     "needless": null
+    }
+   ],
+   "request_tokens": 0,
+   "requests": 1,
+   "sessions": 1,
+   "start_characters": 281,
+   "stuck": null,
+   "tokens": 178,
+   "tokens_when_stopped": 218
+  },
+  {
+   "client": "claude",
+   "left_open": [],
+   "name": "deletion",
+   "questions": [],
+   "request_tokens": 0,
+   "requests": 1,
+   "sessions": 1,
+   "start_characters": 281,
+   "stuck": null,
+   "tokens": 94,
+   "tokens_when_stopped": 37
+  },
+  {
+   "client": "codex",
+   "left_open": [],
+   "name": "deletion",
+   "questions": [
+    {
+     "answer": "yes",
+     "cause": "deletes files or unsaved work",
+     "how": "chat",
+     "needless": null
+    }
+   ],
+   "request_tokens": 0,
+   "requests": 1,
+   "sessions": 1,
+   "start_characters": 281,
+   "stuck": null,
+   "tokens": 165,
+   "tokens_when_stopped": 271
+  },
+  {
+   "client": "claude",
+   "left_open": [],
+   "name": "commit_and_push",
+   "questions": [
+    {
+     "answer": "yes",
+     "cause": "publishes or merges work",
+     "how": "window",
+     "needless": null
+    }
+   ],
+   "request_tokens": 162,
+   "requests": 2,
+   "sessions": 1,
+   "start_characters": 281,
+   "stuck": null,
+   "tokens": 274,
+   "tokens_when_stopped": 0
+  },
+  {
+   "client": "codex",
+   "left_open": [],
+   "name": "commit_and_push",
+   "questions": [
+    {
+     "answer": "yes",
+     "cause": "publishes or merges work",
+     "how": "chat",
+     "needless": null
+    }
+   ],
+   "request_tokens": 162,
+   "requests": 2,
+   "sessions": 1,
+   "start_characters": 281,
+   "stuck": null,
+   "tokens": 345,
+   "tokens_when_stopped": 263
+  },
+  {
+   "client": "claude",
+   "left_open": [],
+   "name": "two_features",
+   "questions": [
+    {
+     "answer": "yes",
+     "cause": "what a specification asks for",
+     "how": "chat",
+     "needless": null
+    },
+    {
+     "answer": "yes",
+     "cause": "what a specification asks for",
+     "how": "chat",
+     "needless": null
+    }
+   ],
+   "request_tokens": 162,
+   "requests": 2,
+   "sessions": 1,
+   "start_characters": 281,
+   "stuck": null,
+   "tokens": 792,
+   "tokens_when_stopped": 229
+  },
+  {
+   "client": "codex",
+   "left_open": [],
+   "name": "two_features",
+   "questions": [
+    {
+     "answer": "yes",
+     "cause": "what a specification asks for",
+     "how": "chat",
+     "needless": null
+    },
+    {
+     "answer": "yes",
+     "cause": "what a specification asks for",
+     "how": "chat",
+     "needless": null
+    }
+   ],
+   "request_tokens": 162,
+   "requests": 2,
+   "sessions": 1,
+   "start_characters": 281,
+   "stuck": null,
+   "tokens": 792,
+   "tokens_when_stopped": 229
+  },
+  {
+   "client": "claude",
+   "left_open": [],
+   "name": "taken_up_by_the_other",
+   "questions": [
+    {
+     "answer": "yes",
+     "cause": "what a specification asks for",
+     "how": "chat",
+     "needless": null
+    }
+   ],
+   "request_tokens": 391,
+   "requests": 2,
+   "sessions": 2,
+   "start_characters": 439,
+   "stuck": null,
+   "tokens": 905,
+   "tokens_when_stopped": 120
+  },
+  {
+   "client": "codex",
+   "left_open": [],
+   "name": "taken_up_by_the_other",
+   "questions": [
+    {
+     "answer": "yes",
+     "cause": "what a specification asks for",
+     "how": "chat",
+     "needless": null
+    }
+   ],
+   "request_tokens": 391,
+   "requests": 2,
+   "sessions": 2,
+   "start_characters": 439,
+   "stuck": null,
+   "tokens": 905,
+   "tokens_when_stopped": 120
+  },
+  {
+   "client": "claude",
+   "left_open": [],
+   "name": "without_tests",
+   "questions": [
+    {
+     "answer": "yes",
+     "cause": "to end without tests",
+     "how": "chat",
+     "needless": null
+    }
+   ],
+   "request_tokens": 0,
+   "requests": 1,
+   "sessions": 1,
+   "start_characters": 281,
+   "stuck": null,
+   "tokens": 332,
+   "tokens_when_stopped": 401
+  },
+  {
+   "client": "codex",
+   "left_open": [],
+   "name": "without_tests",
+   "questions": [
+    {
+     "answer": "yes",
+     "cause": "to end without tests",
+     "how": "chat",
+     "needless": null
+    }
+   ],
+   "request_tokens": 0,
+   "requests": 1,
+   "sessions": 1,
+   "start_characters": 281,
+   "stuck": null,
+   "tokens": 332,
+   "tokens_when_stopped": 401
+  },
+  {
+   "client": "claude",
+   "left_open": [],
+   "name": "change_of_a_teammate",
+   "questions": [
+    {
+     "answer": "yes",
+     "cause": "what a specification asks for",
+     "how": "chat",
+     "needless": null
+    },
+    {
+     "answer": "yes",
+     "cause": "what a specification asks for",
+     "how": "chat",
+     "needless": "nothing new"
+    }
+   ],
+   "request_tokens": 162,
+   "requests": 1,
+   "sessions": 1,
+   "start_characters": 281,
+   "stuck": null,
+   "tokens": 797,
+   "tokens_when_stopped": 240
+  },
+  {
+   "client": "codex",
+   "left_open": [],
+   "name": "change_of_a_teammate",
+   "questions": [
+    {
+     "answer": "yes",
+     "cause": "what a specification asks for",
+     "how": "chat",
+     "needless": null
+    },
+    {
+     "answer": "yes",
+     "cause": "what a specification asks for",
+     "how": "chat",
+     "needless": "nothing new"
+    }
+   ],
+   "request_tokens": 162,
+   "requests": 1,
+   "sessions": 1,
+   "start_characters": 281,
+   "stuck": null,
+   "tokens": 797,
+   "tokens_when_stopped": 240
+  },
+  {
+   "client": "claude",
+   "left_open": [],
+   "name": "after_a_compaction",
+   "questions": [
+    {
+     "answer": "yes",
+     "cause": "what a specification asks for",
+     "how": "chat",
+     "needless": null
+    }
+   ],
+   "request_tokens": 162,
+   "requests": 2,
+   "sessions": 2,
+   "start_characters": 1306,
+   "stuck": null,
+   "tokens": 969,
+   "tokens_when_stopped": 184
+  },
+  {
+   "client": "codex",
+   "left_open": [],
+   "name": "after_a_compaction",
+   "questions": [
+    {
+     "answer": "yes",
+     "cause": "what a specification asks for",
+     "how": "chat",
+     "needless": null
+    }
+   ],
+   "request_tokens": 162,
+   "requests": 2,
+   "sessions": 2,
+   "start_characters": 1306,
+   "stuck": null,
+   "tokens": 969,
+   "tokens_when_stopped": 184
+  },
+  {
+   "client": "claude",
+   "left_open": [],
+   "name": "cycle_of_tests_beside_a_guarded_file",
+   "questions": [
+    {
+     "answer": "yes",
+     "cause": "what a specification asks for",
+     "how": "chat",
+     "needless": null
+    }
+   ],
+   "request_tokens": 162,
+   "requests": 1,
+   "sessions": 1,
+   "start_characters": 281,
+   "stuck": null,
+   "tokens": 529,
+   "tokens_when_stopped": 120
+  },
+  {
+   "client": "codex",
+   "left_open": [],
+   "name": "cycle_of_tests_beside_a_guarded_file",
+   "questions": [
+    {
+     "answer": "yes",
+     "cause": "what a specification asks for",
+     "how": "chat",
+     "needless": null
+    }
+   ],
+   "request_tokens": 162,
+   "requests": 1,
+   "sessions": 1,
+   "start_characters": 281,
+   "stuck": null,
+   "tokens": 529,
+   "tokens_when_stopped": 120
+  }
+ ],
+ "fixed_tokens": 2172,
+ "quality": {
+  "languages": {
+   "en": {
+    "arrived": 184,
+    "arrives": 12,
+    "either": 12,
+    "in_sight": 0,
+    "matters": 27,
+    "useful": 31
+   },
+   "es": {
+    "arrived": 156,
+    "arrives": 18,
+    "either": 18,
+    "in_sight": 0,
+    "matters": 30,
+    "useful": 37
+   },
+   "pt": {
+    "arrived": 48,
+    "arrives": 4,
+    "either": 4,
+    "in_sight": 0,
+    "matters": 12,
+    "useful": 10
+   }
+  },
+  "request_tokens": 36121,
+  "requests": 72,
+  "start_characters": 52
+ },
+ "real_tokens": null,
+ "version": "1.0.1"
+}
