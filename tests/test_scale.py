@@ -64,13 +64,17 @@ class MadeUpProjects(unittest.TestCase):
 
 class Limits(unittest.TestCase):
     def row(self, **fields):
-        return {"size": "medium", "part": "events", "what": "request", "with": "", "event": True, "p95": 0.9, "worst": 1.2, **fields}
+        return {"size": "medium", "part": "events", "what": "request", "with": "", "event": True, "times": 20, "p95": 0.9, "worst": 1.2, "refused": [],
+                **fields}
 
     def test_each_limit_that_is_not_met_is_named(self):
         self.assertEqual(scale.over([self.row()]), [])
         self.assertEqual(scale.over([self.row(), self.row(p95=1.4)]), ["medium, request: 95 of 100 take up to 1.4 s, and the limit is 1 s"])
         self.assertEqual(scale.over([self.row(size="large", p95=1.4)]), [])
         self.assertEqual(scale.over([self.row(worst=6.0)]), ["medium, request: one took 6.0 s, and none may take more than 5 s"])
+
+    def test_what_is_refused_is_no_answer(self):
+        self.assertEqual(scale.over([self.row(refused=["It is busy."])]), ["medium, request: 1 of 20 refused, such as: It is busy."])
 
     def test_with_drafts_or_more_sessions_only_the_longest_counts(self):
         self.assertEqual(scale.over([self.row(part="drafts-20", p95=4.0, worst=4.0, **{"with": "20 drafts"})]), [])

@@ -2,7 +2,7 @@
 
     python -m scripts.scale                                     everything, one size after another
     python -m scripts.scale medium --part events --limits       one part of one size, against the limits
-    python -m scripts.scale large --seconds 300 --keep FOLDER   more times each thing, and the project is made only once
+    python -m scripts.scale large --seconds 90 --keep FOLDER    more times each thing, and the project is made only once
     PYTHONPATH=<a checkout> python scripts/scale.py             the AtipSpec of that checkout
 
 Nothing here is a real project. AtipSpec runs as the clients run it, one process for each event, with a home of its own. Each
@@ -45,6 +45,7 @@ ATIPSPEC = (sys.executable, "-P", "-m", "atipspec")
 LIMITS = {"small": 1, "medium": 1, "large": 2}  # seconds in which 95 of each 100 events of a client are answered
 NEVER = 5  # seconds that no event takes
 PATIENCE = 30  # seconds: then a client goes on without an answer
+THINKS = 3  # seconds, at most, until an assistant does the next thing, where there are several at once
 # Files, specifications, decisions and yeses.
 SIZES = {"small": (500, 50, 50, 250), "medium": (2000, 200, 200, 1000), "large": (10_000, 2000, 2000, 10_000)}
 AREAS = ("billing orders stock shipping members payroll reports catalogue refunds support pricing suppliers returns loyalty "
@@ -268,7 +269,7 @@ class Project:
         self.root, home = folder / "project", folder / "home"
         home.mkdir()
         self.env, self.samples, self.works = environment(home), defaultdict(list), itertools.count()
-        self.state = ""  # what is not as usual in the project, for those that compare
+        self.state, self.thinks = "", 0  # what is not as usual in the project, for those that compare
 
     def git(self, *args, said=None):
         return subprocess.run(["git", *args], cwd=self.root, env=self.env, input=said, stdout=subprocess.PIPE, check=True).stdout
@@ -286,7 +287,7 @@ class Project:
             if hasattr(os, "wait4"):
                 _, status, used = os.wait4(process.pid, 0)
                 process.returncode = os.waitstatus_to_exitcode(status)
-            sample = {"ended": process.wait(), "seconds": time.perf_counter() - start, "characters": None, "refused": False}
+            sample = {"ended": process.wait(), "seconds": time.perf_counter() - start, "characters": None, "refused": None}
             late.cancel()
             sample["gave_up"] = bool(patience) and sample["seconds"] >= patience
             sample["processor"] = used and used.ru_utime + used.ru_stime
@@ -298,11 +299,14 @@ class Project:
     def event(self, what, name, session, **fields):
         """What a client sends. Returns whether what the assistant was about to do goes on: when it is asked, the person says yes."""
         said = {"hook_event_name": name, "session_id": session, "cwd": str(self.root), "permission_mode": "default", **fields}
+        time.sleep(random.uniform(0, self.thinks))
         text, sample = self.run(what, *ATIPSPEC, "hook", "claude", said=json.dumps(said), patience=PATIENCE)
         reply = json.loads(text or "{}")
         own = reply.get("hookSpecificOutput", {})
-        sample["characters"] = len(own.get("additionalContext") or own.get("permissionDecisionReason") or reply.get("reason") or "")
-        sample["refused"] = not sample["gave_up"] and (own.get("permissionDecision") == "deny" or sample["ended"] != 0)
+        told = own.get("additionalContext") or own.get("permissionDecisionReason") or reply.get("reason") or ""
+        sample["characters"] = len(told)
+        if not sample["gave_up"] and (own.get("permissionDecision") == "deny" or sample["ended"] != 0):
+            sample["refused"] = told[:200] or f"it ended with {sample['ended']}"
         return not sample["gave_up"] and not sample["refused"]
 
     def work(self, _=None):
@@ -335,14 +339,18 @@ def repeat(action, times, seconds, at_once=1):
 
 
 # Each part: what it measures in a project, and what else it says of it.
+def unread(project, *_):
+    """The first session in a project that AtipSpec has not read: who has just cloned it waits for this."""
+    for path in project.root.glob(".atipspec/index.db*"):
+        path.unlink()
+    project.event("start of a session, nothing read yet", "SessionStart", "first", source="startup")
+
+
 def reading(project, times, seconds):
     """The first reading, and the next one when a file has changed."""
-    def forget():
+    def first(_):
         for path in project.root.glob(".atipspec/index.db*"):
             path.unlink()
-
-    def first(_):
-        forget()
         project.run("first reading", *ATIPSPEC, "index")
 
     def again(number):
@@ -350,12 +358,9 @@ def reading(project, times, seconds):
         path.write_bytes(path.read_bytes() + b"\n\nLAST = 1\n")
         project.run("reading again, a file changed", *ATIPSPEC, "index")
 
-    repeat(first, 5, seconds / 3)
-    repeat(again, times, seconds / 3)
-    size = (project.root / ".atipspec/index.db").stat().st_size
-    forget()
-    project.event("start of a session, nothing read yet", "SessionStart", "first", source="startup")
-    return {"index, MiB": round(size / 1024**2, 1)}
+    repeat(first, times, seconds / 2)
+    repeat(again, times, seconds / 2)
+    return {"index, MiB": round((project.root / ".atipspec/index.db").stat().st_size / 1024**2, 1)}
 
 
 def events(project, times, seconds):
@@ -367,8 +372,9 @@ def events(project, times, seconds):
 
 
 def together(project, times, seconds):
-    """The same with eight sessions at once."""
-    project.state = "8 at once"
+    """The same with eight sessions at once. Each one waits a little before what it does next: without it, they would do nothing but wait for
+    each other, as no assistant works."""
+    project.state, project.thinks = "8 at once", THINKS
     repeat(project.work, max(times, 24), seconds, 8)
 
 
@@ -388,16 +394,19 @@ def commands(project, times, seconds):
 
 
 def agreed(project, times, seconds):
-    """What Git and AtipSpec take before and after there is a file for each yes."""
-    for yeses in (0, SIZES[project.size][3]):
+    """What Git and AtipSpec take before and after there is a file for each yes. What a client sends is the same as in ``events``: compare it with that."""
+    def now(yeses):
         project.state = f"{yeses} yeses"
-        if yeses:
-            agree(project.root, yeses)
-            project.run("git add, all of them", "git", "add", "-A")
-            project.git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "yeses")
         repeat(lambda _: project.run("git status", "git", "status", "--short"), times, seconds / 6)
         repeat(lambda _: project.run("reading again, nothing changed", *ATIPSPEC, "index"), times, seconds / 6)
-        repeat(project.work, times, seconds / 6)
+
+    now(0)
+    agree(project.root, yeses := SIZES[project.size][3])
+    project.state = f"{yeses} yeses"
+    project.run("git add, all of them", "git", "add", "-A")
+    project.git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "yeses")
+    now(yeses)
+    repeat(project.work, times, seconds / 3)
 
 
 def quality(decisions=2000, form="memory", files=0, seed=7):
@@ -462,17 +471,17 @@ def rows_of(size, part, samples):
     return [{"size": size, "part": part, "what": what, "with": state, "event": bool(known(its, "characters")), "times": len(its),
              **{f"p{n}": at(known(its, "seconds"), n) for n in (50, 95)}, "worst": at(known(its, "seconds"), 100),
              "processor": at(known(its, "processor") or [0], 50), "mib": round(max(known(its, "mib") or [0])),
-             "characters": at(known(its, "characters") or [0], 50), "gave_up": sum(known(its, "gave_up")), "refused": sum(known(its, "refused"))}
+             "characters": at(known(its, "characters") or [0], 50), "gave_up": sum(known(its, "gave_up")), "refused": known(its, "refused")}
             for (what, state), its in samples.items()]
 
 
-PARTS = {"reading": reading, "events": events, "commands": commands, "together": together, "drafts-20": partial(drafts, 20), "drafts-60": partial(drafts, 60),
+PARTS = {"unread": unread, "reading": reading, "events": events, "commands": commands, "together": together, "drafts-20": partial(drafts, 20), "drafts-60": partial(drafts, 60),
          "agreed": agreed, "quality": quality}
 # Without --part, what is measured of each size.
-USUAL = {"small": [part for part in PARTS if part != "together"], "medium": [*PARTS], "large": ["reading", "events", "commands", "agreed", "quality"]}
+USUAL = {"small": [part for part in PARTS if part != "together"], "medium": [*PARTS], "large": ["unread", "reading", "events", "commands", "agreed", "quality"]}
 
 
-def measure(size="small", part="events", times=20, seconds=40, keep=None, seed=7):
+def measure(size="small", part="events", times=20, seconds=30, keep=None, seed=7):
     """One part of one size, for whoever imports this: {"rows": how long each thing takes, "facts": {what else is known: its value}}. Each thing is
     done ``times`` times, or for as many as fit in ``seconds``. ``keep``: a folder where the made-up projects stay for the next one."""
     if part == "quality":
@@ -483,7 +492,8 @@ def measure(size="small", part="events", times=20, seconds=40, keep=None, seed=7
 
 
 def over(rows):
-    """What is over the limits, said one by one. With several sessions, or drafts that wait, only the longest one counts."""
+    """What is over the limits, said one by one. With several sessions, or drafts that wait, only the longest one counts. What is refused is no
+    answer, however soon it comes: nothing that is asked for here has a reason to be."""
     said = [] if any(row["event"] for row in rows) else ["nothing that a client sends was measured"]
     for row in rows:
         name = f"{row['size']}, {row['what']}" + f", {row['with']}" * bool(row["with"])
@@ -492,13 +502,14 @@ def over(rows):
             said.append(f"{name}: 95 of 100 take up to {row['p95']} s, and the limit is {most} s")
         if row["event"] and row["worst"] > NEVER:
             said.append(f"{name}: one took {row['worst']} s, and none may take more than {NEVER} s")
+        said += [f"{name}: {len(row['refused'])} of {row['times']} refused, such as: {row['refused'][0]}"] if row["refused"] else []
     return said
 
 
 def table(rows):
     lines = [("size", "what", "with", "times", "p50", "p95", "worst", "processor", "MiB", "characters", "")]
     for row in rows:
-        notes = [f"{row[name]} {said}" for name, said in (("gave_up", "gave up"), ("refused", "refused")) if row[name]]
+        notes = [f"{count} {said}" for count, said in ((row["gave_up"], "gave up"), (len(row["refused"]), "refused")) if count]
         lines.append((row["size"], row["what"], row["with"], *(f"{row[name]:.2f}" if isinstance(row[name], float) else str(row[name]) for name in (
             "times", "p50", "p95", "worst", "processor", "mib")), str(row["characters"]) if row["event"] else "", ", ".join(notes)))
     wide = [max(len(line[n]) for line in lines) for n in range(len(lines[0]))]
@@ -514,7 +525,7 @@ def main(argv=None):
     parser.add_argument("sizes", nargs="*", metavar="size", help=", ".join(SIZES))
     parser.add_argument("--part", action="append", choices=PARTS, help="only this part; it can be said more than once")
     parser.add_argument("--times", type=int, default=20, help="how many times each thing is done, at most (20)")
-    parser.add_argument("--seconds", type=float, default=40, help="for how long each part goes on repeating (40)")
+    parser.add_argument("--seconds", type=float, default=30, help="for how long each part goes on repeating (30)")
     parser.add_argument("--keep", help="a folder for the made-up projects: the next time they are there")
     parser.add_argument("--json", action="store_true", help="the record, and not a table")
     parser.add_argument("--limits", action="store_true", help="end with 1 when a limit is not met, and say which")
