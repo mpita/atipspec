@@ -55,6 +55,7 @@ the package (`atipspec/resources/`), so both editable and regular installs work.
 - `docs/`: the MkDocs Material site (`mkdocs.yml` at the root); `docs/design.md` is the reasoning. Not installed, not read by the model.
 - `tests/`: standard-library tests in temporary git repositories.
 - `tests/projects/`: a project as each published version leaves it. `tests/test_saved_projects.py` opens them with the code of now.
+- `tests/examples/`: small projects as a person would have them, each one with what is true of it in a `.json` beside it. `tests/example_projects.py` says how to read it, and `python -m tests.example_projects` how much of it the index finds.
 - `scripts/smoke_test.py`: the installed CLI through a whole change. `scripts/save_project.py`: saves one of those projects.
 
 ## Making changes
