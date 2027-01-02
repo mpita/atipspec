@@ -135,7 +135,8 @@ def local(root: Path, value: str) -> Path:
     for part in relative(value).parts:
         path /= part
         require(not path.is_symlink(), f"Symlink refused: {path}")
-    require(path.resolve().is_relative_to(root), f"Outside workspace: {value}")
+    # Asked again before it is refused: in Windows, a file that another process is deleting has for a moment another name (\\?\...).
+    require(path.resolve().is_relative_to(root) or path.resolve().is_relative_to(root), f"Outside workspace: {value}")
     return path
 
 
