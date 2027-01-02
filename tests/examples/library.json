@@ -1,0 +1,448 @@
+{
+ "about": "The libraries of several towns. Python, and its modules are looked for in backend/.",
+ "roots": ["backend", "."],
+ "imports": {
+  "backend/app.py": [
+   [7, "from catalogue.search import find_books", "backend/catalogue/search.py"],
+   [8, "from loans import BookIsOut, TooManyBooks, lend", "backend/loans/__init__.py"],
+   [13, "from readers.access import NotAllowed, require_staff", "backend/readers/access.py"],
+   [14, "from reports import monthly_report", "backend/reports.py"],
+   [15, "from shared.tenant import for_town", "backend/shared/tenant.py"]
+  ],
+  "backend/catalogue/books.py": [
+   [3, "from shared.database import database", "backend/shared/database.py"],
+   [4, "from shared.tenant import current_town", "backend/shared/tenant.py"]
+  ],
+  "backend/catalogue/search.py": [[3, "from shared.tenant import current_town", "backend/shared/tenant.py"], [5, "from .books import books_to_show", "backend/catalogue/books.py"]],
+  "backend/loans/__init__.py": [
+   [3, "from .fines import fine", "backend/loans/fines.py"],
+   [4, "from .lending import BookIsOut, give_back, lend", "backend/loans/lending.py"],
+   [5, "from .rules import TooManyBooks, due_date", "backend/loans/rules.py"]
+  ],
+  "backend/loans/fines.py": [[1, "from shared.tenant import current_town", "backend/shared/tenant.py"]],
+  "backend/loans/lending.py": [
+   [3, "from catalogue.books import book", "backend/catalogue/books.py"],
+   [4, "from notices.sender import send_receipt", "backend/notices/sender.py"],
+   [5, "from readers.cards import reader", "backend/readers/cards.py"],
+   [6, "from shared.database import database", "backend/shared/database.py"],
+   [7, "from shared.tenant import current_town", "backend/shared/tenant.py"],
+   [9, "from . import rules", "backend/loans/rules.py"],
+   [10, "from .fines import fine", "backend/loans/fines.py"]
+  ],
+  "backend/loans/rules.py": [[5, "from .calendar import next_open_day", "backend/loans/calendar.py"]],
+  "backend/notices/email.py": [[4, "from shared.tenant import current_town", "backend/shared/tenant.py"], [6, "from .templates import as_page", "backend/notices/templates.py"]],
+  "backend/notices/post.py": [[1, "from shared import database, tenant", "backend/shared/database.py"], [1, "from shared import database, tenant", "backend/shared/tenant.py"]],
+  "backend/notices/sender.py": [
+   [3, "from shared.tenant import current_town", "backend/shared/tenant.py"],
+   [5, "from .templates import RECEIPT", "backend/notices/templates.py"],
+   [9, "from loans.rules import due_date", "backend/loans/rules.py"]
+  ],
+  "backend/readers/access.py": [[3, "from shared.tenant import current_town", "backend/shared/tenant.py"], [5, "from .cards import reader", "backend/readers/cards.py"]],
+  "backend/readers/cards.py": [
+   [5, "from shared.database import database", "backend/shared/database.py"],
+   [6, "from shared.tenant import current_town", "backend/shared/tenant.py"]
+  ],
+  "backend/reports.py": [
+   [6, "from shared.database import database", "backend/shared/database.py"],
+   [7, "from shared.money import euros", "backend/shared/money.py"],
+   [8, "from shared.tenant import current_town", "backend/shared/tenant.py"]
+  ],
+  "backend/shared/database.py": [[8, "from shared import tenant", "backend/shared/tenant.py"]],
+  "tests/example_data.py": [
+   [8, "from catalogue.books import add_book", "backend/catalogue/books.py"],
+   [9, "from readers.cards import add_reader", "backend/readers/cards.py"],
+   [10, "from shared.tenant import for_town", "backend/shared/tenant.py"]
+  ],
+  "tests/test_access.py": [
+   [1, "from readers.access import NotAllowed, require_staff", "backend/readers/access.py"],
+   [2, "from tests.example_data import TownCase", "tests/example_data.py"]
+  ],
+  "tests/test_fines.py": [[3, "from loans.fines import fine", "backend/loans/fines.py"], [4, "from shared.tenant import for_town", "backend/shared/tenant.py"]],
+  "tests/test_lending.py": [[3, "import loans", "backend/loans/__init__.py"], [4, "from tests.example_data import TownCase", "tests/example_data.py"]],
+  "tests/test_rules.py": [[4, "from loans.rules import TooManyBooks, check_limit, due_date", "backend/loans/rules.py"]],
+  "tests/test_search.py": [
+   [1, "from catalogue.books import lose_book", "backend/catalogue/books.py"],
+   [2, "from catalogue.search import find_books", "backend/catalogue/search.py"],
+   [4, "from .example_data import TownCase", "tests/example_data.py"]
+  ],
+  "tools/import_books.py": [[9, "from catalogue.books import add_book", "backend/catalogue/books.py"], [10, "from shared.tenant import for_town", "backend/shared/tenant.py"]]
+ },
+ "external": {
+  "calendar": ["backend/reports.py"],
+  "contextlib": ["backend/shared/database.py", "backend/shared/tenant.py"],
+  "contextvars": ["backend/shared/tenant.py"],
+  "csv": ["tools/import_books.py"],
+  "dataclasses": ["backend/catalogue/books.py", "backend/readers/cards.py"],
+  "datetime": [
+   "backend/app.py",
+   "backend/loans/calendar.py",
+   "backend/loans/lending.py",
+   "backend/loans/rules.py",
+   "backend/reports.py",
+   "tests/test_lending.py",
+   "tests/test_rules.py"
+  ],
+  "email": ["backend/notices/email.py"],
+  "flask": ["backend/app.py"],
+  "importlib": ["backend/notices/sender.py"],
+  "logging": ["backend/catalogue/search.py"],
+  "markdown": ["backend/notices/templates.py"],
+  "os": ["backend/shared/database.py", "tests/example_data.py"],
+  "pathlib": ["backend/shared/database.py", "tests/__init__.py", "tools/import_books.py", "tools/markdown.py"],
+  "re": ["tools/markdown.py"],
+  "smtplib": ["backend/notices/email.py"],
+  "sqlite3": ["backend/shared/database.py"],
+  "sys": ["tests/__init__.py", "tools/import_books.py", "tools/markdown.py"],
+  "tempfile": ["tests/example_data.py"],
+  "unittest": ["tests/example_data.py", "tests/test_fines.py", "tests/test_rules.py"]
+ },
+ "unknown": [
+  {
+   "file": "backend/notices/sender.py",
+   "line": 12,
+   "says": "import_module(f\"notices.{reader.notices}\")",
+   "why": "the name is worked out while it runs",
+   "could_be": ["backend/notices/email.py", "backend/notices/post.py"]
+  }
+ ],
+ "not_imports": [],
+ "rules": [
+  {"id": "AD-1", "title": "Every query says its town", "at": ["docs/architecture.md", 11], "form": "section", "cited_in": []},
+  {
+   "id": "AD-2",
+   "title": "Money is whole cents",
+   "at": ["docs/architecture.md", 15],
+   "form": "section",
+   "cited_in": ["backend/loans/fines.py", "backend/reports.py", "backend/shared/money.py"]
+  },
+  {"id": "AD-3", "title": "A rule of lending is a function without the database", "at": ["docs/architecture.md", 19], "form": "section", "cited_in": ["backend/loans/rules.py"]},
+  {"id": "AD-10", "title": "`backend/shared` imports none of the other parts.", "at": ["docs/architecture.md", 25], "form": "list", "cited_in": []},
+  {
+   "id": "AD-11",
+   "title": "only `backend/loans` writes what is at the home of a reader.",
+   "at": ["docs/architecture.md", 26],
+   "form": "list",
+   "cited_in": ["backend/loans/lending.py"]
+  },
+  {"id": "AD-12", "title": "a program of `tools/` uses the parts, and no part uses it.", "at": ["docs/architecture.md", 27], "form": "list", "cited_in": []},
+  {"id": "AD-20", "title": "Days that a loan lasts", "at": ["docs/architecture.md", 33], "form": "table", "cited_in": ["backend/loans/rules.py"]},
+  {"id": "AD-21", "title": "Cents for each day late, where the town says nothing else", "at": ["docs/architecture.md", 34], "form": "table", "cited_in": ["backend/loans/fines.py"]},
+  {"id": "AD-22", "title": "Books that a reader can have at home", "at": ["docs/architecture.md", 35], "form": "table", "cited_in": ["backend/loans/rules.py"]},
+  {
+   "id": "AD-2",
+   "title": "A report names nobody",
+   "at": ["docs/architecture.md", 39],
+   "form": "section",
+   "cited_in": ["backend/loans/fines.py", "backend/reports.py", "backend/shared/money.py"]
+  }
+ ],
+ "questions": [
+  {
+   "kind": "where",
+   "asks": "Where is it that nobody has more than five books at home?",
+   "about": ".atipspec/specs/loans.md AC-003",
+   "code": ["backend/loans/rules.py"],
+   "cited_in": []
+  },
+  {
+   "kind": "where",
+   "asks": "Where is AD-22, the books that a reader can have at home?",
+   "about": "docs/architecture.md AD-22",
+   "code": [],
+   "cited_in": ["backend/loans/rules.py"]
+  },
+  {
+   "kind": "covers",
+   "asks": "Which requirements does due_date cover?",
+   "about": "backend/loans/rules.py::due_date",
+   "names_it": [".atipspec/specs/loans.md AC-001", ".atipspec/specs/loans.md AC-007"],
+   "names_its_file": [".atipspec/specs/loans.md AC-003"]
+  },
+  {
+   "kind": "contract",
+   "asks": "What depends on docs/api.json?",
+   "about": "docs/api.json",
+   "named_in": [".atipspec/specs/catalogue.md", "README.md", "backend/app.py"],
+   "unknown": "who calls it over HTTP"
+  },
+  {
+   "kind": "tests",
+   "asks": "Which tests back that a book that is out is not lent?",
+   "about": ".atipspec/specs/loans.md AC-002",
+   "tests": ["tests/test_lending.py::Lending::test_a_book_that_is_out"]
+  },
+  {"kind": "tests", "asks": "Which tests back that a fine is never more than the book?", "about": ".atipspec/specs/loans.md AC-006", "tests": []},
+  {
+   "kind": "why",
+   "asks": "Why is there one database for all the towns?",
+   "about": ".atipspec/decisions/DEC-001-one-database.md",
+   "date": "2026-02-11",
+   "written": [
+    [".atipspec/decisions/DEC-001-one-database.md", "Three towns start, and eleven more asked for it."],
+    [".atipspec/decisions/DEC-001-one-database.md", "A database for each town: every change of the tables would be done fourteen times."],
+    [".atipspec/decisions/DEC-001-one-database.md", "A copy of the program for each town: nobody could look after fourteen of them."]
+   ]
+  },
+  {
+   "kind": "impact",
+   "asks": "What does a change of the rules of lending touch?",
+   "about": "backend/loans/rules.py",
+   "used_by": ["backend/loans/__init__.py", "backend/loans/lending.py", "backend/notices/sender.py", "tests/test_rules.py"],
+   "tests": ["tests/test_rules.py"],
+   "tests_through": ["tests/test_lending.py"],
+   "criteria": [".atipspec/specs/loans.md AC-001", ".atipspec/specs/loans.md AC-003", ".atipspec/specs/loans.md AC-007"],
+   "named_by": [".atipspec/specs/loans.md"]
+  },
+  {
+   "kind": "impact",
+   "asks": "What does a change of which town it is for touch?",
+   "about": "backend/shared/tenant.py",
+   "used_by": [
+    "backend/app.py",
+    "backend/catalogue/books.py",
+    "backend/catalogue/search.py",
+    "backend/loans/fines.py",
+    "backend/loans/lending.py",
+    "backend/notices/email.py",
+    "backend/notices/post.py",
+    "backend/notices/sender.py",
+    "backend/readers/access.py",
+    "backend/readers/cards.py",
+    "backend/reports.py",
+    "backend/shared/database.py",
+    "tests/example_data.py",
+    "tests/test_fines.py",
+    "tools/import_books.py"
+   ],
+   "tests": ["tests/test_fines.py"],
+   "tests_through": ["tests/test_access.py", "tests/test_lending.py", "tests/test_search.py"],
+   "criteria": [],
+   "named_by": [".atipspec/decisions/DEC-001-one-database.md"]
+  },
+  {
+   "kind": "impact",
+   "asks": "Who uses the program of tools/ that is called markdown?",
+   "about": "tools/markdown.py",
+   "used_by": [],
+   "tests": [],
+   "tests_through": [],
+   "criteria": [],
+   "named_by": []
+  }
+ ],
+ "requirements": {
+  "documents": ["docs/requirements.md"],
+  "each": [
+   {
+    "id": "FR-1",
+    "title": "Lend a book",
+    "document": "docs/requirements.md",
+    "line": 7,
+    "row": "a page names it",
+    "named_by": [".atipspec/specs/loans.md REQ-001"],
+    "criteria": {".atipspec/specs/loans.md AC-001": "with a test", ".atipspec/specs/loans.md AC-002": "with a test"}
+   },
+   {
+    "id": "FR-2",
+    "title": "Five books at most",
+    "document": "docs/requirements.md",
+    "line": 11,
+    "row": "a page names it",
+    "named_by": [".atipspec/specs/loans.md REQ-002"],
+    "criteria": {".atipspec/specs/loans.md AC-003": "with a test"}
+   },
+   {
+    "id": "FR-3",
+    "title": "A book that comes back damaged",
+    "document": "docs/requirements.md",
+    "line": 15,
+    "row": "a page names it",
+    "named_by": [".atipspec/specs/loans.md REQ-003"],
+    "criteria": {".atipspec/specs/loans.md AC-004": "without a test"}
+   },
+   {
+    "id": "FR-4",
+    "title": "Keep a book longer",
+    "document": "docs/requirements.md",
+    "line": 19,
+    "row": "a page names it",
+    "named_by": [".atipspec/specs/loans.md REQ-006"],
+    "criteria": {".atipspec/specs/loans.md AC-008": "for later"},
+    "before": "nothing names it"
+   },
+   {
+    "id": "FR-5",
+    "title": "Reserve a book that is out",
+    "document": "docs/requirements.md",
+    "line": 23,
+    "row": "a page names it",
+    "named_by": [".atipspec/drafts/reservations.md REQ-001"],
+    "criteria": {".atipspec/drafts/reservations.md AC-001": "proposed"},
+    "before": "nothing names it"
+   },
+   {
+    "id": "FR-11",
+    "title": "A book that comes back late",
+    "document": "docs/requirements.md",
+    "line": 27,
+    "row": "a page names it",
+    "named_by": [".atipspec/specs/loans.md REQ-004"],
+    "criteria": {".atipspec/specs/loans.md AC-005": "with a test", ".atipspec/specs/loans.md AC-006": "without a test"}
+   },
+   {
+    "id": "FR-6",
+    "title": "Find a book",
+    "document": "docs/requirements.md",
+    "line": 33,
+    "row": "a page names it",
+    "named_by": [".atipspec/specs/catalogue.md"],
+    "criteria": {".atipspec/specs/catalogue.md AC-001": "with a test", ".atipspec/specs/catalogue.md AC-002": "with a test"}
+   },
+   {"id": "FR-7", "title": "Lost books", "document": "docs/requirements.md", "line": 37, "row": "only the code names it", "cited_in": ["backend/catalogue/books.py"]},
+   {
+    "id": "FR-8",
+    "title": "Only who works there lends",
+    "document": "docs/requirements.md",
+    "line": 43,
+    "row": "only a test names it",
+    "cited_in": ["tests/test_access.py"]
+   },
+   {"id": "FR-9", "title": "Print the card of a reader", "document": "docs/requirements.md", "line": 47, "row": "nothing names it", "built_in": []},
+   {
+    "id": "FR-10",
+    "title": "How many books went out each month",
+    "document": "docs/requirements.md",
+    "line": 53,
+    "row": "nothing names it",
+    "built_in": ["backend/reports.py"]
+   },
+   {
+    "id": null,
+    "title": "Opening days",
+    "document": "docs/requirements.md",
+    "line": 57,
+    "row": "a page names it",
+    "named_by": [".atipspec/specs/loans.md REQ-005"],
+    "criteria": {".atipspec/specs/loans.md AC-007": "with a test"}
+   },
+   {"id": null, "title": "Reading room", "document": "docs/requirements.md", "line": 61, "row": "not known"}
+  ],
+  "cited_and_in_no_document": {"FR-14": ["backend/loans/calendar.py"]},
+  "repeated": {},
+  "added": {
+   "accepted": [
+    ".atipspec/specs/catalogue.md AC-001",
+    ".atipspec/specs/catalogue.md AC-002",
+    ".atipspec/specs/loans.md AC-001",
+    ".atipspec/specs/loans.md AC-002",
+    ".atipspec/specs/loans.md AC-003",
+    ".atipspec/specs/loans.md AC-004",
+    ".atipspec/specs/loans.md AC-005",
+    ".atipspec/specs/loans.md AC-006",
+    ".atipspec/specs/loans.md AC-007",
+    ".atipspec/specs/loans.md AC-008",
+    ".atipspec/decisions/DEC-001-one-database.md",
+    ".atipspec/decisions/DEC-002-flask.md"
+   ],
+   "later": {
+    ".atipspec/specs/loans.md": [
+     "",
+     "### REQ-006: Keep a book longer (FR-4) (for later)",
+     "",
+     "- AC-008: when nobody waits for a book, the system shall let its reader keep it 7 more days, once"
+    ]
+   },
+   "draft": {
+    ".atipspec/drafts/reservations.md": [
+     "---",
+     "capability: reservations",
+     "---",
+     "# Reservations",
+     "",
+     "## Goal",
+     "",
+     "Who asked first for a book that is out gets it.",
+     "",
+     "## Out of scope",
+     "",
+     "Books of another town.",
+     "",
+     "## Where it fits",
+     "",
+     "`backend/loans/`, when a book comes back.",
+     "",
+     "## Risks",
+     "",
+     "None.",
+     "",
+     "## Requirements",
+     "",
+     "### REQ-001: Reserve a book that is out (FR-5)",
+     "",
+     "- AC-001: when a book comes back and somebody reserved it, the system shall lend it to nobody else for 3 days"
+    ]
+   }
+  }
+ },
+ "architecture": [
+  {
+   "kind": "components",
+   "asks": "Which components are there?",
+   "answer": ["backend", "backend/catalogue", "backend/loans", "backend/notices", "backend/readers", "backend/shared", "tools"],
+   "may_also": ["tests"]
+  },
+  {
+   "kind": "for",
+   "asks": "What is backend/loans for?",
+   "about": "backend/loans",
+   "written": [
+    [".atipspec/specs/loans.md", "A reader takes a book home and everybody knows when it comes back."],
+    ["backend/loans/__init__.py", "Lending: who takes a book home, until when, and what it costs to bring it back late."]
+   ]
+  },
+  {
+   "kind": "for",
+   "asks": "What is backend/shared for?",
+   "about": "backend/shared",
+   "written": [
+    ["docs/architecture.md", "`backend/shared` is what every other part stands on: which town the work is for, the database and money."],
+    [".atipspec/decisions/DEC-001-one-database.md", "`backend/shared/tenant.py` says which one the work is for."]
+   ]
+  },
+  {"kind": "for", "asks": "What is backend/notices for?", "about": "backend/notices", "nobody": ["notices"]},
+  {
+   "kind": "depends_on",
+   "asks": "What does backend/loans depend on?",
+   "about": "backend/loans",
+   "answer": ["backend/catalogue", "backend/notices", "backend/readers", "backend/shared"]
+  },
+  {"kind": "used_by", "asks": "Who uses backend/catalogue?", "about": "backend/catalogue", "answer": ["backend", "backend/loans", "tools"], "may_also": ["tests"]},
+  {
+   "kind": "depends_on",
+   "asks": "Does backend/readers depend on backend/loans, or the other way round?",
+   "about": "backend/readers",
+   "answer": ["backend/shared"],
+   "never": ["backend/loans"]
+  },
+  {
+   "kind": "depends_on",
+   "asks": "What does backend/shared depend on, and is it meant to be so?",
+   "about": "backend/shared",
+   "answer": [],
+   "written": [["docs/architecture.md", "AD-10: `backend/shared` imports none of the other parts."]]
+  },
+  {"kind": "cycles", "asks": "Do any of them depend on each other?", "answer": [["backend/loans", "backend/notices"]]},
+  {"kind": "technologies", "asks": "What is it built with?", "answer": {"flask": ["pyproject.toml"], "markdown": ["pyproject.toml"]}, "for_development": {}},
+  {
+   "kind": "why",
+   "asks": "Why Flask?",
+   "about": "flask",
+   "date": "2026-02-12",
+   "written": [
+    [".atipspec/decisions/DEC-002-flask.md", "the person who looks after the program knows Flask"],
+    [".atipspec/decisions/DEC-002-flask.md", "Django: it brings its own database layer, and here every query is written by hand."]
+   ]
+  },
+  {"kind": "why", "asks": "Why the library markdown?", "about": "markdown", "nobody": ["markdown"]}
+ ]
+}

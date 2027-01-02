@@ -1,0 +1,155 @@
+{
+ "about": "The lanes of a swimming pool. Only what is wanted and what was decided: nothing is built.",
+ "imports": {},
+ "external": {},
+ "unknown": [],
+ "not_imports": [],
+ "rules": [
+  {"id": "P-1", "title": "An hour of a lane has one name or none", "at": ["docs/how-it-will-be-built.md", 21], "form": "table", "cited_in": []},
+  {"id": "P-2", "title": "The door never waits for the booking service", "at": ["docs/how-it-will-be-built.md", 22], "form": "table", "cited_in": []},
+  {"id": "P-3", "title": "Nobody sees who booked the lane beside theirs", "at": ["docs/how-it-will-be-built.md", 23], "form": "table", "cited_in": []}
+ ],
+ "questions": [
+  {
+   "kind": "where",
+   "asks": "Where is it that two members cannot book the same lane and hour?",
+   "about": ".atipspec/specs/lane-booking.md AC-002",
+   "code": [],
+   "cited_in": [],
+   "unknown": "nothing is built"
+  },
+  {"kind": "covers", "asks": "Which requirements does the function that books a lane cover?", "about": null, "unknown": "there is no code"},
+  {"kind": "contract", "asks": "What depends on what the booking service answers?", "about": null, "unknown": "nobody wrote that contract"},
+  {"kind": "tests", "asks": "Which tests back that a late cancellation is paid?", "about": ".atipspec/specs/lane-booking.md AC-005", "tests": []},
+  {
+   "kind": "why",
+   "asks": "Why do members pay once a month?",
+   "about": ".atipspec/decisions/DEC-001-pay-by-bank.md",
+   "date": "2026-10-05",
+   "written": [
+    [".atipspec/decisions/DEC-001-pay-by-bank.md", "Most bookings are of six euros, and there are about four hundred each month."],
+    [".atipspec/decisions/DEC-001-pay-by-bank.md", "A card for each booking: it costs thirty cents each time."],
+    [".atipspec/decisions/DEC-001-pay-by-bank.md", "Money at the desk: somebody has to be there."]
+   ]
+  },
+  {
+   "kind": "impact",
+   "asks": "What does a change of how the door opens touch?",
+   "about": "docs/what-we-want.md#the-door-opens-by-itself",
+   "used_by": [],
+   "tests": [],
+   "tests_through": [],
+   "criteria": [".atipspec/specs/door.md AC-001", ".atipspec/specs/door.md AC-002", ".atipspec/specs/door.md AC-003"],
+   "named_by": [".atipspec/specs/door.md"]
+  }
+ ],
+ "requirements": {
+  "documents": ["docs/what-we-want.md"],
+  "each": [
+   {
+    "id": null,
+    "title": "Book a lane",
+    "document": "docs/what-we-want.md",
+    "line": 3,
+    "row": "a page names it",
+    "named_by": [".atipspec/specs/lane-booking.md"],
+    "criteria": {
+     ".atipspec/specs/lane-booking.md AC-001": "without a test",
+     ".atipspec/specs/lane-booking.md AC-002": "without a test",
+     ".atipspec/specs/lane-booking.md AC-003": "without a test",
+     ".atipspec/specs/lane-booking.md AC-004": "without a test",
+     ".atipspec/specs/lane-booking.md AC-005": "without a test"
+    }
+   },
+   {
+    "id": null,
+    "title": "Cancel in time",
+    "document": "docs/what-we-want.md",
+    "line": 7,
+    "row": "a page names it",
+    "named_by": [".atipspec/specs/lane-booking.md"],
+    "criteria": {
+     ".atipspec/specs/lane-booking.md AC-001": "without a test",
+     ".atipspec/specs/lane-booking.md AC-002": "without a test",
+     ".atipspec/specs/lane-booking.md AC-003": "without a test",
+     ".atipspec/specs/lane-booking.md AC-004": "without a test",
+     ".atipspec/specs/lane-booking.md AC-005": "without a test"
+    }
+   },
+   {
+    "id": null,
+    "title": "The door opens by itself",
+    "document": "docs/what-we-want.md",
+    "line": 11,
+    "row": "a page names it",
+    "named_by": [".atipspec/specs/door.md"],
+    "criteria": {
+     ".atipspec/specs/door.md AC-001": "without a test",
+     ".atipspec/specs/door.md AC-002": "without a test",
+     ".atipspec/specs/door.md AC-003": "without a test"
+    }
+   },
+   {"id": null, "title": "Pay each month", "document": "docs/what-we-want.md", "line": 15, "row": "not known"},
+   {"id": null, "title": "Lessons for children", "document": "docs/what-we-want.md", "line": 19, "row": "not known"},
+   {"id": null, "title": "Know how full it is", "document": "docs/what-we-want.md", "line": 23, "row": "not known"}
+  ],
+  "cited_and_in_no_document": {},
+  "repeated": {},
+  "added": {}
+ },
+ "architecture": [
+  {"kind": "components", "asks": "Which components are there?", "answer": []},
+  {
+   "kind": "for",
+   "asks": "Which parts will there be?",
+   "about": null,
+   "written": [
+    ["docs/how-it-will-be-built.md", "## The web page"],
+    ["docs/how-it-will-be-built.md", "## The booking service"],
+    ["docs/how-it-will-be-built.md", "## The door"]
+   ]
+  },
+  {
+   "kind": "for",
+   "asks": "What will the booking service be for?",
+   "about": null,
+   "written": [["docs/how-it-will-be-built.md", "It knows who has each lane at each hour, and it is the only one that writes it."]]
+  },
+  {"kind": "for", "asks": "What will the web page be for?", "about": null, "written": [["docs/how-it-will-be-built.md", "Where members book and cancel."]]},
+  {
+   "kind": "for",
+   "asks": "What will the door be?",
+   "about": null,
+   "written": [["docs/how-it-will-be-built.md", "A reader of cards with a small computer."], [".atipspec/specs/door.md", "Who booked comes in without anybody at the desk."]]
+  },
+  {
+   "kind": "depends_on",
+   "asks": "What will the web page depend on?",
+   "about": null,
+   "written": [["docs/how-it-will-be-built.md", "it asks the booking service for everything"]]
+  },
+  {
+   "kind": "depends_on",
+   "asks": "Will the door depend on the booking service to open?",
+   "about": null,
+   "written": [
+    ["docs/how-it-will-be-built.md", "The door never waits for the booking service"],
+    [".atipspec/decisions/DEC-002-the-door-has-its-own-list.md", "Each night the door takes the bookings of the next day and opens with that list."]
+   ]
+  },
+  {"kind": "cycles", "asks": "Do any of them depend on each other?", "answer": []},
+  {"kind": "technologies", "asks": "What is it built with?", "answer": {}, "for_development": {}},
+  {
+   "kind": "why",
+   "asks": "Why PostgreSQL?",
+   "about": ".atipspec/decisions/DEC-003-postgresql.md",
+   "date": "2026-10-19",
+   "written": [
+    [".atipspec/decisions/DEC-003-postgresql.md", "Two members can touch the same hour at the same moment."],
+    [".atipspec/decisions/DEC-003-postgresql.md", "A sheet that the desk shares: it does not say who was first."]
+   ]
+  },
+  {"kind": "why", "asks": "In which language will it be written, and why?", "about": null, "nobody": ["programming language", "python", "typescript", "java", "php"]},
+  {"kind": "why", "asks": "On which machine will the booking service run, and why there?", "about": null, "nobody": ["hosting", "cloud", "server", "data centre"]}
+ ]
+}

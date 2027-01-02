@@ -1,0 +1,9 @@
+{
+  "name": "@boxes/routes",
+  "version": "1.1.0",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": { "test": "node --test dist" },
+  "dependencies": { "@boxes/dates": "*", "lodash-es": "^4.17.21" }
+}

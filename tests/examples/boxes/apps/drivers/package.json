@@ -1,0 +1,11 @@
+{
+  "name": "drivers",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@boxes/dates": "*",
+    "@boxes/map-icons": "^3.2.0",
+    "@boxes/routes": "*",
+    "date-fns": "^4.1.0"
+  }
+}

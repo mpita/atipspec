@@ -1,0 +1,238 @@
+{
+ "about": "The dinners of the week. An application of React with the alias @/, where Card is a word of many files and a component of one.",
+ "imports": {
+  "src/App.tsx": [
+   [4, "@/components/Header", "src/components/Header.tsx"],
+   [6, "@/pages/WeekPage", "src/pages/WeekPage.tsx"],
+   [7, "./pages/RecipePage", "src/pages/RecipePage.tsx"],
+   [8, "@/pages/ShoppingPage", "src/pages/ShoppingPage.tsx"],
+   [10, "@/pages/SettingsPage", "src/pages/SettingsPage.tsx"]
+  ],
+  "src/api/recipes.ts": [[1, "@/types", "src/types/index.ts"], [3, "../lib/storage", "src/lib/storage.ts"], [4, "./client", "src/api/client.ts"]],
+  "src/components/Card.tsx": [[1, "./Card.css", "src/components/Card.css"]],
+  "src/components/Header.tsx": [[3, "../App", "src/App.tsx"], [4, "@/assets/logo.svg", "src/assets/logo.svg"]],
+  "src/components/MealSlot.tsx": [[4, "../types", "src/types/index.ts"]],
+  "src/components/RecipeList.tsx": [[1, "@/types", "src/types/index.ts"], [3, "./Card", "src/components/Card.tsx"]],
+  "src/components/WeekChart.tsx": [[3, "@/types", "src/types/index.ts"]],
+  "src/hooks/useRecipes.ts": [[3, "@/api/recipes", "src/api/recipes.ts"], [4, "@/types", "src/types/index.ts"]],
+  "src/hooks/useWeek.test.ts": [[3, "./useWeek", "src/hooks/useWeek.ts"]],
+  "src/hooks/useWeek.ts": [[3, "@/lib/dates", "src/lib/dates.ts"], [4, "@/types", "src/types/index.ts"], [6, "../lib/storage", "src/lib/storage.ts"]],
+  "src/lib/quantities.test.ts": [[3, "./quantities", "src/lib/quantities.ts"]],
+  "src/lib/quantities.ts": [[1, "../types", "src/types/index.ts"], [2, "./units.json", "src/lib/units.json"]],
+  "src/main.tsx": [[2, "./styles/app.css", "src/styles/app.css"], [9, "./App", "src/App.tsx"]],
+  "src/pages/RecipePage.tsx": [[4, "../hooks/useRecipes", "src/hooks/useRecipes.ts"]],
+  "src/pages/SettingsPage.tsx": [[7, "@/lib/storage", "src/lib/storage.ts"]],
+  "src/pages/ShoppingPage.tsx": [
+   [3, "@/hooks/useRecipes", "src/hooks/useRecipes.ts"],
+   [4, "@/hooks/useWeek", "src/hooks/useWeek.ts"],
+   [5, "@/lib/quantities", "src/lib/quantities.ts"]
+  ],
+  "src/pages/WeekPage.tsx": [
+   [1, "./WeekPage.css", "src/pages/WeekPage.css"],
+   [5, "@/components/MealSlot", "src/components/MealSlot.tsx"],
+   [6, "@/components/RecipeList", "src/components/RecipeList.tsx"],
+   [7, "@/hooks/useRecipes", "src/hooks/useRecipes.ts"],
+   [8, "@/hooks/useWeek", "src/hooks/useWeek.ts"],
+   [9, "@/lib/dates", "src/lib/dates.ts"]
+  ]
+ },
+ "external": {
+  "@mantine/core": [
+   "src/components/MealSlot.tsx",
+   "src/components/WeekChart.tsx",
+   "src/main.tsx",
+   "src/pages/RecipePage.tsx",
+   "src/pages/SettingsPage.tsx",
+   "src/pages/ShoppingPage.tsx",
+   "src/pages/WeekPage.tsx"
+  ],
+  "@vitejs/plugin-react": ["vite.config.ts"],
+  "node:url": ["vite.config.ts"],
+  "react": ["src/App.tsx", "src/components/Card.tsx", "src/hooks/useRecipes.ts", "src/hooks/useWeek.ts"],
+  "react-dom": ["src/main.tsx"],
+  "react-router-dom": ["src/App.tsx", "src/components/Header.tsx", "src/components/MealSlot.tsx", "src/main.tsx", "src/pages/RecipePage.tsx"],
+  "vite": ["vite.config.ts"],
+  "vite-plugin-pwa": ["vite.config.ts"],
+  "vitest": ["src/hooks/useWeek.test.ts", "src/lib/quantities.test.ts"]
+ },
+ "unknown": [
+  {"file": "src/main.tsx", "line": 7, "says": "virtual:pwa-register", "why": "a plugin of the build makes it: it is no file and no package", "could_be": []},
+  {
+   "file": "src/pages/SettingsPage.tsx",
+   "line": 13,
+   "says": "`../styles/${theme}.css`",
+   "why": "the name is worked out while it runs",
+   "could_be": ["src/styles/app.css", "src/styles/dark.css", "src/styles/light.css"]
+  }
+ ],
+ "not_imports": [
+  {"file": "src/pages/WeekPage.tsx", "line": 11, "says": "../components/WeekChart", "names": "src/components/WeekChart.tsx", "why": "the line is a comment"},
+  {"file": "src/hooks/useWeek.test.ts", "line": 5, "says": "../lib/storage", "names": "src/lib/storage.ts", "why": "the test puts something else in its place"}
+ ],
+ "rules": [],
+ "questions": [
+  {"kind": "where", "asks": "Where is it that the list has each thing once?", "about": ".atipspec/specs/shopping-list.md AC-001", "code": ["src/lib/quantities.ts::addUp"], "cited_in": []},
+  {
+   "kind": "covers",
+   "asks": "Which requirements does addUp cover?",
+   "about": "src/lib/quantities.ts::addUp",
+   "names_it": [".atipspec/specs/shopping-list.md AC-001", ".atipspec/specs/shopping-list.md AC-002"],
+   "names_its_file": []
+  },
+  {
+   "kind": "contract",
+   "asks": "What depends on what the recipe service answers?",
+   "about": null,
+   "unknown": "nobody wrote that contract here; src/api/client.ts calls it over HTTP"
+  },
+  {
+   "kind": "tests",
+   "asks": "Which tests back that the list has each thing once?",
+   "about": ".atipspec/specs/shopping-list.md AC-001",
+   "tests": ["src/lib/quantities.test.ts::adds up what repeats"]
+  },
+  {
+   "kind": "tests",
+   "asks": "Which tests back that the list reads well on a phone?",
+   "about": ".atipspec/specs/shopping-list.md AC-003",
+   "tests": [],
+   "unknown": "it is for a person to check"
+  },
+  {
+   "kind": "why",
+   "asks": "Why is the week kept in the browser?",
+   "about": ".atipspec/decisions/DEC-001-kept-in-the-browser.md",
+   "date": "2026-04-20",
+   "written": [
+    [".atipspec/decisions/DEC-001-kept-in-the-browser.md", "A list is opened in shops where the telephone has no connection."],
+    [".atipspec/decisions/DEC-001-kept-in-the-browser.md", "An account and a server: there would be passwords to look after for a shopping list."]
+   ]
+  },
+  {
+   "kind": "impact",
+   "asks": "Who uses our Card?",
+   "about": "src/components/Card.tsx",
+   "used_by": ["src/components/RecipeList.tsx"],
+   "tests": [],
+   "tests_through": [],
+   "criteria": [],
+   "named_by": [],
+   "never": [
+    "src/components/MealSlot.tsx",
+    "src/components/WeekChart.tsx",
+    "src/pages/RecipePage.tsx",
+    "src/pages/SettingsPage.tsx",
+    "src/pages/ShoppingPage.tsx",
+    "src/pages/WeekPage.tsx",
+    "src/types/index.ts"
+   ]
+  },
+  {
+   "kind": "impact",
+   "asks": "Who uses WeekChart?",
+   "about": "src/components/WeekChart.tsx",
+   "used_by": [],
+   "tests": [],
+   "tests_through": [],
+   "criteria": [],
+   "named_by": [],
+   "never": ["src/pages/WeekPage.tsx"]
+  },
+  {
+   "kind": "impact",
+   "asks": "What does a change of what is kept touch?",
+   "about": "src/lib/storage.ts",
+   "used_by": ["src/api/recipes.ts", "src/hooks/useWeek.ts", "src/pages/SettingsPage.tsx"],
+   "tests": [],
+   "tests_through": [],
+   "may_also": ["src/hooks/useWeek.test.ts"],
+   "criteria": [],
+   "named_by": [".atipspec/decisions/DEC-001-kept-in-the-browser.md"]
+  }
+ ],
+ "requirements": {
+  "documents": ["docs/stories/shopping.md", "docs/stories/week.md"],
+  "each": [
+   {
+    "id": "REQ-1",
+    "title": "Add up what repeats",
+    "document": "docs/stories/shopping.md",
+    "line": 3,
+    "row": "a page names it",
+    "named_by": [".atipspec/specs/shopping-list.md REQ-001"],
+    "criteria": {".atipspec/specs/shopping-list.md AC-001": "with a test", ".atipspec/specs/shopping-list.md AC-002": "without a test"}
+   },
+   {"id": "REQ-2", "title": "Leave out what is at home", "document": "docs/stories/shopping.md", "line": 7, "row": "not known"},
+   {"id": "REQ-3", "title": "Send the list", "document": "docs/stories/shopping.md", "line": 11, "row": "not known"},
+   {"id": "REQ-1", "title": "Choose a dinner for each day", "document": "docs/stories/week.md", "line": 3, "row": "not known"},
+   {"id": "REQ-2", "title": "Copy the week before", "document": "docs/stories/week.md", "line": 7, "row": "not known"},
+   {"id": "REQ-3", "title": "Print the week", "document": "docs/stories/week.md", "line": 11, "row": "not known"}
+  ],
+  "cited_and_in_no_document": {},
+  "repeated": {
+   "REQ-1": {"documents": ["docs/stories/shopping.md", "docs/stories/week.md"], "cited_in": ["src/lib/quantities.ts"]},
+   "REQ-2": {"documents": ["docs/stories/shopping.md", "docs/stories/week.md"], "cited_in": []},
+   "REQ-3": {"documents": ["docs/stories/shopping.md", "docs/stories/week.md"], "cited_in": []}
+  },
+  "added": {}
+ },
+ "architecture": [
+  {
+   "kind": "components",
+   "asks": "Which components are there?",
+   "answer": ["src", "src/api", "src/components", "src/hooks", "src/lib", "src/pages", "src/types"],
+   "may_also": ["."]
+  },
+  {
+   "kind": "for",
+   "asks": "What is src/pages for?",
+   "about": "src/pages",
+   "written": [
+    ["README.md", "`src/pages` has one file for each page, and each one is loaded when somebody opens it."],
+    [".atipspec/specs/shopping-list.md", "`src/pages/ShoppingPage.tsx` shows it."]
+   ]
+  },
+  {
+   "kind": "for",
+   "asks": "What is src/api for?",
+   "about": "src/api",
+   "written": [["README.md", "`src/api` asks the recipe service, which is another program and is not here."]]
+  },
+  {"kind": "for", "asks": "What is src/hooks for?", "about": "src/hooks", "written": [["README.md", "`src/hooks` is what the pages remember."]]},
+  {
+   "kind": "for",
+   "asks": "What is src/lib for?",
+   "about": "src/lib",
+   "written": [
+    [".atipspec/specs/shopping-list.md", "One list with what the dinners of the week need."],
+    [".atipspec/decisions/DEC-001-kept-in-the-browser.md", "What a person chooses is kept in the browser, through `src/lib/storage.ts`, and is sent nowhere."]
+   ]
+  },
+  {"kind": "for", "asks": "What is src/components for?", "about": "src/components", "nobody": ["components"]},
+  {"kind": "depends_on", "asks": "What does src/hooks depend on?", "about": "src/hooks", "answer": ["src/api", "src/lib", "src/types"], "never": ["src/pages"]},
+  {"kind": "used_by", "asks": "Who uses src/lib?", "about": "src/lib", "answer": ["src/api", "src/hooks", "src/pages"]},
+  {"kind": "cycles", "asks": "Do any of them depend on each other?", "answer": [["src", "src/components", "src/pages"]]},
+  {
+   "kind": "technologies",
+   "asks": "What is it built with?",
+   "answer": {"@mantine/core": ["package.json"], "react": ["package.json"], "react-dom": ["package.json"], "react-router-dom": ["package.json"]},
+   "for_development": {
+    "@types/react": ["package.json"],
+    "@types/react-dom": ["package.json"],
+    "@vitejs/plugin-react": ["package.json"],
+    "typescript": ["package.json"],
+    "vite": ["package.json"],
+    "vite-plugin-pwa": ["package.json"],
+    "vitest": ["package.json"]
+   }
+  },
+  {
+   "kind": "why",
+   "asks": "Why Mantine?",
+   "about": "@mantine/core",
+   "date": null,
+   "written": [["README.md", "The buttons, the boxes and the forms are those of Mantine, so that we draw none of our own."]]
+  },
+  {"kind": "why", "asks": "Why react-router-dom?", "about": "react-router-dom", "nobody": ["router"]}
+ ]
+}

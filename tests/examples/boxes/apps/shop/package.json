@@ -1,0 +1,7 @@
+{
+  "name": "shop",
+  "private": true,
+  "type": "module",
+  "dependencies": { "@boxes/dates": "*", "@boxes/pricing": "*", "zod": "^3.23.0" },
+  "devDependencies": { "vite": "^6.0.0" }
+}
