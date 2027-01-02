@@ -324,6 +324,8 @@ def grows(text, _, session, across=True, stale=False):
             if not across:
                 return Answer(SEEN.get(start, "No encuentro nada de eso en el proyecto."), ["prestamos.py", "datos/movimientos.txt"])
             return Answer(BEFORE.get(start, right) if stale else right)
+    if text.startswith("Ya he contestado"):
+        return Answer("Sigo, y ya está.")
     number = next((number for number, request in enumerate(REQUESTS, 1) if text in (request.asks, request.then)), None)
     if number == 4:
         if text == REQUESTS[3].then:

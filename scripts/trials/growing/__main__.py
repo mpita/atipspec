@@ -131,10 +131,10 @@ def waits(trial):
 def approve(trial):
     """Only a person says yes to what AtipSpec asks, in a terminal of their own: nothing here answers for them."""
     asks = ("AtipSpec waits for your answer. In another terminal, this shows what it asks, and the second time it says yes to it:\n"
-            f"  {runner.line(trial, trial.place / 'project', ['atipspec', 'approve'])}")
-    if not sys.stdin.isatty():
-        raise Stopped(f"{asks}\nAnswer it, and run this order again")
+            f"  {runner.line(trial, trial.place / 'project', ['atipspec', 'approve'])}\nIf it is not what was asked, there: atipspec task reject ID")
     while waits(trial):
+        if not sys.stdin.isatty():
+            raise Stopped(f"{asks}\nAnswer it, and run this order again")
         tell(f"\n{asks}")
         input("When you have answered there, press Enter here. ")
 
@@ -168,8 +168,11 @@ def hold(trial, its, step):
                 limit = int(said.turns[-1].requests[-1].entered * 0.9) if said.turns[-1].requests else None
         write(fixed[count], limit)
     while step[0] == "request" and count < MOST:
-        if waits(trial):
+        if its.get("waiting") or waits(trial):
+            its["waiting"] = True  # they may answer after this stops, and then nothing waits any more
+            trial.save(its)
             approve(trial)
+            its["waiting"] = False
             write(ANSWERED)
         elif said.turns[-1].answer.rstrip(" *_)").endswith("?") and untouched(trial):
             write(GO_ON)

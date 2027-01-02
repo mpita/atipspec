@@ -6,12 +6,14 @@ from __future__ import annotations
 
 import io
 import os
+import sys
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stdout
 from datetime import date, timedelta
 from pathlib import Path
+from unittest.mock import patch
 
 from scripts.trials import runner
 from scripts.trials.growing import __main__ as growing
@@ -243,15 +245,40 @@ class FromEndToEnd(unittest.TestCase):
 
 
 @unittest.skipIf(os.name == "nt", "the hooks of both clients need Linux or macOS")
-class HeldByAPerson(unittest.TestCase):
-    """The same trial when a person holds the conversations: they are told what comes, and it is read from the files of the clients."""
+class WithAPerson(unittest.TestCase):
+    """What a person does in the trial: to hold the conversations, or to say yes while a program holds them."""
 
-    def test_each_step_follows_what_was_said(self):
+    def prepared(self):
         here = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         trial = runner.Trial(here / "trial", clients("remembers"), {**machine(here, False), "ASSISTANT_MEMORY": str(here / "memory.json")})
-        out = io.StringIO()
-        with redirect_stdout(out):
+        with redirect_stdout(io.StringIO()):
             growing.prepare(trial, None, "claude")
+        return trial
+
+    def test_it_stops_for_their_yes_and_goes_on_from_there(self):
+        trial = self.prepared()
+        with patch.object(growing, "steps", lambda short: [("request", 1)]), redirect_stdout(io.StringIO()):
+            with patch.object(growing, "waits", return_value=True), patch.object(sys, "stdin", io.StringIO()), self.assertRaisesRegex(runner.Stopped, "atipspec approve"):
+                growing.run(trial, True, True)
+            self.assertEqual((trial.load()["said"], trial.load()["done"]), ({"request-01": 1}, []))
+            growing.run(trial, True, True)  # they answered in their terminal
+        its = trial.load()
+        self.assertEqual((its["done"], its["waiting"]), (["request-01"], False))
+        said = runner.again(trial, "claude", its["sessions"]["a"])
+        self.assertEqual([turn.asked for turn in said.turns], [REQUESTS[0].asks, growing.ANSWERED], "the request is not said twice, and the assistant goes on")
+
+    def test_after_their_yes_the_assistant_is_told_to_go_on(self):
+        trial = self.prepared()
+        waiting = iter((True, False))
+        with patch.object(growing, "steps", lambda short: [("request", 1)]), patch.object(growing, "waits", lambda _: next(waiting)), \
+                patch.object(growing, "approve", lambda _: None), redirect_stdout(io.StringIO()):
+            growing.run(trial, True, True)
+        said = runner.again(trial, "claude", trial.load()["sessions"]["a"])
+        self.assertEqual([turn.asked for turn in said.turns], [REQUESTS[0].asks, growing.ANSWERED])
+
+    def test_each_step_follows_what_was_said(self):
+        trial, out = self.prepared(), io.StringIO()
+        with redirect_stdout(out):
             growing.by_hand(trial, True)
             growing.by_hand(trial, True)
         text = out.getvalue()
