@@ -1156,7 +1156,7 @@ def _act(db, ws, provider, session, task, stage, files, action, factors, extra):
             # saw before are compared with their committed version at finish.
             left = unsettled(db, ws, taken)
             task.setdefault("_tests", {}).update(test_baseline(ws, taken, left))
-            task["_names"] = {**(task.get("_names") or {}), **reach.noted(ws, taken, before)}
+            task["_names"] = {**(task.get("_names") or {}), **reach.noted(ws, taken, before, left["began"])}
             task.setdefault("_came", {}).update({p: of for p, of in left["of"].items() if p in files})
         if agreement and not reason and not alone and (decision["status"] in PROCEED or decision["reason"] == "authorization-required"):
             reason, status = agreement["reason"], "waiting_approval"

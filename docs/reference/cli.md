@@ -545,21 +545,22 @@ Alters      current (app/company.py), used by 21 files: app/bills.py, app/orders
 | It asks for a test | It asks for nothing |
 |---|---|
 | A function, a class or a value that another file takes, or what it uses inside of its file | A comment, what documents the code, and how it is written |
-| What a file does when it is loaded, for all those that load it | Something new that nobody uses yet: a function, a value, a class, or a method of a class that is made of no other |
+| What a file does when it is loaded, for all those that load it | Something new that nobody uses yet: a function, a value, a class, or a method of a class that extends no other and has no decorator |
 | What is gone or has another name, also when the work changed who used it | What no other file uses |
 | A file that was deleted and that others still name | A type of TypeScript: it is gone when the program runs |
 | What a test uses | What only tests are made of (`conftest.py`, a helper in `tests/` or `e2e/`) |
 
 In a doubt the whole file counts as altered, and a test is asked for as long as somebody uses it: in a language that is
-not read this way (`.vue`, `.svelte`, `.astro`, Go), when a file cannot be read, when neither a commit nor the work has
+not read this way (`.vue`, `.svelte`, `.astro`), when a file cannot be read, when neither a commit nor the work has
 what it held, when a module is given to something else as a value, and when which file is imported, or which of its
 names, is only known while it runs.
 
 Python is read by its own grammar. JavaScript and TypeScript are read by their words and brackets, and what is not
 understood there belongs to the whole file. A change of more than 20 files needs its tests whatever it alters.
 
-What no import shows is not seen: a page or a route that a framework finds by its folder, a command that is called by
-its name, and a call through the network. The code that only new code uses is not asked for by itself either.
+What no import shows is not seen: code in any other language, a page or a route that a framework finds by its folder, a
+command that is called by its name, and a call through the network. Neither is that the values of a file are given in
+another order. The code that only new code uses is not asked for by itself.
 
 ### `atipspec graph`
 

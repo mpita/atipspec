@@ -256,6 +256,7 @@ class Script(unittest.TestCase):
             ("it is loaded while it runs", "toFixed(2)", "toFixed(3)", "const Page = lazy(() => import('./m'))\n"),
             ("it is asked for", "toFixed(2)", "toFixed(3)", "const { total } = require('./m')\n"),
             ("all of it is given", "return 1", "return 2", "export * from './m'\n"),
+            ("all of it is given with a name", "return 1", "return 2", "export * as shop from './m'\n"),
             ("one of it is given", "toFixed(2)", "toFixed(3)", "export { total } from './m'\n"),
             ("all of it goes somewhere", "return 1", "return 2", "import * as m from './m'\n\nshow(m)\n"),
             ("one that is only known while it runs", "export const LIMIT", "export const fresh = 1;\nexport const LIMIT", "import * as m from './m'\n\nm[name]()\n"),
@@ -281,6 +282,7 @@ class Script(unittest.TestCase):
             ("a new function", "export class", "export function fresh() { return total([]); }\nexport class", "import { total } from './m'\n"),
             ("a new function, in a module that is used through its name", "export class", "export function fresh() { return total([]); }\nexport class", "import * as m from './m'\n\nm.total([])\n"),
             ("a new value", "export class", "export const fresh = 1;\nexport class", "export * from './m'\n"),
+            ("a new value, in a file that is given with a name", "export class", "export const fresh = 1;\nexport class", "export * as shop from './m'\n"),
             ("a new method", "price()", "taxes() { return 0; }\n  price()", "import { Order } from './m'\n"),
             ("one that was private is given too", "const two", "export const two", "import { total } from './m'\n"),
             ("a function that nobody else uses", "return 1", "return 2", "import { total } from './m'\n"),
@@ -489,7 +491,7 @@ class EachThingOfTheExamples(unittest.TestCase):
 
     def one(self, db, ws, start, project, file, used, text, seen, by_name):
         ref, its = f"file:root:{file}", pieces(file, text)
-        note = reach.noted(ws, [ref], start["before"])[ref]
+        note = reach.noted(ws, [ref], start["before"], {})[ref]
         was = {**start, "before": {**start["before"], ref: "as it was"}, "names": {ref: {**note, "of": note["of"].replace(start["before"][ref], "as it was")}}}
 
         def asked(new):
@@ -626,6 +628,31 @@ class InAWork(Work):
         self.assertIn("Alters      app/company/__init__.py, used by 131 files: ", text)
         self.setUp()
         self.assertEqual(self.finish(("app/more.py", "def fresh():\n    return 1\n"), ("tools/fresh.py", "from app.more import fresh\n\nprint(fresh())\n"))[1:], ([], ("LOW", "completed")))
+
+    def test_a_new_name_that_somebody_already_wrote(self):
+        """As when a work goes on from one that was left half done: the test is there, and now what it asks for."""
+        self.committed("tests/test_leaf.py", "import leaf\n\n\ndef test_two():\n    assert leaf.two() == 2\n")
+        new = "def one():\n    return 1\n\n\ndef two():\n    return 2\n"
+        self.assertEqual(self.finish(("leaf.py", new))[1], ["behavioral tests"])
+        self.assertEqual(self.finish(("leaf.py", new), report=True)[1:], ([], ("MODERATE", "completed")))
+        self.assertEqual(self.finish(("leaf.py", new + "\n\ndef three():\n    return 3\n"))[1:], ([], ("LOW", "completed")))
+
+    def test_what_another_work_left_and_nobody_verified(self):
+        """A comment asks for nothing, and it is not what makes that change good."""
+        for how in ("noted", "committed"):
+            with self.subTest(how):
+                self.setUp()
+                self.prompt("Let them see all of the companies")
+                self.assertIsNone(self.edit("app/company.py", OPEN))
+                self.hook("SessionEnd", *CLAUDE, reason="exit")
+                if how == "committed":
+                    self.committed("other.txt", "one\n")
+                self.hook("SessionStart", "claude-2", source="startup")
+                text, lacks, _ = self.finish(("app/company.py", OPEN + "# hi\n"), at=("claude-2", "claude"))
+                self.assertEqual(lacks, ["behavioral tests"])
+                self.assertIn(f"Alters      {CHANGED}\n", text)
+                self.assertEqual(self.finish(("app/company.py", OPEN + "# hi\n"), at=("claude-2", "claude"), report=True)[1:], ([], ("MODERATE", "completed")))
+                self.assertEqual(self.finish(("app/company.py", OPEN + "# ho\n"), at=("claude-2", "claude"))[1:], ([], ("LOW", "completed")))
 
     def test_what_only_tests_are_made_of_and_what_has_a_test(self):
         self.write("tests/shop.py", "def made():\n    return 1\n")

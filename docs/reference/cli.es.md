@@ -567,21 +567,22 @@ Alters      current (app/company.py), used by 21 files: app/bills.py, app/orders
 | Pide una prueba | No pide nada |
 |---|---|
 | Una función, una clase o un valor que otro archivo toma, o lo que usa dentro de su archivo | Un comentario, lo que documenta el código y cómo está escrito |
-| Lo que hace un archivo al cargarse, para todos los que lo cargan | Algo nuevo que nadie usa todavía: una función, un valor, una clase, o un método de una clase que no sale de otra |
+| Lo que hace un archivo al cargarse, para todos los que lo cargan | Algo nuevo que nadie usa todavía: una función, un valor, una clase, o un método de una clase que no extiende otra ni lleva decoradores |
 | Lo que ya no está o tiene otro nombre, también si el trabajo cambió a quien lo usaba | Lo que ningún otro archivo usa |
 | Un archivo que se borró y que otros siguen nombrando | Un tipo de TypeScript: no existe cuando el programa se ejecuta |
 | Lo que usa una prueba | Aquello de lo que solo están hechas las pruebas (`conftest.py`, una ayuda en `tests/` o `e2e/`) |
 
 En la duda cuenta como cambiado el archivo entero, y se pide una prueba si alguien lo usa: en un lenguaje que no se lee
-así (`.vue`, `.svelte`, `.astro`, Go), cuando un archivo no se puede leer, cuando ni un commit ni el trabajo tienen lo
+así (`.vue`, `.svelte`, `.astro`), cuando un archivo no se puede leer, cuando ni un commit ni el trabajo tienen lo
 que había, cuando un módulo se entrega a otra cosa como un valor, y cuando solo se sabe al ejecutarlo qué archivo se
 importa, o cuál de sus nombres.
 
 Python se lee con su propia gramática. JavaScript y TypeScript, por sus palabras y sus llaves, y lo que ahí no se entiende es
 de todo el archivo. Un cambio de más de 20 archivos necesita sus pruebas, cambie lo que cambie.
 
-Lo que ninguna importación enseña no se ve: una página o una ruta que un framework encuentra por su carpeta, una orden a la que se
-llama por su nombre y una llamada por la red. Tampoco se pide por sí solo el código que únicamente usa código nuevo.
+Lo que ninguna importación enseña no se ve: el código en cualquier otro lenguaje, una página o una ruta que un framework encuentra por
+su carpeta, una orden a la que se llama por su nombre y una llamada por la red. Tampoco se ve que un archivo dé sus valores en otro
+orden. El código que únicamente usa código nuevo no se pide por sí solo.
 
 ### `atipspec graph`
 

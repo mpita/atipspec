@@ -11,6 +11,7 @@ import json
 import re
 from collections import Counter
 from contextlib import suppress
+from functools import cache
 
 from ..errors import AtipSpecError
 from ..trust import digest, read_regular
@@ -70,8 +71,8 @@ def _through(its, text, names, *, python):
 
 def _of_script(its, text, spec):
     said = re.escape(spec)
-    clauses = re.findall(rf"\b(?:import|export)\b(\s*type\b(?!\s*(?:,|from\b)))?((?:(?!\b(?:import|export)\b|\bfrom\s*['\"`])[^'\"`;()=])*+)\bfrom\s*(['\"`]){said}\3", text)
-    for only, clause, _ in clauses:
+    clauses = re.findall(rf"\b(import|export)\b(\s*type\b(?!\s*(?:,|from\b)))?((?:(?!\b(?:import|export)\b|\bfrom\s*['\"`])[^'\"`;()=])*+)\bfrom\s*(['\"`]){said}\4", text)
+    for what, only, clause, _ in clauses:
         before, _, inside = clause.partition("{")
         for words in filter(None, (one.split() for one in inside.partition("}")[0].split(","))):
             apart = len(words) > 1 and words[0] == "type"
@@ -79,7 +80,7 @@ def _of_script(its, text, spec):
         for one in filter(None, (one.strip() for one in before.split(","))):
             if one[0] != STAR:
                 (its.types if only else its.names).add("default")
-            elif one == STAR:
+            elif one == STAR or what == "export":
                 its.whole |= not only
             elif not only:
                 _through(its, text, {one.split()[-1]}, python=False)
@@ -109,11 +110,13 @@ def counted(was, now, its):
     when it takes nothing of it."""
     if was is None or now is None:
         return []
-    return _counted(was, now, *_altered(was, now), its)
+    return _counted(was, now, *_altered(was, now), False, its)
 
 
-def _counted(was, now, altered, types, fresh, its):
-    hit = {name for name in its.names if name in altered or GIVES + name in altered} | (its.names | its.types if its.page else set()) & types
+def _counted(was, now, altered, types, fresh, already, its):
+    """``already``: it was written before the work, so a new name that it takes is no news for it."""
+    known = altered | fresh if already else altered
+    hit = {name for name in its.names if name in known or GIVES + name in known} | (its.names | its.types if its.page else set()) & types
     if "__doc__" in types and "__doc__" in its.text():
         hit.add("__doc__")
     new = fresh if its.any else fresh & now["acts"] if its.whole else {name for name in fresh if re.search(rf"\b{re.escape(name)}\b", its.text())} if its.could else ()
@@ -130,16 +133,33 @@ def _counted(was, now, altered, types, fresh, its):
 # In a project
 
 
-def noted(ws, refs, before):
-    """What the files that a work takes give before it changes them, to compare it at its end: nothing else may have it."""
+NOTHING = {"names": {}, "takes": {}}
+
+
+def noted(ws, refs, before, began):
+    """What the files that a work takes give before it changes them, to compare it at its end: nothing else may have it. What another
+    work left in one and nobody verified is no start: it is compared with what there was before that. ``began``: how each of those started."""
     found = {}
     for ref in refs:
         if ref in before and name_of(ref).endswith((".py", *CODE)):
-            with suppress(OSError, AtipSpecError):
-                raw = read_regular(local(ws.repository(ref.split(":")[1]), name_of(ref)))
-                if digest(raw) == before[ref] and (its := reading(name_of(ref), raw)):
-                    found[ref] = {"of": AS_READ + before[ref], "names": its["names"], "takes": its["takes"]}
+            raw = its = None
+            if other := began.get(ref):
+                its = _given(ws, other, ref) if ref in other["before"] else NOTHING
+            else:
+                with suppress(OSError, AtipSpecError):
+                    raw = read_regular(local(ws.repository(ref.split(":")[1]), name_of(ref)))
+                    its = reading(name_of(ref), raw)
+            if other or its and digest(raw) == before[ref]:
+                found[ref] = {"of": AS_READ + before[ref], **({name: its[name] for name in NOTHING} if its else dict.fromkeys(NOTHING))}
     return found
+
+
+def _given(ws, start, ref, held=None):
+    """What a file gave when a work started: as it was noted, or as a commit has it. None when nothing says it."""
+    note = (start.get("names") or {}).get(ref)
+    if note and note["of"] == AS_READ + str(start["before"][ref]):
+        return note if note["names"] is not None else None
+    return reading(name_of(ref), (committed(ws, start, [ref]) if held is None else held()).get(ref))
 
 
 def _imports(db, owners, of=""):
@@ -162,7 +182,7 @@ class _Work:
         self.users = {ref: self.using(ref) for ref in self.changed}
         # One that was not there has as users those that are written with it. Any other already had that name for another thing.
         self.new = {ref: its for ref in proven if ref in self.there and ref not in before and (its := self.as_they_were(self.using(ref)))}
-        self.readings, self.held = {}, None
+        self.readings, self.held = {}, cache(lambda: committed(ws, start, self.changed[:MANY]))
 
     def using(self, ref):
         """Who imports a file, or could. That a test uses what only tests are made of says nothing."""
@@ -177,19 +197,10 @@ class _Work:
     def between_tests(*refs):
         return all(OF_TESTS.search(name_of(ref)) for ref in refs)
 
-    def was(self, ref):
-        """What a file gave when the work started: as it was noted, or as a commit has it. None when nothing says it."""
-        note = (self.start.get("names") or {}).get(ref)
-        if note and note["of"] == AS_READ + self.start["before"][ref]:
-            return note
-        if self.held is None:
-            self.held = committed(self.ws, self.start, self.changed[:MANY])
-        return reading(name_of(ref), self.held.get(ref))
-
     def altered(self, ref):
         """(what it gave, what it gives, and what _altered says of both). None in the place of the first when nothing can tell what changed."""
         if ref not in self.readings:
-            was, now = self.was(ref), reading(name_of(ref), self.read(ref)) if ref in self.there else None
+            was, now = _given(self.ws, self.start, ref, self.held), reading(name_of(ref), self.read(ref)) if ref in self.there else None
             self.readings[ref] = (was, now, *_altered(was, now)) if was and now else (None, now, {LOADS}, set(), set())
         return self.readings[ref]
 
@@ -206,8 +217,9 @@ class _Work:
             file, _, name = target.partition("#")
             if file == ref or ref in could:
                 links[who].append((spec, name) if file == ref else (STAR, ""))
+        already = self.as_they_were(links)
         for who, said in links.items():
-            hit = _counted(was, now, *its, taken(name_of(who), lambda who=who: self.text(who), said or [(STAR, "")])) if was else []
+            hit = _counted(was, now, *its, who in already, taken(name_of(who), lambda who=who: self.text(who), said or [(STAR, "")])) if was else []
             if hit is not None:
                 found[who] = hit
                 if not every:

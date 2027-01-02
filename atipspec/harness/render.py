@@ -278,7 +278,6 @@ def receipt(record):
     # Optional checks, passed ones and limits only take what is left.
     specs = [f"Specs       {_short(c['detail'], 260)}" for c in checks if c["name"] == "specifications"]
     told = _to_look_at(execution) if record["result"] == "passed" else []
-    told = [*(f"Alters      {_short(c['alters'], 260)}" for c in checks if c.get("alters")), *told]
     others = execution.get("unattributed_changes")
     extra = [*told, *(f"{_short(said, 200)}. If this is a new feature, tell the person" for said in lacks)]
     extra += [_join("Author unknown  ", others, 180)] if others else []  # nobody is asked about them: they are named
@@ -296,7 +295,7 @@ def receipt(record):
         c["name"] in ("look", "review", "security review") and str(c.get("detail")).startswith(said) for c in checks)]
     if unseen := record.get("never_looked"):
         extra.append(_join("Changed again, and nobody ever checked it  ", unseen, 180) + ": a person accepted it as it was. Tell them")
-    extra += [*specs, *(execution.get("consumers") or [])]
+    extra += [*specs, *(f"Alters      {_short(c['alters'], 260)}" for c in checks if c.get("alters")), *(execution.get("consumers") or [])]
     extra += [_short(f"Deleted     {c['detail'].removeprefix(GIT_KEEPS).replace('file:root:', '')}. Tell them: Git keeps it", 260) for c in checks
               if c["name"] == "deletion" and str(c["detail"]).startswith(GIT_KEEPS)]
     left = [str(c["detail"]).split(" ")[0] for c in checks if c["name"] == "criterion" and c["status"] == "SKIPPED"]
