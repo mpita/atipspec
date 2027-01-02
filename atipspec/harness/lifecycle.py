@@ -899,9 +899,22 @@ def _has_the_rules(db, ws, task, files):
     return packet["mandatory_complete"] or bool(packet["shortened"])
 
 
+OUT_OF_FORCE = ("What was decided is in force until they say that it is not, so its file is not deleted. Propose it: the same text in {0}, with `status: retired` between "
+                "two lines `---` at its beginning. AtipSpec says what to show.")
+
+
+def _still_decided(db, ws, provider, session, refs):
+    """Why an action does not delete these files: one of them says what was decided, and here a person says in the chat that it is not any more."""
+    lang = in_chat(db, provider, session)
+    its = [ref.split(":", 2)[2] for ref in refs if lang and specs.is_page(ws, ref) and specs.is_decision(ref) and specs.in_force(ws, ref)]
+    return words.say(OUT_OF_FORCE, lang, ", ".join(map(drafts.draft_of, its))) if its else None
+
+
 def _act(db, ws, provider, session, task, stage, files, action, factors, extra):
     mutation = action != "inspect"
     waits = {}
+    if stage == "pre_action" and action == "delete" and (kept := _still_decided(db, ws, provider, session, [*files, *(extra.get("deletes") or ())])):
+        return _response(task, reason=kept)
     if stage == "pre_action" and action == "delete" and extra.get("goes") and not set(files) - set(extra["goes"]) and (keep := _keep_it(db, provider, session, extra["goes"])):
         return _response(task, reason=keep)
     if stage == "pre_action" and (action == "edit" or action == "inspect" and extra.get("says") and extra.get("tool") in SHELLS or action == "delete" and files) and "credentials" not in factors:
@@ -2775,7 +2788,7 @@ def _handle(db, ws, name, session, stage, goal, files, action, factors, key, rea
             # What changed while an action ran that does not say what it writes is of that action. Else, only what it names. The
             # tests write no specification, and they are long: what changes meanwhile is of the person.
             aside = drafts.set_aside(ws, specs.asks_more, None if stage == "post_action" and action != "inspect" and extra.get("writes") and not files else (
-                extra.get("pages") or ()) if stage == "post_action" else drafts.ended(ws), files if stage == "post_action" and extra.get("tool") not in SHELLS else (), let=action == "delete")
+                extra.get("pages") or ()) if stage == "post_action" else drafts.ended(ws), files if stage == "post_action" and extra.get("tool") not in SHELLS else ())
     with transaction(db, write=True):
         current = tracking.session_task(db, name, session)
         if ready and needed(current):

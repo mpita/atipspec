@@ -466,6 +466,24 @@ class WhatIsInForce(Decisions):
         self.assertNotIn("cada país", self.says("Calcula los precios del pedido", ("another", "claude")))
 
     @in_both
+    def test_one_that_takes_the_place_of_another_is_one_question(self, at):
+        """Two pages change, and neither does without the other."""
+        self.decided_before()
+        self.says("Los precios, con IVA a partir de ahora")
+        self.writes(DRAFT_P, f"---\nstatus: superseded\n---\n{VAT}")
+        self.writes(".atipspec/drafts/decisions/gross.md", GROSS)
+        self.assertIn(YES, self.edit("queue_app.py", LAST, *at))
+        lines = [*self.NOW, "Deja de estar decidido: Los precios se guardan sin IVA", self.WAS[1]]
+        self.assertIn(lines[2], self.ends(shown(self.NOW)))
+        self.assertEqual(self.ends(shown(lines)), "")
+        self.says("sí")
+        self.assertEqual((self.there(f"{DECIDED}/gross.md"), self.there(PRICES), self.status()), (GROSS, f"---\nstatus: superseded\n---\n{VAT}", ["completed"]))
+        self.assertEqual(len(self.decided()), 1)
+        told = self.says("Calcula los precios del pedido", ("another", "claude"))
+        self.assertIn("es lo que se cobra", told)
+        self.assertNotIn("cada país", told)
+
+    @in_both
     def test_to_say_in_its_page_that_it_is_only_proposed_is_to_take_it_out(self, at):
         """Nobody would be told of it any more, and no line of what it says would have changed."""
         self.decided_before()
@@ -490,19 +508,28 @@ class WhatIsInForce(Decisions):
             self.assertEqual((self.there(other), self.there(".atipspec/drafts/decisions/vat.md")), (VAT, None) if text == VAT else (None, GROSS))
 
     @in_both
-    def test_to_delete_its_file_is_asked_before(self, at):
+    def test_to_delete_its_file_is_to_propose_that_it_is_out(self, at):
+        """A file that goes takes what it said with it, and the client would ask for it in its own way."""
         self.decided_before()
-        self.says("Lo del IVA ya no vale")
-        line = f"rm {PRICES}"
-        self.assertIsNotNone(self.do(line, at=at))
+        self.says("Borra lo del IVA, que ya no vale")
+        lines = [lambda: self.do(f"rm {PRICES}", at=at), lambda: self.do(f"git rm -q {PRICES}", at=at)]
+        if at is CODEX:
+            lines.append(lambda: self.tool("apply_patch", {"command": f"*** Begin Patch\n*** Delete File: {PRICES}\n*** End Patch"}, *at)[0])
+        for line in lines:
+            self.assertIn(f"Propónlo: el mismo texto en {DRAFT_P}, con `status: retired`", line())
         self.assertEqual(self.there(PRICES), VAT)
-        if at is CODEX:  # there only their terminal takes it, as with any file that is not of the program
-            self.assertEqual(self.cli_as(["approve", self.key(at[0])], person=True)[0], 0)
-        self.do(line, (self.root / PRICES).unlink, at=at, yes=at is CLAUDE)
-        self.assertNotIn(YES, self.ends("Borrado."))  # nobody is asked again about what they let go
-        self.assertIsNone(self.edit("web/index.html", "<p>A\n", *at))
-        code, text = self.agent("finish", session=at[0], name=at[1])
-        self.assertEqual(code, 0, text)
+        self.proposes(f"---\nstatus: retired\n---\n{VAT}", lines=["Deja de estar decidido: Los precios se guardan sin IVA", self.WAS[1]], asked="sí, bórralo")
+        self.says("sí")
+        self.assertEqual(self.status()[0], "completed")
+        self.assertNotIn("Propónlo", self.do(f"rm {PRICES}", at=at) or "")  # it says nothing that is in force now: it is a file as any other
+
+    def test_where_the_client_asks_them_it_asks_about_that_file(self):
+        self.begin()
+        self.tells = False
+        self.decided_before()
+        self.says("Borra lo del IVA, que ya no vale")
+        self.assertIn("borra archivos", self.do(f"rm {PRICES}", (self.root / PRICES).unlink, yes=True))
+        self.assertEqual(self.agent("finish")[0], 0)
         self.assertEqual((self.there(PRICES), self.there(DRAFT_P), len(self.decided())), (None, None, 1))
 
     @in_both
@@ -816,6 +843,18 @@ x = 1
 """)
         self.assertEqual(said["rest"], ["# Everything lives in MongoDB", "Why: one system to keep.", "Instead of: Redis.", "Limits: up to 3 < 4 of them", "Limits: in order",
                                         "Limits: Later: | a | b |", "Limits: Later: x = 1", "Limits: Later: <!-- not seen -->", "Nothing under it"])
+
+    def test_the_form_that_guided_delivery_gives_them_is_read_too(self):
+        said = decisions.read('---\nid: DEC-001\ntitle: "Use httpx"\nstatus: accepted\naffects: [notes]\nsupersedes: null\n---\n\n## Context\n\nTwo clients.\n\n## Decision\n\nhttpx, and no other.\n\n## Revisit when\n')
+        self.assertEqual((said["rest"], said["problems"], decisions.in_force(said)), (["# Use httpx", "Context: Two clients.", "Decision: httpx, and no other.", "Revisit when"], [], True))
+        for state, holds in (("proposed", False), ("rejected", False), ("superseded", False), ("retired", False), ("accepted", True), ("whatever", True)):
+            self.assertEqual(decisions.in_force(decisions.read(f"---\nstatus: {state}\n---\n# One\n")), holds, state)
+
+    def test_what_takes_a_file_away_says_the_same_of_it(self):
+        for text in (VAT, f"---\naffects: [a]\nstatus: accepted\n---\n{VAT}", f"---\r\nstatus: accepted\r\n---\r\n{VAT}"):
+            out = decisions.taken_out(text.encode()).decode()
+            self.assertTrue(decisions.read(out)["retired"])
+            self.assertEqual((decisions.read(out)["said"], out.count("status:")), (decisions.read(text)["said"], 1))
 
     def test_what_is_another_text_for_a_person(self):
         mark = lambda text: specs.mark_of(f"file:root:{PRICES}", text)  # noqa: E731

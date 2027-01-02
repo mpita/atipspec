@@ -627,6 +627,12 @@ def _replaced(ws, ref):
     return [{} if said is None else read(said.decode("utf-8", "replace"), ref.split(":", 2)[2])]
 
 
+def in_force(ws, ref):
+    """Whether something is decided now in this page, whatever waits."""
+    said = drafts.agreed(ws, ref)
+    return said is not None and decisions.in_force(read(said.decode("utf-8", "replace"), ref.split(":", 2)[2]))
+
+
 def _lost(old, new):
     """The criteria of a page that are not in the other. What goes is what is there fewer times, and not what has another number. One
     that is only said in another way is still there; one whose number is now of another that was there already is gone."""

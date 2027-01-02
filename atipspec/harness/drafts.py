@@ -598,14 +598,12 @@ def _unstage(root, name, said, was):
         git(root, "add", "--", name) if was is not None else git(root, "rm", "-q", "--cached", "--", name)
 
 
-def _back_in_force(ws, repo, root, named, before, let):
+def _back_in_force(ws, repo, root, named, before):
     """What was decided and an action took away is there again, and its draft proposes to take it out: it is in force until a person says
-    that it is not. Not what Git took away, nor one that has another name now, nor what they ``let`` go when they were asked about that."""
+    that it is not. Not what Git took away, nor one that has another name now."""
     folder, there, found = _copies(ws, repo, DECISIONS), _files(root / DECISIONS), []
     gone = {name: copy for name, copy in _files(folder).items() if name not in there and (named is None or f"file:{repo}:{DECISIONS}/{name}" in named)}
-    for copy in gone.values() if let else ():
-        copy.unlink(missing_ok=True)  # nothing puts it back later
-    if let or not gone or before and [*before] != _heads(root):
+    if not gone or before and [*before] != _heads(root):
         return found
     with suppress(OSError, ValueError, AtipSpecError):
         now = {read_regular(path) for path in there.values()}
@@ -620,19 +618,19 @@ def _back_in_force(ws, repo, root, named, before, let):
     return found
 
 
-def set_aside(ws, asks, named=None, edited=(), *, let=False):
+def set_aside(ws, asks, named=None, edited=()):
     """What an action wrote in a specification is a draft until a person accepts it: it goes to its draft, and the specification
     says what it said. ``named``: only these, when others may be of the person. What Git brought stays, and so do a conflict that
     is being resolved, that no commit of the assistant takes until they accept it, and one with another name. ``asks`` says whether two contents ask for something
     else that nobody accepted: a link that changed is no matter for them. ``edited``: these were written with an
     editor, and nothing of them comes from Git, whatever it has. What was in the draft, and a copy of what moves, are
-    kept in the folder of temporary files. ``let``: a person was asked about what this action deletes. Returns the references."""
+    kept in the folder of temporary files. Returns the references."""
     found, heads, mine, known = [], {}, _resolved(ws), _known(ws)
     with suppress(OSError, ValueError, AtipSpecError):
         heads = json.loads(read_regular(local(ws.root, HEADS)))
     for repo, root, home in _homes(ws):
         if home == DECISIONS:
-            found += _back_in_force(ws, repo, root, named, heads.get(repo, ()), let)
+            found += _back_in_force(ws, repo, root, named, heads.get(repo, ()))
         folder, there = _copies(ws, repo, home), root / home
         now = None
         for path in sorted(there.glob("*.md")) if there.is_dir() else ():
