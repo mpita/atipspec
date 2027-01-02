@@ -493,7 +493,8 @@ When a definition is repeated in a file (overloads, a property and its setter), 
 last one that runs and the others follow as `also at`. Under `Could use it, by what they import` are the
 places whose import could be that file and nobody can know by reading. `used by: no mention in the indexed files`
 is said only when it was looked for: no import is that file or could be it, and no other indexed file writes a name that it
-defines, nor its own, with its extension or, of a module of Python, with its folders (`apps.users.urls`). It also says when nothing matches and which
+defines, nor its own: with its extension (and its folder, when several have that name) or, of a module of Python, at the
+start of a text or outside of code, with its folders (`apps.users.urls`). It also says when nothing matches and which
 files could not be analysed, and it counts what it leaves out.
 
 `--json` gives every hit with the earlier fields plus `path`, `line`, `end`, `also` when there is one

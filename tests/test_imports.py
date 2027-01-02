@@ -508,13 +508,20 @@ class WhatIsAnswered(Outside, Fixture):
             with self.subTest(path):
                 self.assertIn(f"Used by (1 files, 1 only by name):\n  {said}  (by name)\n", self.run_cli("impact", path))
         self.assertIn("Used by: no mention in the indexed files\n", self.run_cli("impact", "apps/users/more.py"))
+        self.write("Makefile", "load:\n\tpython3 tools/load.py\n\tpython3 tools/first/apps.py\n")
+        for name in ("tools/load.py", "tools/first/apps.py", "tools/second/apps.py"):
+            self.write(name, "def run_this():\n    return 1\n\n\nrun_this()\n")
+        for path, said in (("tools/load.py", "Makefile:2  load.py"), ("tools/first/apps.py", "Makefile:3  first/apps.py")):
+            self.assertIn(f"  {said}  (by name)\n", self.run_cli("impact", path))
+        self.assertNotIn("Makefile", self.run_cli("impact", "tools/second/apps.py"))  # several have that name
 
     def test_an_import_has_its_link_and_is_no_mention(self):
-        """Two services with the same names: who imports the one of its own does not write the name of the other."""
+        """Two services with the same names: who imports the one of its own does not write the name of the other. Nor does who asks an object
+        for something that is called as the file."""
         for one in "ab":
             self.write(f"{one}/app/__init__.py", "")
             self.write(f"{one}/app/config.py", "LIMIT = 1\n")
-        self.write("a/app/main.py", "from app.config import LIMIT\n")
+        self.write("a/app/main.py", "from app.config import LIMIT\n\nprint(app.config['DEBUG'], f'{app.config}')\n")
         self.assertIn("Used by (1 files, 0 only by name):\n  a/app/main.py:1", self.run_cli("impact", "a/app/config.py"))
         self.assertIn("Used by: no mention in the indexed files\n", self.run_cli("impact", "b/app/config.py"))
 

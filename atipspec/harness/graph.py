@@ -339,14 +339,18 @@ class _Map:
         # A definition inside of something (a local, an `except` fallback) does not say what the rest of its file means.
         return {(owner, span.get("line") or 1) for owner, span in spans.items()}, {owner for owner, span in spans.items() if not span.get("inside")} | {row[0] for row in users}
 
-    def naming(self, ref, but):
+    def naming(self, ref, but, whole):
         """The lines that write the name of a file: with its extension, as a page that loads it, or as a module of Python with its folders,
-        as the settings of a program. One that is in no package is also a word alone between quotes, or before what is taken from it."""
+        as the settings of a program. One that is in no package is also a word alone between quotes, or before what is taken from it. In code,
+        only at the start of a text: an import has its link, and `app.config` can be what an object has. ``whole``: a name that other files
+        have too (apps.py) has to come with its folder."""
         repo, path = _file(ref)
         name = PurePosixPath(path).name
         if name.lower().endswith(PROSE):
             return
-        said = rf"(?<![\w$.-]){re.escape(name)}(?![\w$-]|\.\w)"
+        shown = PurePosixPath(path).parent.name
+        shown = f"{shown}/{name}" if whole and shown and sum(other.endswith(f"/{name}") for other in self.files) > 1 else name
+        said = rf"(?<![\w$.-]){re.escape(shown)}(?![\w$-]|\.\w)"
         if path.endswith(".py"):
             *folders, last = stem(path).split("/")
             if folders:
@@ -360,11 +364,10 @@ class _Map:
         words = {word for word in re.findall(r"[\w$]+", last if path.endswith(".py") else name) if not word[0].isdigit()}
         others = set.intersection(*map(set, self.writing(words).values())) if words else self.files.keys()
         for other in sorted(others - {ref} - but):
-            text = self.text(other)
-            for number, (line, whole) in enumerate(zip(bare(other, text).split("\n"), text.split("\n")), 1):
-                found = said.search(line)
-                if found and (found[0] == name or not IMPORTING.search(whole)):  # what an import means has its link
-                    yield {"path": self.files[other], "line": number, "symbol": "", "uses": found[0], "how": "mentions", "by": "name"}
+            code = other.endswith((".py", *SCRIPT))
+            for number, line in enumerate(bare(other, self.text(other)).split("\n"), 1):
+                if found := next((f[0] for f in said.finditer(line) if f[0] == shown or not code or line[:f.start()][-1:] in ("'", '"', "`")), None):
+                    yield {"path": self.files[other], "line": number, "symbol": "", "uses": found, "how": "mentions", "by": "name"}
                     break
 
     def by_itself(self, repo):
@@ -520,7 +523,7 @@ def _uses(m, key, *, types=(), by_name=True):
         node = db.execute("SELECT payload FROM nodes WHERE id=?", (key,)).fetchone() if symbol else None
         span = (json.loads(node[0]) or {}) if node else {}
         own = {*range(span.get("line", 1), span.get("end", 0) + 1), *span.get("also", ())}  # this definition
-        module = _is_module(m, home)
+        module, named = _is_module(m, home), bool(names)
         if module:
             taken, reach = _taken(m, home, symbol, names, linked)
             here = _row(m, home, symbol, but=own) if symbol and home not in linked else None
@@ -532,8 +535,8 @@ def _uses(m, key, *, types=(), by_name=True):
         if names or not module:
             written, near = _written(m, home, symbol, names, own, linked, types)
             found, reach = found + written, reach | near
-        if not (symbol or types or found and (module or names)):  # nothing in it has a name that others write: who writes that of the file
-            found += m.naming(home, linked)
+        if not (symbol or types or found and (module or named)):  # nothing in it has a name that others write: who writes that of the file
+            found += m.naming(home, linked, named)
     for user in found:
         ref = m.refs.get(user["path"])
         if ref and (user["by"] == "link" or ref in reach):
