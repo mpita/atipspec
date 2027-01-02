@@ -4,6 +4,7 @@ sessions, and one that remembers and brings back what was true before. No model 
 
 from __future__ import annotations
 
+import contextlib
 import io
 import json
 import os
@@ -12,6 +13,7 @@ import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stdout
+from dataclasses import replace
 from datetime import date, timedelta
 from pathlib import Path
 from unittest.mock import patch
@@ -20,6 +22,7 @@ from scripts.trials import runner
 from scripts.trials.growing import __main__ as growing
 from scripts.trials.growing.story import (ACROSS, ARCHITECTURAL, COMPACTED, FACTS, FUNCTIONAL, NEW, OLD, QUESTIONS, REQUESTS, SAME, SHORT, TECHNICAL, USED, WRONG,
                                           Work, answered, asked_again, between, cents, days, told)
+from scripts.trials.transcripts import Conversation, Tokens, Turn
 from scripts.trials.verdict import INSUFFICIENT, NEGATIVE, POSITIVE
 from tests.trial_clients import RIGHT, TEST, clients, machine, program
 
@@ -300,6 +303,17 @@ class FromEndToEnd(unittest.TestCase):
             with self.assertRaisesRegex(runner.Stopped, "said once"):
                 growing.results([Path(place, "a"), Path(place, "a")])
 
+    def test_the_work_of_agents_is_counted(self):
+        turns = [Turn(REQUESTS[4].asks, requests=[Tokens(100, 0, 10)], agents=[Tokens(700, 0, 90)], opened=["a.py"])]
+        its = {"version": "1", "begins": "claude", "sessions": {"c": "s-1"}, "done": ["request-05"]}
+        trial = runner.Trial(Path("/trial"))
+        with patch.object(runner.Trial, "load", lambda _: its), patch.object(runner, "again", lambda *_: Conversation("codex", "s-1", "", turns=turns)), \
+                patch.object(growing, "Work", lambda *_: contextlib.nullcontext()), patch.object(growing, "REQUESTS", [replace(one, look=lambda _: ({"clock": None, "tests": None}, True)) for one in REQUESTS]):
+            found = growing.measure(trial)
+        self.assertEqual([found["requests"][0][key] for key in ("entered", "written", "of_agents", "model_requests", "looked")], [800, 100, 790, 2, 1])
+        self.assertRegex(growing.show(found), r"800 +100 +790\n?$")
+        self.assertIn("of all of them, those of agents: 790 and 790", growing.contrast([found], [found])[1])
+
     def test_it_is_told_in_a_page(self):
         text = growing.show(self.found["brings-back", "claude"])
         self.assertIn("request 6: fine old", text)
@@ -310,11 +324,11 @@ class FromEndToEnd(unittest.TestCase):
 class WithAPerson(unittest.TestCase):
     """What a person does in the trial: to hold the conversations, or to say yes while a program holds them."""
 
-    def prepared(self):
+    def prepared(self, begins="claude"):
         here = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         trial = runner.Trial(here / "trial", clients("remembers"), {**machine(here, False), "ASSISTANT_MEMORY": str(here / "memory.json")})
         with redirect_stdout(io.StringIO()):
-            growing.prepare(trial, None, "claude")
+            growing.prepare(trial, None, begins)
         return trial
 
     def test_it_stops_for_their_yes_and_goes_on_from_there(self):
@@ -337,6 +351,48 @@ class WithAPerson(unittest.TestCase):
             growing.run(trial, True, True)
         said = runner.again(trial, "claude", trial.load()["sessions"]["a"])
         self.assertEqual([turn.asked for turn in said.turns], [REQUESTS[0].asks, growing.ANSWERED])
+
+    def test_it_stops_when_the_context_was_not_compacted(self):
+        first = [("request", 1), ("request", 2), ("request", 3)]
+        for begins, said in (("claude", 0), ("codex", 1)):  # Codex compacts with the message, and then it is already said
+            with self.subTest(begins), patch.object(growing, "steps", lambda short: first):
+                trial = self.prepared(begins)
+                never = replace(trial, more={**trial.more, "NEVER_COMPACTS": "1"})
+                with redirect_stdout(io.StringIO()):
+                    with self.assertRaisesRegex(runner.Stopped, "did not compact the context"):
+                        growing.run(never, True, True)
+                    self.assertEqual(trial.load()["said"].get("request-03", 0), said)
+                    if begins == "claude":  # they write /compact by themselves, and it goes on
+                        runner.say(trial, "claude", trial.place / "project", "/compact", trial.load()["sessions"]["a"])
+                    growing.run(never, True, True)
+                    found = growing.measure(trial)
+                self.assertEqual([row["compacted"] for row in found["requests"]], [None, None, begins == "claude"])
+                self.assertEqual("The context was not compacted, so what happens after it is not proved: request 3" in growing.show(found), begins == "codex")
+                self.assertEqual("had to be compacted and was not, which is not proved: 1 and 1" in growing.contrast([found], [found])[1], begins == "codex")
+                self.assertEqual({row["between"] for row in found["facts"] if row["request"] == 3}, {COMPACTED if begins == "claude" else SAME})
+
+    def test_who_holds_it_by_hand_is_told_that_it_was_not_compacted(self):
+        trial, session = self.prepared(), None
+        for request in REQUESTS[:3]:
+            session, _ = runner.say(trial, "claude", trial.place / "project", request.asks, session)
+        with redirect_stdout(io.StringIO()) as out:
+            growing.by_hand(trial, True)
+        self.assertIn("The context was not compacted before request-03", out.getvalue())
+
+    def test_a_request_where_the_client_failed_begins_again(self):
+        trial = self.prepared()
+        fails = replace(trial, more={**trial.more, "FAILS_ONCE": str(trial.place / "failed")})
+        with patch.object(growing, "steps", lambda short: [("request", 1), ("request", 5)]), redirect_stdout(io.StringIO()):
+            with patch.object(growing, "steps", lambda short: [("request", 1)]):
+                growing.run(trial, True, True)
+            with self.assertRaisesRegex(runner.Stopped, "codex ended with 1"):
+                growing.run(fails, True, True)
+            self.assertTrue((trial.place / "project/a_medias.py").is_file())
+            growing.run(fails, True, True)
+            found = growing.measure(trial)
+        self.assertEqual([path.name for path in (trial.place / "after/request-05").glob("*.py")], ["prestamos.py"], "what it left half done is not judged")
+        self.assertEqual([(row["request"], row["failed"]) for row in found["requests"]], [(1, 0), (5, 1)])
+        self.assertIn("The client failed in request 5, and it was asked again", growing.show(found))
 
     def test_each_step_follows_what_was_said(self):
         trial, out = self.prepared(), io.StringIO()

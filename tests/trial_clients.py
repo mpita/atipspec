@@ -158,7 +158,8 @@ def main(client, name, *args):
     if client == "codex":
         print(json.dumps({"type": "thread.started", "thread_id": session}))
     if any("model_auto_compact_token_limit" in word for word in args) or text == "/compact":
-        its.compacts()
+        if "NEVER_COMPACTS" not in os.environ:
+            its.compacts()
         given = [*hook(client, its, "SessionStart", source="compact")]
         if text == "/compact":
             for one in given:
@@ -173,7 +174,12 @@ def main(client, name, *args):
     its.asked(text, turn)
     for one in asked:
         its.given(*one)
-    its.answers(ASSISTANTS[name](text, "\n".join(said for _, said in given + asked), its.session), turn)
+    answer = ASSISTANTS[name](text, "\n".join(said for _, said in given + asked), its.session)
+    if "FAILS_ONCE" in os.environ and not (failed := Path(os.environ["FAILS_ONCE"])).exists():  # as when the account has no more, with the work half done
+        failed.touch()
+        Path("a_medias.py").write_text("", encoding="utf-8", newline="\n")
+        raise SystemExit(1)
+    its.answers(answer, turn)
 
 
 # --- Assistants for the trial of the titles in sight --------------------------

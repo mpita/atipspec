@@ -30,6 +30,7 @@ class Tokens:
     entered: int = 0
     cached: int = 0
     written: int = 0
+    at: str = field(default="", compare=False)  # when, as the client wrote it
 
 
 @dataclass
@@ -44,6 +45,8 @@ class Turn:
     given: list[str] = field(default_factory=list)  # what the hooks gave to the assistant
     compacted: bool = False  # the context was compacted after the turn before and until the end of this one
     requests: list[Tokens] = field(default_factory=list)
+    agents: list[Tokens] = field(default_factory=list)  # requests of the agents that it started. What they opened is with what it opened
+    at: str = ""
 
     @property
     def answer(self):
@@ -63,7 +66,7 @@ class Conversation:
     models: list[str] = field(default_factory=list)
     given: list[str] = field(default_factory=list)  # before the first message
     turns: list[Turn] = field(default_factory=list)
-    agents: list[Tokens] = field(default_factory=list)  # requests of the agents that it started
+    compacted: bool = False  # after its last turn, and nothing was asked since
 
     def find(self, text, after=0):
         """The position of the turn where this was asked, from ``after`` on, or None. A client may add something around a message."""
@@ -78,6 +81,8 @@ def _flat(text):
 # Programs that show a file, and those that look for something in many.
 OPENS = {"cat", "head", "tail", "sed", "less", "more", "nl", "bat", "awk", "wc", "strings", "cut", "sort"}
 LOOKS = {"grep", "rg", "find", "ls", "fd", "tree", "ag"}
+ASKS = {"search", "graph", "impact", "show", "context"}  # what looks for something in AtipSpec, in a command and as a tool of it
+_READS = re.compile(r"""\b(?:open|Path)\(\s*['"]([^'"]+)['"]\s*(?:,\s*(?:encoding|['"]r)[^)]*)?\)(?!\.(?:write|mkdir|unlink|touch))""")  # in the code of a `python -c`
 TAKES = {"head": {"-n", "-c"}, "tail": {"-n", "-c"}, "cut": {"-d", "-f", "-c"}, "sed": {"-e", "-f"}, "awk": {"-F", "-v", "-f"}}
 
 
@@ -102,8 +107,14 @@ def looked_at(line):
                         opened.append(rest[n + 1])
                     rest = rest[:n]
                     break
-            if program == "atipspec" and rest[:1] and rest[0] in ("search", "impact", "show"):
+            if program == "atipspec" and rest[:1] and rest[0] in ASKS:
                 searches.append(" ".join(part))
+            elif program == "git" and rest[:1] and rest[0] in ("show", "grep", "log", "blame"):
+                files = [word.partition(":")[2] for word in rest[1:] if ":" in word.strip(":")] if rest[0] == "show" else rest[-1:] if rest[0] == "blame" else []
+                opened += files
+                searches += [" ".join(part)] * (not files)
+            elif re.fullmatch(r"python[\d.]*", program) and "-c" in rest[:-1]:
+                opened += _READS.findall(rest[rest.index("-c") + 1])
             elif program in LOOKS:
                 searches.append(" ".join(part))
             elif program in OPENS:
@@ -146,6 +157,7 @@ def _look(turn, line, folder):
 # --- Claude Code -------------------------------------------------------------
 
 # What the client writes as a message and nobody asked: a command of its own, what it printed, the report of an agent.
+_TOOL = re.compile(rf"mcp__\w*atipspec\w*__({'|'.join(sorted(ASKS))})")
 _APART = re.compile(r"\s*(?:<(?:command-|local-command|bash-|task-notification|system-reminder|agent-message)|/compact\b)")
 
 
@@ -163,11 +175,11 @@ def _tokens_of_claude(rows):
         if row.get("type") == "assistant" and (usage := message.get("usage")) and message.get("model") != "<synthetic>":
             cached = usage.get("cache_read_input_tokens") or 0
             found[message.get("id") or row.get("uuid")] = Tokens(
-                (usage.get("input_tokens") or 0) + (usage.get("cache_creation_input_tokens") or 0) + cached, cached, usage.get("output_tokens") or 0)
+                (usage.get("input_tokens") or 0) + (usage.get("cache_creation_input_tokens") or 0) + cached, cached, usage.get("output_tokens") or 0, row.get("timestamp") or "")
     return found
 
 
-def _claude(path):
+def _claude(path, agent=False):
     rows = list(_rows(path))
     its = Conversation("claude", Path(path).stem, next((row["cwd"] for row in rows if row.get("cwd")), ""),
                        next((row["version"] for row in rows if row.get("version")), ""))
@@ -175,8 +187,9 @@ def _claude(path):
                for part in row["message"]["content"] if isinstance(part, dict) and part.get("is_error")}
     its.models = sorted({row["message"]["model"] for row in rows if row.get("type") == "assistant" and (row.get("message") or {}).get("model", "<synthetic>") != "<synthetic>"})
     tokens, seen, compacted = _tokens_of_claude(rows), set(), False
+    its.turns += [Turn("")] * agent
     for row in rows:
-        if row.get("isSidechain"):
+        if row.get("isSidechain") and not agent:
             continue
         kind, message = row.get("type"), row.get("message") or {}
         turn = its.turns[-1] if its.turns else None
@@ -193,7 +206,7 @@ def _claude(path):
             if answers or not text.strip() or _APART.match(text) or text.startswith("[Request interrupted"):
                 continue
             origin = row.get("turnOrigin") or "human"
-            its.turns.append(Turn(text, "person" if origin == "human" else origin, compacted=compacted))
+            its.turns.append(Turn(text, "person" if origin == "human" else origin, compacted=compacted, at=row.get("timestamp") or ""))
             compacted = False
         elif kind == "assistant" and turn and message.get("model") != "<synthetic>":  # that one is written by the client
             if compacted:
@@ -218,6 +231,9 @@ def _claude(path):
                         turn.opened.append(_inside(args.get("file_path") or "", its.folder))
                     elif name in ("Grep", "Glob", "LS"):
                         turn.searches.append(f"{name} {args.get('pattern') or args.get('path') or ''}")
+                    elif _TOOL.fullmatch(name or ""):
+                        turn.searches.append(f"{name} {args.get('query') or args.get('start') or args.get('goal') or ''}")
+    its.compacted = compacted
     return its
 
 
@@ -229,16 +245,16 @@ _ADDED = ("# AGENTS", "<environment", "<hook_prompt", "<user_shell", "<user_inst
 def _tokens_of_codex(row):
     """Of a row that says what one request took, or None."""
     usage = (row.get("payload") or {}).get("usage") if row.get("type") == "token_usage_record" else None
-    return Tokens(usage.get("input_tokens") or 0, usage.get("cached_input_tokens") or 0, usage.get("output_tokens") or 0) if usage else None
+    return Tokens(usage.get("input_tokens") or 0, usage.get("cached_input_tokens") or 0, usage.get("output_tokens") or 0, row.get("timestamp") or "") if usage else None
 
 
-def _codex(path):
+def _codex(path, agent=False):
     its, compacted = None, False
     for row in _rows(path):
         said = row.get("payload") or {}
         kind, item = said.get("type"), said.get("item") if isinstance(said.get("item"), dict) else {}
         if row.get("type") == "session_meta" and its is None:
-            its = Conversation("codex", said.get("id") or "", said.get("cwd") or "", said.get("cli_version") or "")
+            its = Conversation("codex", said.get("id") or "", said.get("cwd") or "", said.get("cli_version") or "", turns=[Turn("")] * agent)
             continue
         if its is None:
             continue
@@ -258,7 +274,7 @@ def _codex(path):
             kinds = (said.get("internal_chat_message_metadata_passthrough") or {}).get("content_item_kinds")
             if (kinds and "user.text" not in kinds and kinds != ["unknown"]) or not text.strip() or text.startswith(_ADDED):
                 continue
-            its.turns.append(Turn(text, compacted=compacted))
+            its.turns.append(Turn(text, compacted=compacted, at=row.get("timestamp") or ""))
             compacted = False
         elif kind == "message" and said.get("role") == "developer":
             kinds = (said.get("internal_chat_message_metadata_passthrough") or {}).get("content_item_kinds") or ()
@@ -281,6 +297,10 @@ def _codex(path):
                     _look(turn, line, its.folder)
         elif item.get("type") == "FileChange" and item.get("status") == "completed" and turn:
             turn.edited += [_inside(name, its.folder) for name in item.get("changes") or ()]
+        elif item.get("type") == "McpToolCall" and item.get("status") == "completed" and turn and _TOOL.fullmatch(f"mcp__{item.get('server')}__{item.get('tool')}"):
+            turn.searches.append(f"{item['server']} {item['tool']}")
+    if its:
+        its.compacted = compacted
     return its
 
 
@@ -322,29 +342,39 @@ def files(client, folder, env=os.environ):
 def of_agents(client, path, session):
     """The files of the agents that a conversation started, next to its own."""
     if client == "claude":
-        return sorted(Path(path).with_suffix("").glob("subagents/*.jsonl"))
+        return sorted(Path(path).with_suffix("").glob("subagents/**/*.jsonl"))
     return [other for other in sorted(Path(path).parent.glob("*.jsonl")) if other != Path(path) and session in (_first(other).get("agent_of") or "")]
 
 
 def read(client, path):
     """A conversation, or an error when nothing in its file is a message: its format is another one."""
-    its = (_claude if client == "claude" else _codex)(Path(path))
+    reads = _claude if client == "claude" else _codex
+    its = reads(Path(path))
     if its is None or not its.turns:
         raise ValueError(f"No conversation of {client} is understood in {path}")
-    for file in of_agents(client, path, its.session):
-        its.agents += _tokens_of_claude(_rows(file)).values() if client == "claude" else filter(None, map(_tokens_of_codex, _rows(file)))
+    for agent in filter(None, (reads(file, agent=True) for file in of_agents(client, path, its.session))):
+        if tokens := [request for turn in agent.turns for request in turn.requests]:
+            turn = next((turn for turn in reversed(its.turns) if turn.at <= tokens[0].at), its.turns[0])  # the one that started it
+            turn.agents += tokens
+            for one in agent.turns:
+                turn.opened += one.opened
+                turn.searches += one.searches
+                turn.edited += one.edited
+                turn.commands += one.commands
     return its
 
 
 def show(its, width=300):
     """A conversation in a few lines, to look at it. What looks like a secret is hidden."""
-    lines = [f"{its.client} {its.version}, {len(its.turns)} turns, {len(its.agents)} requests of its agents"]
+    lines = [f"{its.client} {its.version}, {len(its.turns)} turns, {sum(len(turn.agents) for turn in its.turns)} requests of its agents"]
     for n, turn in enumerate(its.turns, 1):
         lines.append(f"{n}. {clean_text(_flat(turn.asked), width)}" + " [compacted]" * turn.compacted)
         for name, what in (("opened", turn.opened), ("searched", turn.searches), ("ran", turn.commands), ("changed", turn.edited)):
             if what:
                 lines.append(f"   {name}: {clean_text(', '.join(map(_flat, dict.fromkeys(what))), width)}")
-        lines.append(f"   tokens: {sum(r.entered for r in turn.requests)} in, {sum(r.written for r in turn.requests)} out, {len(turn.requests)} requests")
+        for name, tokens in (("tokens", turn.requests), ("of its agents", turn.agents)):
+            if tokens or name == "tokens":
+                lines.append(f"   {name}: {sum(r.entered for r in tokens)} in, {sum(r.written for r in tokens)} out, {len(tokens)} requests")
         lines.append(f"   answered: {clean_text(_flat(turn.answer), width)}")
     return "\n".join(lines)
 

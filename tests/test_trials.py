@@ -139,14 +139,13 @@ class Transcripts(unittest.TestCase):
             claude(type="system", subtype="compact_boundary", compactMetadata={"trigger": "manual"}),
             claude(type="user", isCompactSummary=True, turnOrigin="host_synthetic", message={"role": "user", "content": "in short"}),
             asked("¿Qué hay?"), model("m-6", {"type": "text", "text": "Notas."}))
-        self.file("s-1/subagents/agent-1.jsonl", model("a-1", {"type": "text", "text": "ok"}, isSidechain=True))
         its = transcripts.read("claude", path)
         one, two = its.turns
         self.assertEqual((its.folder, its.version, its.given, one.given), ("/work/shop", "2.1.358", ["AtipSpec workspace"], ["about notes"]))
         self.assertEqual((one.asked, one.by, one.answer), ("Añade notas", "person", "Hecho."))
         self.assertEqual((one.opened, one.searches, one.edited), (["app/notes.py", "README.md"], ["grep -rn note ."], ["app/new.py"]), "what was denied did not happen")
         self.assertEqual((len(one.requests), one.requests[0]), (5, transcripts.Tokens(100, 80, 7)))
-        self.assertEqual((one.compacted, two.compacted, two.looked, len(its.agents)), (False, True, 0, 1))
+        self.assertEqual((one.compacted, two.compacted, its.compacted, two.looked), (False, True, False, 0))
         self.assertNotIn(secret, transcripts.show(its))
         self.assertIn("[redacted]", transcripts.show(its))
 
@@ -169,14 +168,37 @@ class Transcripts(unittest.TestCase):
             codex("compacted", message=""), codex("event_msg", type="context_compacted"),
             message("user", "¿Qué hay?", "user.text"), message("assistant", "Notas.", "unknown"), *tokens,
             message("user", "¿Y más?", "user.text"), codex("compacted", message=""), message("assistant", "No.", "unknown"))
-        self.file("rollout-2-a-1.jsonl", codex("session_meta", id="a-1", cwd="/work/shop", source={"subagent": {"thread_spawn": {"parent_thread_id": "s-1"}}}), *tokens)
         its = transcripts.read("codex", path)
         one, two, three = its.turns
         self.assertEqual((its.session, its.given, one.given), ("s-1", ["AtipSpec workspace"], ["about notes"]))
         self.assertEqual((one.asked, one.answer, one.edited), ("Añade notas", "Hecho.", ["app/new.py"]))
         self.assertEqual((one.opened, one.searches), (["app/notes.py", "README.md"], ["rg note"]))
-        self.assertEqual((one.requests, len(its.agents)), ([transcripts.Tokens(100, 80, 7)] * 3, 1))
+        self.assertEqual(one.requests, [transcripts.Tokens(100, 80, 7)] * 3)
         self.assertEqual([turn.compacted for turn in (one, two, three)], [False, True, True], "before the message, or after it and before its answer")
+
+    def test_what_an_agent_does_is_of_the_turn_that_started_it(self):
+        def at(minute, row):
+            return row | {"timestamp": f"2027-01-02T10:{minute:02}:00Z"}
+
+        files = [f"app/{name}.py" for name in "abcdefgh"]
+        path = self.file("s-1.jsonl", at(0, asked("Revísalo")), at(1, model("m-1", uses("t-0", "Agent", prompt="look"))), at(5, model("m-2", {"type": "text", "text": "Bien."})),
+                         at(6, asked("¿Y esto?")), at(7, model("m-3", uses("t-1", "mcp__atipspec__search", query="notes"), uses("t-2", "Bash", command="git show HEAD:app/old.py"),
+                                                             uses("t-3", "Bash", command="""python3 -c 'print(open("app/new.py").read())'"""), uses("t-4", "mcp__atipspec__finish", reports=[]))))
+        self.file("s-1/subagents/workflows/w-1/agent-1.jsonl", at(0, claude(type="attachment", attachment={}, isSidechain=True)), at(1, asked("look", isSidechain=True)),
+                  *(at(2 + n, model(f"a-{n}", uses(f"u-{n}", "Read", file_path=f"/work/shop/{name}"), isSidechain=True)) for n, name in enumerate(files)))
+        one, two = transcripts.read("claude", path).turns
+        self.assertEqual((one.opened, one.looked, len(one.requests), len(one.agents)), (files, 8, 2, 8), "it ends after the next message, and it is of the first one")
+        self.assertEqual((two.opened, two.searches, two.looked, two.agents), (["app/old.py", "app/new.py"], ["mcp__atipspec__search notes"], 3, []))
+        self.assertIn("of its agents: 800 in, 56 out, 8 requests", transcripts.show(transcripts.read("claude", path)))
+
+        usage = {"input_tokens": 100, "cached_input_tokens": 80, "output_tokens": 7}
+        command = item(type="CommandExecution", command=["/bin/zsh", "-lc", "cat app/a.py"], parsed_cmd=[], status="completed")
+        path = self.file("rollout-1-s-1.jsonl", codex("session_meta", id="s-1", cwd="/work/shop"), at(0, message("user", "Hola", "user.text")), at(1, message("assistant", "Hola.", "unknown")),
+                         at(2, message("user", "Revísalo", "user.text")), at(3, item(type="McpToolCall", server="atipspec", tool="search", status="completed")), at(8, message("assistant", "Bien.", "unknown")))
+        self.file("rollout-2-a-1.jsonl", codex("session_meta", id="a-1", cwd="/work/shop", source={"subagent": {"thread_spawn": {"parent_thread_id": "s-1"}}}),
+                  at(4, command), at(4, codex("token_usage_record", usage=usage)))
+        one, two = transcripts.read("codex", path).turns
+        self.assertEqual((one.looked, one.agents, two.opened, two.searches, two.agents), (0, [], ["app/a.py"], ["atipspec search"], [transcripts.Tokens(100, 80, 7)]))
 
     def test_the_conversations_of_a_folder(self):
         env = {"CLAUDE_CONFIG_DIR": str(self.place / "c"), "CODEX_HOME": str(self.place / "x")}
@@ -199,7 +221,9 @@ class Transcripts(unittest.TestCase):
     def test_what_a_command_opens(self):
         for line, opened, searches in (("cat a.py b.py", ["a.py", "b.py"], []), ("cd x && sed -n '1,20p' a.py", ["a.py"], []), ("head -n 5 a.py > b.txt", ["a.py"], []),
                                        ("grep -n x a.py | head", [], ["grep -n x a.py"]), ("atipspec search notes", [], ["atipspec search notes"]),
-                                       ("python3 -m unittest", [], []), ("echo 'cat a.py'", [], []), ("cat 'a b.py", [], []), ("git status", [], [])):
+                                       ("python3 -m unittest", [], []), ("echo 'cat a.py'", [], []), ("cat 'a b.py", [], []), ("git status", [], []), ("git show HEAD:a.py", ["a.py"], []),
+                                       ("git log -p -- a.py", [], ["git log -p -- a.py"]), ("atipspec impact a.py", [], ["atipspec impact a.py"]),
+                                       ("""python3 -c "import json; json.load(open('a.json', encoding='utf-8'))" """, ["a.json"], []), ("""python3 -c "open('a.py', 'w')" """, [], [])):
             self.assertEqual(transcripts.looked_at(line), (opened, searches), line)
 
 

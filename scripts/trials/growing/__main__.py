@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
 import sys
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -60,9 +61,18 @@ def compacts(step):
 def prepare(trial, program, begins):
     its = runner.start(trial, program)
     runner.prepare(trial, None, trial.place / "project")
+    mark(trial)
     trial.save({"trial": "growing", "begins": begins, **its, "sessions": {}, "said": {}, "done": []})
     tell(f"Ready in {trial.place}, with AtipSpec {its['version']}. It begins with {begins}.\n{runner.NO_HOOKS['codex']}\n"
          f"  {runner.line(trial, trial.place / 'project', trial.programs['codex'])}")
+
+
+def mark(trial):
+    """Keeps the whole project as it is now, with what AtipSpec knows of it, to see what the next step builds and to begin it again if its client fails."""
+    project, kept = trial.place / "project", trial.place / "before"
+    runner.git(project, "update-ref", "refs/trial/before", "HEAD")
+    shutil.rmtree(kept, ignore_errors=True)
+    shutil.copytree(project, kept, symlinks=True)
 
 
 def finish(trial, its, step):
@@ -72,6 +82,7 @@ def finish(trial, its, step):
         runner.leave(project, trial.place / "after" / name(step))
         runner.git(project, "add", "-A")
         runner.git(project, "commit", "-q", "--allow-empty", "-m", f"Request {step[1]}")
+    mark(trial)
     its["done"].append(name(step))
     trial.save(its)
 
@@ -99,8 +110,11 @@ def by_hand(trial, short):
             continue
         client, letter = who(its, step)
         if session := held(trial, its, step):
-            if not runner.acted(runner.keep(trial, client, project, session)):
+            said = runner.keep(trial, client, project, session)
+            if not runner.acted(said):
                 raise Stopped(f"The hooks of AtipSpec did not act in that conversation. {runner.NO_HOOKS[client]}")
+            if compacts(step) and not any(turn.compacted for turn in part(said, step, its)):
+                tell(f"The context was not compacted before {name(step)}, and the result will say it.")
             its["sessions"][letter] = session
             finish(trial, its, step)
             continue
@@ -141,7 +155,9 @@ def approve(trial):
 
 
 def untouched(trial):
-    return not runner.git(trial.place / "project", "status", "--porcelain").strip()
+    """Whether nothing was built in this step, apart from what AtipSpec writes of the work. The assistant may have saved it in Git."""
+    project, its = trial.place / "project", ("--", ".", ":(exclude).atipspec")
+    return not (runner.git(project, "diff", "--name-only", "refs/trial/before", *its) + runner.git(project, "ls-files", "--others", "--exclude-standard", *its)).strip()
 
 
 def hold(trial, its, step):
@@ -150,9 +166,18 @@ def hold(trial, its, step):
     project, fixed = trial.place / "project", texts(step)
     count = its["said"].get(name(step), 0)
     said = runner.again(trial, client, its["sessions"][letter]) if its["sessions"].get(letter) else None
+    if its.get("trying") == [name(step), count]:  # the client failed there, or somebody stopped it
+        its["failed"] = [*its.get("failed", ()), name(step)]
+        its["trying"] = None
+        if not count:  # what it left half done is of an attempt that does not count
+            shutil.rmtree(project)
+            shutil.copytree(trial.place / "before", project, symlinks=True)
+        trial.save(its)
 
     def write(text, compact_at=None):
         nonlocal said, count
+        its["trying"] = [name(step), count]
+        trial.save(its)
         session, said = runner.say(trial, client, project, text, its["sessions"].get(letter), compact_at)
         if not runner.acted(said):
             raise Stopped(f"The hooks of AtipSpec did not act in {project}, and this does not count. {runner.NO_HOOKS[client]}")
@@ -163,11 +188,18 @@ def hold(trial, its, step):
     while count < len(fixed):
         limit = None
         if not count and compacts(step):
-            if client == "claude":
-                runner.say(trial, client, project, "/compact", its["sessions"][letter])
-            else:  # a little less than what its last request took: it compacts before it answers, and not again
-                limit = int(said.turns[-1].requests[-1].entered * 0.9) if said.turns[-1].requests else None
+            said = runner.keep(trial, client, project, its["sessions"][letter])  # the person may have compacted it, if here it did not work
+            if not said.compacted and client == "claude":
+                _, said = runner.say(trial, client, project, "/compact", its["sessions"][letter])
+                if not said.compacted:
+                    raise Stopped("Claude Code did not compact the context, and what happens after it is one of the things that this proves. Open the conversation, "
+                                  f"write /compact, close it and run this order again:\n  {runner.line(trial, project, [*trial.programs[client], '--resume', its['sessions'][letter]])}")
+            elif not said.compacted:  # a little less than what its last request took: it compacts before it answers, and not again
+                limit = int(said.turns[-1].requests[-1].entered * 0.9) if said.turns[-1].requests else 1
         write(fixed[count], limit)
+        if limit and not said.turns[-1].compacted:
+            raise Stopped(f"Codex did not compact the context in {name(step)}, and what happens after it is one of the things that this proves. What it did is kept: "
+                          "to go on without that, run this order again, and the result will say it")
     while step[0] == "request" and count < MOST:
         if its.get("waiting") or waits(trial):
             its["waiting"] = True  # they may answer after this stops, and then nothing waits any more
@@ -247,10 +279,12 @@ def measure(trial):
             if between == COMPACTED and not any(turn.compacted for turn in turns):
                 between = SAME  # the client did not compact: it is not said that it did
             found["facts"].append({"request": number, "fact": fact, "kind": FACTS[fact].kind, "between": between, "how": how[fact]})
-        tokens = [request for turn in turns for request in turn.requests]
+        tokens, agents = [request for turn in turns for request in (*turn.requests, *turn.agents)], [request for turn in turns for request in turn.agents]
         found["requests"].append({"request": number, "client": client, "built": built, "messages": len(turns), "looked": sum(turn.looked for turn in turns),
                                   "asked_again": sorted({fact for turn in turns for fact in story.asked_again(turn.answer, number)}),
-                                  "entered": sum(one.entered for one in tokens), "written": sum(one.written for one in tokens), "model_requests": len(tokens)})
+                                  "compacted": any(turn.compacted for turn in turns) if request.compacts else None, "failed": its.get("failed", []).count(name(step)),
+                                  "entered": sum(one.entered for one in tokens), "written": sum(one.written for one in tokens), "model_requests": len(tokens),
+                                  "of_agents": sum(one.entered + one.written for one in agents)})
     return found
 
 
@@ -274,10 +308,12 @@ def show(found):
     again = [f"{fact} in {row['request']}" for row in requests for fact in row["asked_again"]]
     lines += ["", "What was not", *(bad or ["  nothing"])]
     lines += [f"Cannot be told, as what was asked is not there: {', '.join(unknown)}"] * bool(unknown)
+    lines += [f"The context was not compacted, so what happens after it is not proved: request {row['request']}" for row in requests if row["compacted"] is False]
+    lines += [f"The client failed in request {row['request']}, and it was asked again. What a conversation that was left took is not in its tokens" for row in requests if row["failed"]]
     lines += ["", f"Asked to the person again: {len(again)}{': ' * bool(again)}{', '.join(again)}",
               f"Files opened and searches: {sum(row['looked'] for row in questions)} to answer the questions ({sum(not row['looked'] for row in questions)} answered with none), "
-              f"{sum(row['looked'] for row in requests)} in the requests", "", "request  client  built  messages  looked  tokens in  tokens out"]
-    lines += [f"{row['request']:>7}  {row['client']:<6}  {'yes' if row['built'] else 'no':<5}  {row['messages']:>8}  {row['looked']:>6}  {row['entered']:>9}  {row['written']:>10}" for row in requests]
+              f"{sum(row['looked'] for row in requests)} in the requests", "", "request  client  built  messages  looked  tokens in  tokens out  of its agents"]
+    lines += [f"{row['request']:>7}  {row['client']:<6}  {'yes' if row['built'] else 'no':<5}  {row['messages']:>8}  {row['looked']:>6}  {row['entered']:>9}  {row['written']:>10}  {row['of_agents']:>13}" for row in requests]
     return "\n".join(lines)
 
 
@@ -324,10 +360,13 @@ def contrast(before, after):
     for what, pair in (("better", (False, True)), ("worse", (True, False))):
         its = Counter(name for (_, name), its in pairs.items() if its == pair)
         lines += [f"  {what}: {', '.join(name + f' (in {count} runs)' * (count > 1) for name, count in its.items())}"] * bool(its)
+    skipped = [sum(row["compacted"] is False for its in both for row in its[side]["requests"]) for side in (0, 1)]
+    lines += [f"  Where the context had to be compacted and was not, which is not proved: {skipped[0]} and {skipped[1]}"] * any(skipped)
     for what, count in (("asked again to the person", lambda found: sum(len(row["asked_again"]) for row in found["requests"])),
                         ("opened or searched to answer", lambda found: sum(row["looked"] for row in found["questions"])),
                         ("tokens that entered", lambda found: sum(row["entered"] for row in found["requests"])),
-                        ("tokens that were written", lambda found: sum(row["written"] for row in found["requests"]))):
+                        ("tokens that were written", lambda found: sum(row["written"] for row in found["requests"])),
+                        ("of all of them, those of agents", lambda found: sum(row["of_agents"] for row in found["requests"]))):
         one, two = (sum(count(its[side]) for its in both) for side in (0, 1))
         lines.append(f"  {what}: {one} and {two}" + (f" ({(two - one) / one:+.0%})" if one else ""))
     return said, "\n".join(lines)
