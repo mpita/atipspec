@@ -88,7 +88,7 @@ class Modules:
         if otherwise.startswith(OUTSIDE) and not could:  # another repository of the workspace can have it
             for name, other in self.repos.items():
                 if other is not own:
-                    theirs, maybe = other.python_from_outside(spec, own.libraries) if python else (other.package(spec) or {}, {})
+                    theirs, maybe = other.python_from_outside(spec, own.libraries) if python else (other.package(spec)[0], {})
                     found.update(_nodes(name, theirs))
                     could.update(_nodes(name, maybe))
         if len(found) == 1 and "*" not in spec:
@@ -113,7 +113,9 @@ class Files:
     def _said(self, name):
         try:
             text = read_regular(Path(self.files[name])).decode("utf-8-sig")
-            return _dict(tomllib.loads(text) if name.endswith(".toml") else json.loads(LOOSE.sub(lambda m: m[1] or "", text)))
+            for _ in range(0 if name.endswith(".toml") else 2):  # a comma can be before a comment
+                text = LOOSE.sub(lambda found: found[1] or "", text)
+            return _dict((tomllib if name.endswith(".toml") else json).loads(text))
         except (AtipSpecError, OSError, ValueError, RecursionError):
             return {}
 
@@ -132,14 +134,16 @@ class Files:
         """The files that end like this path: where a module is when nothing says from which folder it is looked for."""
         found = {}
         for name in self.endings.get(module.rpartition("/")[2], ()):
-            before, same, _ = f"/{stem(name)}".rpartition(f"/{module}")
-            if same and name.endswith(".py") == python and not (python and f"{before}/__init__.py"[1:] in self.files):  # from a package it has a longer name
+            path = f"/{stem(name)}"
+            before = path.removesuffix(f"/{module}")
+            # What is inside of a package has a longer name.
+            if before != path and name.endswith(".py") == python and not (python and f"{before}/__init__.py"[1:] in self.files):
                 found[name] = ""
         return found
 
     def _like(self, *shapes):
         """The files with one of these names, where each * is anything but another folder."""
-        asked = re.compile("|".join(re.escape(shape).replace(r"\*", r"(?!__init__\.)[^/]+") for shape in shapes))
+        asked = re.compile("|".join(re.escape(shape).replace(r"\*", r"(?!__init__\.)[^/]*") for shape in shapes))
         return [name for name in self.files if asked.fullmatch(name)]
 
     # Python
@@ -254,8 +258,10 @@ class Files:
         near = folders & self.declared if library else {one for one in folders if not one or one in self.declared or f"{folder}/".startswith(one + "/")} | self._packages(top)
         if found := self._modules(near, parts, name):
             return found, {}, place("")
-        could = {} if library else self._modules(folders, parts, name) or (
-            name and self._ending("/".join((*parts, name)), True)) or parts[1:] and self._ending("/".join(parts), True)
+        could = {}
+        if not library:
+            ends = [way for way in ([*parts, name] if name else [], parts) if len(way) > 1]  # one word alone is the name of a library
+            could = next(filter(None, (self._modules(folders, parts, name), *(self._ending("/".join(way), True) for way in ends))), {})
         homes = {own} & folders or near
         if could or homes:
             return {}, could, place(homes.pop() if len(homes) == 1 else "")
@@ -324,11 +330,13 @@ class Files:
         return {name.removeprefix("@types/") for _, said in self.manifests for key in DEPENDENCIES for name in _dict(said.get(key))} - self.packages.keys()
 
     def package(self, spec):
-        """What this import takes from the packages that are here, or None if none has that name."""
-        name = PACKAGE.match(spec)
-        if not name or name[0] not in self.packages:
-            return None
-        return {file: "" for folder, said in self.packages[name[0]] for file in self._entry(folder, said, spec[len(name[0]) + 1:])}
+        """What this import takes from the packages that are here, and where it would be: nowhere, if none has that name."""
+        name, found, place = PACKAGE.match(spec), {}, None
+        for folder, said in self.packages.get(name and name[0], ()):
+            files, where = self._entry(folder, said, spec[len(name[0]) + 1:])
+            found.update(files)
+            place = place or where or spec
+        return found, place
 
     def script(self, folder, spec):
         spec = spec.partition("?")[0]  # what follows is for the tool that builds it
@@ -349,14 +357,15 @@ class Files:
                 rest = spec[len(before): len(spec) - len(after)]
                 ways = [_at(config.get("baseUrl", config["from"]), to.replace("*", rest)) for to in config["paths"][alias]]
                 found.update(next(filter(None, map(self._file, ways)), {}))
-                if before:
+                if before and not aliased:
                     aliased, place = True, next(iter(ways), spec)
             elif "baseUrl" in config:
                 found.update(self._file(_at(config["baseUrl"], spec)))
-        if not found:
-            found = self.package(spec)
-        if found is not None:
+        if found:
             return found, {}, stem(place)
+        found, where = self.package(spec)
+        if where:
+            return found, {}, stem(where)
         if ":" in spec:
             return {}, {}, f"{OUTSIDE}js:{re.sub(r'^(node:[^/]+).*', r'\1', spec)}" if SCHEME.match(spec) else spec
         name = PACKAGE.match(spec)
@@ -365,11 +374,11 @@ class Files:
             return {}, {}, library
         first, _, rest = spec.partition("/")
         could = self._ending(stem(rest if first[:1] in ("", *"@~#$") else spec), False) if rest else {}
-        return {}, could, library if library and not aliased else stem(place)
+        return {}, could, library if library and not aliased and not could else stem(place)
 
     def _entry(self, folder, said, inner):
-        """The source of what a package exports. What it names is often compiled, and not in the repository: then it is the file that
-        its tsconfig.json compiles there, or the one in src/."""
+        """The source of what a package exports, and where it would be. What it names is often compiled, and not in the repository: then
+        it is the file that its tsconfig.json compiles there, or the one in src/."""
         exports, wanted = said.get("exports"), "./" + inner if inner else "."
         if exports is None:
             named = [wanted] if inner else _strings([said.get(key) for key in ("types", "module", "main")]) or ["./index"]
@@ -382,9 +391,10 @@ class Files:
             before, _, after = max(fits, key=len, default="").partition("*")
             named = [to.replace("*", wanted[len(before): len(wanted) - len(after)]) for to in _strings(exports[before + "*" + after])] if fits else []
         compiled = [(config["outDir"], config.get("rootDir", join(folder, "src"))) for config in self.configs.get(folder, ()) if "outDir" in config]
-        found = {}
+        found, place = {}, None
         for name in (_at(folder, re.sub(r"\.d\.([cm]?)ts$", r".\1js", name)) for name in named):
             first = join(folder, name.removeprefix(folder).strip("/").partition("/")[0])
             sources = [_at(source, name.removeprefix(out + "/")) for out, source in (*compiled, (first, join(folder, "src"))) if name.startswith(out + "/")]
             found.update(next(filter(None, map(self._file, (name, *sources))), {}))
-        return found
+            place = place or (*sources, name)[0]
+        return found, place

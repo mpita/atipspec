@@ -1,0 +1,548 @@
+"""Which file an import names: what each language says, what the projects declare, and what nobody can know. What the index stored when it
+read everything is what it stores when it reads only what changed."""
+
+from __future__ import annotations
+
+import json
+import random
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from atipspec.harness import index
+from atipspec.harness.graph import impact
+from atipspec.harness.modules import Modules
+from atipspec.harness.policy import assessment
+from atipspec.harness.store import connect
+from atipspec.harness.workspace import Workspace
+from tests.example_projects import EXAMPLES, NAMES
+from tests.test_code_map import CodeMap
+from tests.test_stabilization import Outside
+from tests.test_workspace import Fixture
+
+
+class Named(unittest.TestCase):
+    """Without an index: ``here`` is a list of files, or {file: what it says} when it is read."""
+
+    def meant(self, here, owner, spec, **others):
+        """What it names, as a path of its repository, and what it could be."""
+        with tempfile.TemporaryDirectory() as temporary:
+            folder, repos = Path(temporary).resolve(), {"root": here, **others}
+            for repo, files in repos.items():
+                for name, said in (files.items() if isinstance(files, dict) else ()):
+                    path = folder / repo / name
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(said if isinstance(said, bytes) else said.encode())
+            modules = Modules({repo: {name: str(folder / repo / name) for name in files} for repo, files in repos.items()})
+            target, could = modules.meant(f"file:root:{owner}", spec)
+        return (target.removeprefix("file:root:"), *(one.removeprefix("file:root:") for one in could))
+
+    def says(self, here, *rows):
+        for owner, spec, *wanted in rows:
+            with self.subTest(owner=owner, spec=spec):
+                self.assertEqual(self.meant(here, owner, spec), tuple(wanted))
+
+
+class NamedInPython(Named):
+    def test_the_package_of_who_imports_goes_first(self):
+        self.says(["app/__init__.py", "app/a.py", "app/b.py", "app/inner/__init__.py", "app/inner/c.py", "b.py", "main.py"],
+                  ("main.py", "app.a", "app/a.py"), ("main.py", "app#a", "app/a.py"), ("main.py", "app#NAME", "app/__init__.py#NAME"),
+                  ("main.py", "app.a#run", "app/a.py#run"), ("app/a.py", "b", "b.py"), ("app/a.py", ".b#x", "app/b.py#x"), ("app/a.py", ".#b", "app/b.py"),
+                  ("app/a.py", ".#", "app/__init__.py"), ("app/inner/c.py", "..b#x", "app/b.py#x"), ("app/inner/c.py", "..#x", "app/__init__.py#x"),
+                  ("app/inner/c.py", "..inner", "app/inner/__init__.py"), ("app/__init__.py", ".inner#c", "app/inner/c.py"))
+
+    def test_above_the_repository_there_is_nothing(self):
+        self.says(["app/a.py"], ("app/a.py", "...x#y", "unresolved:root:...x#y"), ("app/a.py", "..x#y", "unresolved:root:x#y"))
+
+    def test_a_folder_of_sources_that_nobody_declares(self):
+        self.says(["backend/manage.py", "backend/shop/__init__.py", "backend/shop/cart.py", "backend/tests/test_cart.py", "checks/test_all.py"],
+                  *((owner, "shop.cart#add", "backend/shop/cart.py#add") for owner in ("backend/manage.py", "backend/shop/cart.py", "backend/tests/test_cart.py", "checks/test_all.py")))
+
+    def test_a_package_and_a_module_of_the_same_name(self):
+        self.says(["a/__init__.py", "a.py", "main.py"], ("main.py", "a", "a/__init__.py"))
+
+    def test_two_that_could_be_are_not_known(self):
+        here = ["one/shop/__init__.py", "one/shop/a.py", "two/shop/__init__.py", "two/shop/a.py", "main.py"]
+        self.says(here, ("main.py", "shop.a", "unresolved:root:shop/a", "one/shop/a.py", "two/shop/a.py"), ("one/shop/a.py", "shop#a", "one/shop/a.py"))
+        self.says([*here, "shop/__init__.py"], ("main.py", "shop#x", "shop/__init__.py#x"))  # beside who imports there is one
+
+    def test_a_script_in_another_folder_could_be(self):
+        self.says(["tools/settings.py", "tools/run.py", "app/a.py"], ("app/a.py", "settings", "unresolved:root:settings", "tools/settings.py"),
+                  ("tools/run.py", "settings", "tools/settings.py"))
+
+    def test_a_file_in_a_package_has_a_longer_name(self):
+        self.says(["app/__init__.py", "app/ninja.py", "app/a.py"], ("app/a.py", "ninja#Router", "external:py:ninja"))
+
+    def test_folders_with_no_init_could_be(self):
+        self.says(["src/lib/inner/money.py", "src/lib/inner/money_old/money.py", "app.py"], ("app.py", "lib.inner.money#x", "unresolved:root:lib/inner/money#x", "src/lib/inner/money.py"),
+                  ("app.py", "lib.inner#money", "unresolved:root:lib/inner#money", "src/lib/inner/money.py"), ("app.py", "lib.other", "external:py:lib"))
+
+    def test_the_standard_library_is_not_a_file_of_another_folder(self):
+        here = ["app/__init__.py", "app/a.py", "app/email.py", "tools/calendar.py", "tools/run.py"]
+        self.says(here, ("app/a.py", "email", "external:py:email"), ("app/a.py", "calendar#x", "external:py:calendar"), ("app/a.py", ".email#x", "app/email.py#x"),
+                  ("tools/run.py", "calendar", "tools/calendar.py"), ("app/a.py", "os.path#join", "external:py:os"))
+
+    def test_where_the_project_says_that_it_looks(self):
+        def said(text):
+            return {"pyproject.toml": text, "deep/er/lib/a.py": "", "tests/test_a.py": ""}
+
+        for text in ('[tool.pytest.ini_options]\npythonpath = "deep/er"', '[tool.pytest.ini_options]\npythonpath = [".", "deep/er"]',
+                     '[tool.setuptools.packages.find]\nwhere = ["deep/er"]', '[tool.setuptools.package-dir]\n"" = "deep/er"',
+                     "[tool.pytest.ini_options]\npythonpath = ['deep\\er']", '\ufeff[tool.pytest.ini_options]\r\npythonpath = "./deep/er/"\r\n'):
+            with self.subTest(text):
+                self.assertEqual(self.meant(said(text), "tests/test_a.py", "lib.a"), ("deep/er/lib/a.py",))
+        for text in ("", "not toml =", "tool = 3", "[tool]\npytest = []\nsetuptools = 'x'", "[tool.setuptools]\npackages = ['lib']\npackage-dir = 'x'"):
+            with self.subTest(text):
+                self.assertEqual(self.meant(said(text), "tests/test_a.py", "lib.a"), ("unresolved:root:lib/a", "deep/er/lib/a.py"))
+
+    def test_a_library_that_is_asked_for_is_not_a_script_with_its_name(self):
+        def here(name, text):
+            return {name: text, "tools/my_lib.py": "", "other/my_lib/__init__.py": "", "app/a.py": ""}
+
+        for name, text in (("pyproject.toml", '[project]\ndependencies = ["My.Lib[fast]>=2; python_version > \'3\'"]'),
+                           ("pyproject.toml", '[project.optional-dependencies]\nextra = ["my-lib"]'), ("pyproject.toml", '[dependency-groups]\ndev = [{include-group = "x"}, "my_lib"]'),
+                           ("pyproject.toml", '[tool.poetry.dependencies]\nmy-lib = "^2"'), ("pyproject.toml", '[tool.poetry.group.dev.dependencies]\nmy-lib = "^2"'),
+                           ("requirements.txt", "# comment\n-r other.txt\nmy-lib==2  # why\n"), ("requirements-dev.txt", "my_lib\n"), ("requirements/base.txt", "MY_LIB\n")):
+            with self.subTest(text):
+                self.assertEqual(self.meant(here(name, text), "app/a.py", "my_lib"), ("external:py:my_lib",))
+        own = '[project]\nname = "my-lib"\ndependencies = ["my-lib"]'  # it is this one
+        self.assertEqual(self.meant(here("other/pyproject.toml", own), "app/a.py", "my_lib"), ("other/my_lib/__init__.py",))
+
+    def test_one_that_is_gone_is_told_by_where_it_would_be(self):
+        self.says(["backend/shop/__init__.py", "backend/shop/a.py", "main.py"], ("backend/shop/a.py", "shop.gone#x", "unresolved:root:backend/shop/gone#x"),
+                  ("main.py", "shop.gone", "unresolved:root:backend/shop/gone"), ("backend/shop/a.py", ".gone#x", "unresolved:root:backend/shop/gone#x"),
+                  ("backend/shop/a.py", "..shop.gone", "unresolved:root:backend/shop/gone"))
+
+    def test_a_name_that_is_put_together_while_it_runs(self):
+        self.says(["app/__init__.py", "app/plugins/__init__.py", "app/plugins/a.py", "app/plugins/b/__init__.py", "app/plugins/b/deep.py", "main.py"],
+                  ("main.py", "app.plugins.*", "unresolved:root:app/plugins/*", "app/plugins/a.py", "app/plugins/b/__init__.py"),
+                  ("main.py", "app.plugins.b*", "unresolved:root:app/plugins/b*", "app/plugins/b/__init__.py"), ("main.py", "*", "unresolved:root:*"), ("main.py", "*.plugins", "unresolved:root:*"))
+
+
+class NamedInScripts(Named):
+    def test_the_ways_to_write_a_file(self):
+        self.says(["src/a.ts", "src/b.tsx", "src/c/index.ts", "src/d.js", "src/e.d.ts", "src/f.css", "src/g.json", "src/h.service.ts", "src/i.mts", "src/j.vue", "src/index.ts"],
+                  *(("src/main.ts", spec, wanted) for spec, wanted in {
+                      "./a": "src/a.ts", "./a.js": "src/a.ts", "./a.ts": "src/a.ts", "./b": "src/b.tsx", "./b.js": "src/b.tsx", "./b.jsx": "src/b.tsx", "./c": "src/c/index.ts",
+                      "./c/": "src/c/index.ts", "./c/index": "src/c/index.ts", "./c/index.js": "src/c/index.ts", "./d": "src/d.js", "./d.js": "src/d.js", "./e": "src/e.d.ts",
+                      "./e.js": "src/e.d.ts", "./f.css": "src/f.css", "./f.css?inline": "src/f.css", "./g.json": "src/g.json", "./g": "src/g.json", "./h.service": "src/h.service.ts",
+                      "./i.mjs": "src/i.mts", "./j.vue": "src/j.vue", ".": "src/index.ts", "./": "src/index.ts", "../src": "src/index.ts", "./c/..": "src/index.ts",
+                      "./gone.js": "unresolved:root:src/gone", "./gone/index": "unresolved:root:src/gone", "../../a": "unresolved:root:../a"}.items()))
+
+    def test_a_folder_is_not_the_file_beside_it(self):
+        self.says(["a.ts", "a/index.ts", "a/b.ts", "index.ts"], ("main.ts", "./a", "a.ts"), ("main.ts", "./a/", "a/index.ts"), ("a/b.ts", ".", "a/index.ts"),
+                  ("a/b.ts", "..", "index.ts"), ("main.ts", ".", "index.ts"))
+
+    def test_two_that_could_be_are_not_known(self):
+        self.says(["a.ts", "a.js", "b.ts", "b.d.ts"], ("main.ts", "./a", "unresolved:root:a", "a.js", "a.ts"), ("main.ts", "./a.js", "unresolved:root:a", "a.js", "a.ts"),
+                  ("main.ts", "./a.ts", "a.ts"), ("main.ts", "./b", "b.ts"))  # a .d.ts only says the types of the other
+
+    def test_without_any_settings(self):
+        self.says(["src/a.ts", "src/lib/x.ts", "src/path.ts"], ("src/a.ts", "react", "external:js:react"), ("src/a.ts", "@scope/pkg/inner", "external:js:@scope/pkg"),
+                  ("src/a.ts", "lodash/fp", "external:js:lodash"), ("src/a.ts", "path", "external:js:node:path"), ("src/a.ts", "node:fs/promises", "external:js:node:fs"),
+                  ("src/a.ts", "https://x.test/y.js", "external:js:https://x.test/y.js"), ("src/a.ts", "virtual:pages", "unresolved:root:virtual:pages"),
+                  ("src/a.ts", "@/lib/x", "unresolved:root:@/lib/x", "src/lib/x.ts"), ("src/a.ts", "~/lib/x.js", "unresolved:root:~/lib/x", "src/lib/x.ts"),
+                  ("src/a.ts", "$lib/x", "unresolved:root:$lib/x", "src/lib/x.ts"), ("src/a.ts", "/src/a", "unresolved:root:/src/a", "src/a.ts"),
+                  ("src/a.ts", "lib/x", "unresolved:root:lib/x", "src/lib/x.ts"), ("src/a.ts", "#gone", "unresolved:root:#gone"))
+
+    def test_the_names_that_tsconfig_gives(self):
+        def here(said, **more):
+            return {"web/tsconfig.json": said if isinstance(said, (str, bytes)) else json.dumps(said), "web/src/a.ts": "", "web/src/lib/x.ts": "", "src/a.ts": "", **more}
+
+        for said in ({"compilerOptions": {"paths": {"@/*": ["./src/*"]}}}, {"compilerOptions": {"baseUrl": "src", "paths": {"@/*": ["*"]}}},
+                     {"compilerOptions": {"baseUrl": ".", "paths": {"@/*": ["gone/*", "src/*"]}}}, {"compilerOptions": {"paths": {"@/*": ["../other/*"], "@/lib/*": ["src/lib/*"]}}},
+                     {"compilerOptions": {"paths": {"@/lib/x": ["src/lib/x.ts"]}}}, {"compilerOptions": {"paths": {"@/*": ["src\\*"]}}},
+                     '{\n  // what "@/" is\n  "compilerOptions": {"paths": {"@/*": ["src/*"],}, /* and */ },\n}',
+                     '\ufeff{\r\n  "compilerOptions": {"paths": {"@/*": ["src/*"]}}\r\n}\r\n'):
+            with self.subTest(said):
+                self.assertEqual(self.meant(here(said), "web/src/a.ts", "@/lib/x"), ("web/src/lib/x.ts",))
+        for said in ("", "{", "[]", '{"compilerOptions": []}', {"compilerOptions": {"paths": []}}, {"compilerOptions": {"paths": {"@/*": 3}}}, {"extends": "./tsconfig.json"}):
+            with self.subTest(said):
+                self.assertEqual(self.meant(here(said), "web/src/a.ts", "@/lib/x")[0].partition(":")[0], "unresolved")
+        based = here({"compilerOptions": {"baseUrl": "src"}})
+        self.assertEqual(self.meant(based, "web/src/a.ts", "lib/x"), ("web/src/lib/x.ts",))
+        self.assertEqual(self.meant(based, "web/src/a.ts", "react"), ("external:js:react",))
+        self.assertEqual(self.meant(based, "src/a.ts", "@/lib/x"), ("unresolved:root:@/lib/x", "web/src/lib/x.ts"))  # of another folder
+
+    def test_one_that_an_alias_says_and_is_gone(self):
+        here = {"tsconfig.json": '{"compilerOptions": {"paths": {"@/*": ["src/*"], "@app/*": ["src/*"]}}}', "package.json": '{"dependencies": {"@app/kit": "1"}}', "src/a.tsx": ""}
+        self.says(here, ("src/a.tsx", "@/gone.js", "unresolved:root:src/gone"), ("src/a.tsx", "@app/gone", "unresolved:root:src/gone"), ("src/a.tsx", "@app/kit/x", "external:js:@app/kit"))
+
+    def test_what_tsconfig_extends(self):
+        def here(**said):
+            return {**{f"{name.replace('_', '/')}.json": json.dumps(text) for name, text in said.items()}, "web/src/x.ts": "", "src/x.ts": "", "web/src/a.ts": ""}
+
+        paths = {"compilerOptions": {"paths": {"@/*": ["./src/*"]}}}
+        self.assertEqual(self.meant(here(web_tsconfig={"extends": "./tsconfig.base.json"}) | {"web/tsconfig.base.json": json.dumps(paths)}, "web/src/a.ts", "@/x"), ("web/src/x.ts",))
+        # It is from the folder of who says it, and what is said again counts. With a baseUrl, from there, whoever says it.
+        self.assertEqual(self.meant(here(web_tsconfig={"extends": "../base"}, base=paths) | {"base.json": ""}, "web/src/a.ts", "@/x")[0], "unresolved:root:@/x")
+        self.assertEqual(self.meant(here(web_tsconfig={"extends": "../tsconfig.base"}) | {"tsconfig.base.json": json.dumps(paths)}, "web/src/a.ts", "@/x"), ("src/x.ts",))
+        self.assertEqual(self.meant(here(web_tsconfig={"extends": ["../tsconfig.base", "@scope/none"], **paths}) | {"tsconfig.base.json": json.dumps(paths)}, "web/src/a.ts", "@/x"), ("web/src/x.ts",))
+        self.assertEqual(self.meant(here(web_tsconfig={"extends": "../tsconfig.base", "compilerOptions": {"baseUrl": "."}}) | {"tsconfig.base.json": json.dumps(paths)}, "web/src/a.ts", "@/x"), ("web/src/x.ts",))
+        circle = here(web_tsconfig={"extends": "./tsconfig.other.json"}) | {"web/tsconfig.other.json": json.dumps({"extends": "./tsconfig.json", **paths})}
+        self.assertEqual(self.meant(circle, "web/src/a.ts", "@/x"), ("web/src/x.ts",))
+
+    def test_two_settings_in_a_folder_that_say_different_things(self):
+        here = {"tsconfig.json": '{"references": []}', "tsconfig.app.json": '{"compilerOptions": {"paths": {"@/*": ["src/*"]}}}', "src/x.ts": "", "src/a.ts": "", "test/x.ts": ""}
+        self.assertEqual(self.meant(here, "src/a.ts", "@/x"), ("src/x.ts",))
+        here["tsconfig.test.json"] = '{"compilerOptions": {"paths": {"@/*": ["test/*"]}}}'
+        self.assertEqual(self.meant(here, "src/a.ts", "@/x"), ("unresolved:root:src/x", "src/x.ts", "test/x.ts"))
+
+    def test_what_a_package_of_the_repository_exports(self):
+        def here(said, config=None, *more):
+            return {"libs/kit/package.json": json.dumps({"name": "@own/kit", **said}), **({"libs/kit/tsconfig.json": json.dumps({"compilerOptions": config})} if config else {}),
+                    **dict.fromkeys(("libs/kit/src/index.ts", "libs/kit/src/vat.ts", "libs/kit/lib/vat.ts", "app/a.ts", *more), "")}
+
+        both = {"types": "./dist/index.d.ts", "import": "./dist/index.js", "require": "./dist/index.cjs"}
+        out = {"outDir": "dist", "rootDir": "src"}
+        for said, config, spec, wanted in (
+            ({"main": "dist/index.js"}, out, "@own/kit", "src/index.ts"), ({"main": "dist/index.js"}, None, "@own/kit", "src/index.ts"),
+            ({"main": "dist/index.js"}, {"outDir": "./dist"}, "@own/kit", "src/index.ts"), ({"main": "./src/index.ts"}, None, "@own/kit", "src/index.ts"),
+            ({"types": "dist/index.d.ts", "module": "dist/index.mjs", "main": "dist/index.js"}, out, "@own/kit", "src/index.ts"),
+            ({"exports": "./dist/index.js"}, out, "@own/kit", "src/index.ts"), ({"exports": both}, out, "@own/kit", "src/index.ts"), ({"exports": {".": both}}, out, "@own/kit", "src/index.ts"),
+            ({"exports": {".": both, "./vat": "./dist/vat.js"}}, out, "@own/kit/vat", "src/vat.ts"), ({"exports": {"./*": {"default": "./dist/*.js"}}}, out, "@own/kit/vat", "src/vat.ts"),
+            ({"exports": {"./x/*": "./lib/*.ts", "./*": "./dist/*.js"}}, out, "@own/kit/x/vat", "lib/vat.ts"), ({"main": "dist/index.js"}, {"outDir": "dist", "rootDir": "lib"}, "@own/kit/dist/vat", "lib/vat.ts"),
+            ({}, None, "@own/kit/src/vat", "src/vat.ts"),
+        ):
+            with self.subTest(said=said, config=config, spec=spec):
+                self.assertEqual(self.meant(here(said, config), "app/a.ts", spec), ("libs/kit/" + wanted,))
+        for said, spec in (({}, "@own/kit"), ({"exports": {".": None}}, "@own/kit"), ({"exports": {"./vat": "./dist/vat.js"}}, "@own/kit/other"), ({"exports": {"./vat": True}}, "@own/kit/vat"),
+                           ({"exports": "./dist/index.js"}, "@own/kit/vat")):
+            with self.subTest(said=said, spec=spec):  # it is of the project, and never a library
+                self.assertEqual(self.meant(here(said, out), "app/a.ts", spec)[0].partition(":")[0], "unresolved")
+        self.assertEqual(self.meant(here({"main": "dist/gone.js"}, out), "app/a.ts", "@own/kit"), ("unresolved:root:libs/kit/src/gone",))
+
+    def test_two_packages_with_the_same_name(self):
+        here = {"a/package.json": '{"name": "kit", "main": "x.js"}', "a/x.js": "", "b/package.json": '{"name": "kit", "main": "x.js"}', "b/x.js": "", "c/y.js": ""}
+        self.assertEqual(self.meant(here, "c/y.js", "kit"), ("unresolved:root:a/x", "a/x.js", "b/x.js"))
+
+    def test_a_library_that_is_asked_for_is_not_a_file_that_ends_like_it(self):
+        here = {"package.json": '{"devDependencies": {"ui/kit": "1", "ui": "1", "@types/forms": "1"}}', "src/ui/kit.ts": "", "src/forms/x.ts": "", "src/a.ts": ""}
+        self.says(here, ("src/a.ts", "ui/kit", "external:js:ui"), ("src/a.ts", "forms/x", "external:js:forms"), ("src/a.ts", "other/x", "external:js:other"))
+
+    def test_a_name_that_is_put_together_while_it_runs(self):
+        self.says(["src/words/en.ts", "src/words/es.ts", "src/words/deep/fr.ts", "src/words/note.css", "src/a.ts"],
+                  ("src/a.ts", "./words/*.ts", "unresolved:root:src/words/*", "src/words/en.ts", "src/words/es.ts"), ("src/a.ts", "./words/*.js", "unresolved:root:src/words/*", "src/words/en.ts", "src/words/es.ts"),
+                  ("src/a.ts", "./words/e*", "unresolved:root:src/words/e*", "src/words/en.ts", "src/words/es.ts"), ("src/a.ts", "*", "unresolved:root:*"))
+
+
+class NamedInAnotherRepository(Named):
+    def test_python(self):
+        for theirs, spec, wanted in (
+            (["shared/__init__.py", "shared/money.py"], "shared.money#add", ("file:web:shared/money.py#add",)), (["src/shared/__init__.py"], "shared", ("file:web:src/shared/__init__.py",)),
+            (["shared/money.py"], "shared#money", ("file:web:shared/money.py",)), (["money.py"], "money", ("unresolved:root:money", "file:web:money.py")),
+            (["email.py"], "email", ("external:py:email",)), (["other.py"], "money", ("external:py:money",)),
+        ):
+            with self.subTest(theirs):
+                self.assertEqual(self.meant(["api/a.py"], "api/a.py", spec, web=theirs), wanted)
+        two = self.meant(["a.py"], "a.py", "shared.x", web=["shared/x.py"], app=["shared/x.py"])
+        self.assertEqual(two, ("unresolved:root:shared", "file:app:shared/x.py", "file:web:shared/x.py"))
+        self.assertEqual(self.meant(["shared/x.py", "a.py"], "a.py", "shared.x", web=["shared/x.py"]), ("shared/x.py",))  # its own goes first
+        self.assertEqual(self.meant(["shared/y.py", "a.py"], "a.py", "shared.x", web=["shared/x.py"]), ("unresolved:root:shared/x",))  # it has that folder
+        asked = {"pyproject.toml": '[project]\ndependencies = ["shared"]', "a.py": ""}
+        self.assertEqual(self.meant(asked, "a.py", "shared", web=["shared/__init__.py"]), ("external:py:shared",))
+        theirs = {"pyproject.toml": '[project]\nname = "shared"', "shared/__init__.py": ""}
+        self.assertEqual(self.meant(asked, "a.py", "shared", web=theirs), ("file:web:shared/__init__.py",))
+
+    def test_scripts(self):
+        ui = {"package.json": '{"name": "@own/ui", "exports": {"./button": "./src/button.ts"}}', "src/button.ts": ""}
+        asks = {"package.json": '{"dependencies": {"@own/ui": "2"}}', "a.ts": ""}
+        self.assertEqual(self.meant(asks, "a.ts", "@own/ui/button", ui=ui), ("file:ui:src/button.ts",))
+        self.assertEqual(self.meant(asks, "a.ts", "@own/ui/other", ui=ui), ("external:js:@own/ui",))
+        self.assertEqual(self.meant(["a.ts"], "a.ts", "./src/button", ui=ui), ("unresolved:root:src/button",))
+
+
+class WhatAFileImports(Outside, Fixture):
+    def imported(self, name, text):
+        """{line: what it imports}"""
+        self.write(name, text)
+        self.command("index")
+        with connect(self.ws) as db:
+            rows = db.execute("SELECT provenance,target FROM edges WHERE owner=? AND type='imports'", (f"file:root:{name}",)).fetchall()
+        return {(int(origin.rpartition(":")[2]), target.removeprefix("file:root:")) for origin, target in rows}
+
+    def test_scripts(self):
+        for name in ("a", "b", "c", "d", "e", "f", "g"):
+            self.write(f"{name}.ts", "")
+        self.assertEqual(self.imported("main.ts", "\n".join((
+            'import "./a"', "import { x,", "  y } from './b'  // as './c'", "// import z from './c'", "/* import z from './c'", " import z from './c' */", "export * from './d'",
+            "const e = require('./e'), f = await import(/* webpackChunkName: 'c' */ './f')", "const text = \"import z from './c'\", more = `import z from './c'`, url = 'http://x'; import './g'",
+            "db.from('./c'); Array.from('./c'); load.import('./c')"))),
+            {(1, "a.ts"), (3, "b.ts"), (7, "d.ts"), (8, "e.ts"), (8, "f.ts"), (9, "g.ts")})
+
+    def test_scripts_that_put_a_name_together(self):
+        for name in ("words/en.ts", "words/es.ts", "words/index.ts"):
+            self.write(name, "")
+        for said, wanted in (("import(`./words/${lang}.ts`)", "words/*"), ("require('./words/' + lang)", "words/*"), ("import(`./words/en`)", "words/en.ts"), ("import(name)", "*"),
+                             ("require(\n  path.join(a, b))", "*")):
+            with self.subTest(said):
+                self.assertEqual(self.imported("main.ts", said), {(2 if said == "" else 1, wanted if wanted.endswith(".ts") else "unresolved:root:" + wanted)})
+        for said in ("class A { import(file: File) { return file } }", "const a = { async import(file) {} }", "type T = { import(file: File): void }", "x.import(name)"):
+            with self.subTest(said):
+                self.assertEqual(self.imported("main.ts", said), set())
+
+    def test_the_script_of_a_page(self):
+        self.write("money.ts", "export const add = 1\n")
+        for name in ("page.vue", "page.svelte", "page.astro"):
+            with self.subTest(name):
+                self.assertEqual(self.imported(name, "<p>Don't</p>\n<script>\nimport { add } from './money'\n</script>\n"), {(3, "money.ts")})
+
+    def test_python(self):
+        for name in ("plugins/__init__.py", "plugins/a.py", "plugins/b.py", "other.py"):
+            self.write(name, "")
+        for said, wanted in (("import_module('plugins.a')", "plugins/a.py"), ("importlib.import_module(f'plugins.{x}')", "unresolved:root:plugins/*"), ("__import__('plugins.' + x)", "unresolved:root:plugins/*"),
+                             ("import_module(x)", "unresolved:root:*"), ("import_module('plugins.%s' % x)", "unresolved:root:*"), ("import_module('.a', 'plugins')", "unresolved:root:*"),
+                             ("import_module('.other', package=__package__)", "other.py"), ("import_module('json')", "external:py:json")):
+            with self.subTest(said):
+                self.assertEqual(self.imported("main.py", said + "\n"), {(1, wanted)})
+        self.assertEqual(self.imported("plugins/__init__.py", "from . import a, here\nfrom .b import *\n"), {(1, "plugins/a.py"), (2, "plugins/b.py")})  # not itself
+
+    def test_a_large_file_is_read_in_linear_time(self):
+        import time
+
+        def seconds(text):
+            self.write("big.ts", text)
+            start = time.process_time()
+            self.command("index")
+            return time.process_time() - start
+
+        for unit in ("'", '"', "`", "/*", "import(", "import x ", "from '", "`${", "/* * ", "\\"):
+            with self.subTest(unit):
+                self.assertLess(seconds(unit * (200_000 // len(unit))), 6)
+
+
+class WhatIsAnswered(Outside, Fixture):
+    run_cli = CodeMap.run_cli
+
+    def asked(self, path):
+        with connect(self.ws) as db:
+            return impact(db, self.ws, f"file:root:{path}")
+
+    def factors(self, path):
+        self.command("index")
+        with connect(self.ws) as db:
+            return assessment(db, self.ws, {"goal": "Change it", "action": "edit", "files": [f"file:root:{path}"], "factors": []})["factors"]
+
+    def test_nobody_uses_it_is_said_when_it_was_looked_for(self):
+        self.write("alone.py", "def alone():\n    return 1\n")
+        self.assertIn("Used by: no mention in the indexed files", self.run_cli("impact", "alone.py"))
+        self.write("run.py", "import importlib\n\nimportlib.import_module(name)\n")
+        self.write("run.ts", "import(name)\n")
+        text = self.run_cli("impact", "alone.py")
+        self.assertIn("Used by: not known\nCould use it, by what they import:\n  run.py:3  (a name that is known only while it runs)\n", text)
+        self.assertNotIn("run.ts", text)
+        self.assertIn("used by: not known\n  Could use it, by what they import:\n    run.py:3", self.run_cli("search", "alone"))
+        self.write("user.py", "from alone import alone\n")
+        self.assertNotIn("Could use it", self.run_cli("impact", "alone.py"))
+
+    def test_why_it_is_not_known(self):
+        self.write("main.go", "package main\n")
+        self.write("notes.md", "# Notes\n")
+        self.write("src/a.py", "x = 1\n")
+        self.write("src/b.py", "import a\n")
+        for path, said in (("main.go", "no file writes its name. Who uses it is not known: the imports of .go files are not read"), ("notes.md", "nothing is linked to it. Who names a document is not looked for"),
+                           ("src", "not known, as it is not in the index"), ("gone.py", "not known, as it is not in the index")):
+            with self.subTest(path):
+                self.assertIn(f"Used by: {said}\n", self.run_cli("impact", path))
+        self.assertIn("Used by: nothing with that relation\n", self.run_cli("impact", "src/a.py", "--relation", "calls"))
+        self.assertIn("Used by (1 files, 0 only by name):\n  src/b.py:1", self.run_cli("impact", "src/a.py"))
+
+    def test_one_of_two_is_told_as_that(self):
+        for name in ("one", "two"):
+            self.write(f"{name}/settings.py", "LIMIT = 1\n")
+        self.write("app/a.py", "import settings\n")
+        for name in ("one", "two"):
+            found = self.asked_after_index(f"{name}/settings.py")
+            self.assertEqual((found["users"], found["could_use"]), ([], [{"path": "app/a.py", "line": 1, "imports": "settings"}]))
+        edges = self.command("graph", start="file:root:app/a.py")
+        self.assertEqual({(e["target"], e["type"], e["evidence"]) for e in edges["edges"]},
+                         {("unresolved:root:settings", "imports", "unknown"), ("file:root:one/settings.py", "could-import", "unknown"), ("file:root:two/settings.py", "could-import", "unknown")})
+
+    def asked_after_index(self, path):
+        self.command("index")
+        return self.asked(path)
+
+    def test_libraries_are_told_apart_from_what_is_not_known(self):
+        self.write("a.py", "import flask\nfrom . import gone\n")
+        found = self.command("graph", start="file:root:a.py")
+        self.assertEqual((found["libraries"], found["unresolved"]), (["external:py:flask"], ["unresolved:root:gone"]))
+        self.assertEqual({e["target"]: e["evidence"] for e in found["edges"]}, {"external:py:flask": "external", "unresolved:root:gone": "unknown"})
+
+    def test_the_risk_uses_the_same_link(self):
+        """A file that others import through an alias, a folder of sources or the package of a monorepo."""
+        for path, user, text, more in (
+            ("backend/core/tenant.py", "backend/shop/cart.py", "from core.tenant import town\n", {"backend/manage.py": "", "backend/core/__init__.py": ""}),
+            ("web/src/money.ts", "web/src/page.tsx", "import { add } from '@/money'\n", {"web/tsconfig.json": '{"compilerOptions": {"paths": {"@/*": ["src/*"]}}}'}),
+            ("libs/kit/src/index.ts", "app/main.ts", "import { add } from '@own/kit'\n", {"libs/kit/package.json": '{"name": "@own/kit", "main": "dist/index.js"}'}),
+        ):
+            with self.subTest(path):
+                self.write(path, "")
+                self.write(user, "")
+                for name, said in more.items():
+                    self.write(name, said)
+                self.assertNotIn("dependencies", self.factors(path))
+                self.write(user, text)
+                self.assertIn("dependencies", self.factors(path))
+                self.assertEqual([(u["path"], u["by"]) for u in self.asked(path)["users"]], [(user, "link")])
+                (self.root / path).unlink()  # one that is deleted is still what others import
+                self.assertIn("dependencies", self.factors(path))
+                self.assertEqual([(u["path"], u["by"]) for u in self.asked(path)["users"]], [(user, "link")])
+
+
+def everything(db):
+    """All that reading the files leaves, but when it was."""
+    return {table: {tuple(row) for row in db.execute(f"SELECT {columns} FROM {table}")} for table, columns in
+            {"nodes": "*", "edges": "*", "imports": "*", "files": "id,repo,path,sha,issue", "search": "id,title,body"}.items()}
+
+
+class TwoCopies:
+    """The same project twice: one reads only what changed, and the other reads everything each time."""
+
+    def __init__(self, source, folder, seed, ignore=None):
+        self.random, self.roots, self.gone = random.Random(seed), [Path(folder).resolve() / name for name in ("changed", "whole")], {}
+        for root in self.roots:
+            shutil.copytree(source, root, ignore=ignore)
+        self.spaces = [Workspace.initialize(root) for root in self.roots]
+        self.specs = ["./x", ".x#y", "x", "@/x", "*"]
+
+    def names(self, *endings):
+        root = self.roots[0]
+        return sorted(name for path in root.rglob("*") if path.is_file() and not (name := path.relative_to(root).as_posix()).startswith((".atipspec/", ".git/")) and name.endswith(endings or ("",)))
+
+    def write(self, name, said):
+        for root in self.roots:
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_text(said, encoding="utf-8", newline="\n")
+
+    def delete(self, name):
+        for root in self.roots:
+            self.gone[name] = (root / name).read_text(encoding="utf-8")
+            (root / name).unlink()
+
+    def change(self):
+        """One thing that changes what other files mean, or what this one says. Returns it, to be told if it goes wrong."""
+        code, pick = (".py", ".ts", ".tsx", ".js"), self.random.choice
+        kind = pick(("delete", "delete", "restore", "restore", "restore", "move", "twin", "package", "import", "import", "settings", "settings"))
+        names = self.names(*code)
+        if kind == "delete" and len(names) > 4:
+            self.delete(name := pick(names))
+        elif kind == "restore" and self.gone:
+            self.write(name := pick(sorted(self.gone)), self.gone.pop(name))
+        elif kind == "move":
+            path = Path(pick(names))
+            name = f"{path} to {(there := pick((path.with_name('moved_' + path.name), Path('elsewhere') / path, path.parent / path.stem / ('__init__.py' if path.suffix == '.py' else 'index.ts')))).as_posix()}"
+            self.delete(path.as_posix())
+            self.write(there.as_posix(), self.gone[path.as_posix()])
+        elif kind == "twin":  # another that could be it
+            path = Path(pick(names))
+            self.write(name := pick((path.with_suffix(".js"), path.with_suffix(".tsx"), Path("twins") / path.name, Path("twins") / path)).as_posix(), "x = 1\n")
+        elif kind == "package":
+            folder = Path(pick(names)).parent
+            name = (folder / "__init__.py").as_posix()
+            self.delete(name) if (self.roots[0] / name).exists() else self.write(name, "")
+        elif kind == "import":
+            name, spec = pick(names), pick(self.specs)
+            module, _, what = spec.partition("#")
+            line = f"from {module} import {what}" if what else f"import {module}" if name.endswith(".py") else f'import "{spec}"'
+            self.write(name, (self.roots[0] / name).read_text(encoding="utf-8") + f"\n{line}\n")
+            name += ": " + line
+        else:
+            settings = {**self.gone, **{name: (self.roots[0] / name).read_text(encoding="utf-8") for name in self.names("sconfig.json", "sconfig.base.json", "package.json", "pyproject.toml", "requirements.txt")}}
+            settings = {name: said for name, said in settings.items() if name.endswith((".json", ".toml", ".txt"))}
+            name = pick([*sorted(settings), "requirements.txt"])
+            said = settings.get(name, "")
+            if name in self.names() and self.random.random() < 0.3:
+                self.delete(name)
+            else:
+                old, new = pick((("src", "lib"), ("lib", "src"), ("dist", "out"), ("backend", "tests"), ("@", "~"), ("~", "@"), ("dependencies", "others"), ("", "")))
+                self.write(name, said.replace(old, new) if old else pick((said + "\nmarkdown\n", "{", "")) if name.endswith(".txt") else said + "\n")
+        return f"{kind} {name}" if kind != "delete" or len(names) > 4 else kind
+
+    def compare(self, case, rounds, every=1):
+        """``every``: after how many changes the other reads everything."""
+        changed, whole = self.spaces
+        done = []
+        with connect(changed) as one, connect(whole) as other:
+            index.refresh(one, changed)
+            self.specs += sorted({row[0] for row in one.execute("SELECT spec FROM imports")})
+            for number in range(rounds):
+                done += [self.change() for _ in range(self.random.choice((1, 1, 2, 3)))]
+                index.refresh(one, changed)
+                if number % every == every - 1:
+                    index.refresh(other, whole, rebuild=True)
+                    left, right = everything(one), everything(other)
+                    for table in left:
+                        case.assertEqual((left[table] - right[table], right[table] - left[table]), (set(), set()), f"{table}, after {done[-12:]}")
+        return done
+
+
+class ReadingWhatChanged(Fixture):
+    def test_it_leaves_what_reading_everything_leaves(self):
+        for name in NAMES[:3]:
+            for seed in range(3):
+                with self.subTest(name, seed=seed), tempfile.TemporaryDirectory() as folder:
+                    TwoCopies(EXAMPLES / name, folder, seed).compare(self, 25)
+
+    def meant(self, name):
+        with connect(self.ws) as db:
+            index.refresh(db, self.ws)
+            return [row[0] for row in db.execute("SELECT target FROM edges WHERE owner=? AND type='imports'", (f"file:root:{name}",))]
+
+    def test_settings_at_the_root_change_what_others_mean(self):
+        self.write("src/a.ts", "import '@/b'\n")
+        self.write("src/b.ts", "")
+        self.write("lib/b.ts", "")
+        for folder in ("src", "lib"):
+            self.write("tsconfig.json", json.dumps({"compilerOptions": {"paths": {"@/*": [f"./{folder}/*"]}}}))
+            self.assertEqual(self.meant("src/a.ts"), [f"file:root:{folder}/b.ts"])
+        self.write("app.py", "import tool\n")
+        self.write("scripts/tool.py", "")
+        self.assertEqual(self.meant("app.py"), ["unresolved:root:tool"])
+        self.write("requirements.txt", "tool\n")
+        self.assertEqual(self.meant("app.py"), ["external:py:tool"])
+        self.write("requirements.txt", "")
+        self.write("pyproject.toml", '[tool.pytest.ini_options]\npythonpath = ["scripts"]\n')
+        self.assertEqual(self.meant("app.py"), ["file:root:scripts/tool.py"])
+
+    def test_another_repository_that_comes_and_goes(self):
+        self.write("api/main.py", "from shared.money import add\n")
+        self.register("api")
+        self.register("web")
+
+        def said():
+            with connect(self.ws) as db:
+                index.refresh(db, self.ws)
+                return [row[0] for row in db.execute("SELECT target FROM edges WHERE owner='file:api:main.py' AND type='imports'")]
+
+        self.assertEqual(said(), ["external:py:shared"])
+        self.write("web/shared/money.py", "def add():\n    return 1\n")
+        self.assertEqual(said(), ["file:web:shared/money.py"])
+        shutil.rmtree(self.root / "web")
+        self.assertEqual(said(), ["external:py:shared"])
+
+    def test_a_first_reading_in_turns_while_files_come(self):
+        """Who imports a file was read before that one was there, by another process: nothing tells it that it has to be read again."""
+        for n in range(12):
+            self.write(f"m{n:02}.py", "import later\n")
+        with patch.multiple(index, AT_ONCE=0, TURN=0, REST=0), connect(self.ws) as db:
+            self.assertGreater(index.catch_up(db, self.ws, 0)[1], 0)
+            self.write("later.py", "x = 1\n")
+            while index.catch_up(db, self.ws, 0)[1]:
+                pass
+            index.refresh(db, self.ws)
+            self.assertEqual({row[0] for row in db.execute("SELECT target FROM edges WHERE type='imports'")}, {"file:root:later.py"})
+
+    def test_only_who_means_another_thing_is_read_again(self):
+        for n in range(6):
+            self.write(f"m{n}.py", f"import {'later' if n < 2 else 'json'}\n")
+        self.command("index")
+        self.write("later.py", "x = 1\n")
+        with connect(self.ws) as db, patch.object(index, "_enter", wraps=index._enter) as entered:
+            index.refresh(db, self.ws)
+        self.assertEqual(sorted(call.args[2] for call in entered.call_args_list), ["file:root:later.py", "file:root:m0.py", "file:root:m1.py"])
+
+
+if __name__ == "__main__":
+    unittest.main()
