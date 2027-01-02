@@ -68,10 +68,14 @@ def _plain(name):
 
 
 class Modules:
-    """``repos``: {repository: {name of a file: its absolute path}}."""
+    """``listed()``: {repository: {name of a file: its absolute path}}. It is asked only if a file is read, as most times none changed."""
 
-    def __init__(self, repos=None):
-        self.repos, self.known = {repo: Files(files) for repo, files in (repos or {}).items()}, {}
+    def __init__(self, listed=dict):
+        self.listed, self.known = listed, {}
+
+    @cached_property
+    def repos(self):
+        return {repo: Files(files) for repo, files in self.listed().items()}
 
     def meant(self, owner, spec):
         """(what ``spec`` names in the file ``owner``, the files that it could be when that is not known, both as they are stored). In
@@ -288,7 +292,7 @@ class Files:
         top, outside = parts[0], f"{OUTSIDE}py:{parts[0]}"
         if "*" in top or top not in self.words:
             return {}, {}, "*" if "*" in top else outside
-        own, folders, library = self.roots[folder], self.tops.get(top, set()), _plain(top) in self.libraries
+        own, folders, library = self.roots.get(folder, folder), self.tops.get(top, set()), _plain(top) in self.libraries
         if found := self._modules([own], parts, name):
             # Of a package, it is the folder that it is in, and nobody says that Python looks there: the library can be what it means.
             doubt = library and folder != own and own not in set().union(*self.declared.values())

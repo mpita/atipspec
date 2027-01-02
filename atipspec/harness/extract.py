@@ -78,9 +78,12 @@ def python(graph: Graph, owner: str, path: Path, text: str, revision: str):
     for node in ast.walk(tree):
         if isinstance(node, (ast.Global, ast.Nonlocal)):
             shared.update(node.names)  # rebound from another scope
-        called = isinstance(node, ast.Call) and node.args and getattr(node.func, "attr", getattr(node.func, "id", ""))
-        for spec in ([spec for _, spec in _written(node)] if isinstance(node, (ast.Import, ast.ImportFrom))
-                     else [_running(node)] if called in ("import_module", "__import__") else ()):
+        specs = ()
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            specs = [spec for _, spec in _written(node)]
+        elif isinstance(node, ast.Call) and node.args and getattr(node.func, "attr", getattr(node.func, "id", "")) in ("import_module", "__import__"):
+            specs = [_running(node)]
+        for spec in specs:
             graph.imports(owner, spec, f"ast:{node.lineno}", revision, 0.8)
 
     imports.update(dict.fromkeys(shared))
@@ -170,13 +173,11 @@ def script_imports(graph: Graph, owner: str, path: Path, text: str, revision: st
     line, at = 1, 0
     for found in IMPORT.finditer(code):
         called, said = found.groups()
-        if not (called or said):
-            continue  # a text that is not what an import says
-        rest = re.compile(r"\s*+([,)])?|").match(code, found.end())
-        if said:
-            spec = re.sub(r"\$\{[^}]*+\}", "*", said[1:-1]) + ("*" if called and not rest[1] else "")
-        elif re.compile(r"[^()]*+\)\s*+[:{]").match(code, found.end()):
-            continue  # a method with that name
+        if said:  # with something else after it, as in "./a/" + name, that is only how it starts
+            whole = not called or re.compile(r"\s*+[,)]").match(code, found.end())
+            spec = re.sub(r"\$\{[^}]*+\}", "*", said[1:-1]) + "*" * (not whole)
+        elif not called or re.compile(r"[^()]*+\)\s*+[:{]").match(code, found.end()):
+            continue  # a text that is not what an import says, or a method with that name
         else:
             spec = "*"
         start = found.start(2) if said else found.start()

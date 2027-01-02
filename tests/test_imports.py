@@ -37,7 +37,7 @@ class Named(unittest.TestCase):
                     path = folder / repo / name
                     path.parent.mkdir(parents=True, exist_ok=True)
                     path.write_bytes(said if isinstance(said, bytes) else said.encode())
-            modules = Modules({repo: {name: str(folder / repo / name) for name in files} for repo, files in repos.items()})
+            modules = Modules(lambda: {repo: {name: str(folder / repo / name) for name in files} for repo, files in repos.items()})
             target, could, _ = modules.meant(f"file:root:{owner}", spec)
         return (target.removeprefix("file:root:"), *(one.removeprefix("file:root:") for one in could))
 

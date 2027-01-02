@@ -80,6 +80,8 @@ AtipSpec asks the assistant once to check what it changed, and tells you only if
 
 Access, secret and external-input detection use short lists of signs. Broken links between specification and code are detected; wrong text is not. The line that says what a feature lacks looks for new files and new names of functions or classes: one written inside a function that was there is not noticed.
 
+Who uses a file comes from what the others import, in Python, JavaScript and TypeScript. When that cannot be known by reading, because part of the name is put together while the program runs or there are two files that it could be, it is told as something that could use it. What only a build tool, reflection or a call through the network joins is not seen. The [reference](reference/cli.md#what-an-import-names) says what is followed.
+
 ## Across clones and machines
 
 A feature left half done here and finished by someone in their clone may still look half done here. Coordination is per machine; teams share through Git. A commit is a teammate's when a branch of a Git remote has it and it was not made here. Your own pull request, integrated there by squash or rebase, comes back as one of theirs. Commits that arrive another way (`git cherry-pick`, `git merge --squash`, a pull from a folder or a bare address, `gh pr checkout`) count as yours, and it asks. It also asks when a merge joins your change and theirs in the same test or check. That history is local: a script or a background process that forges it can make a weakened test look like a teammate's change, or skip the agreement of a specification. Integration into protected branches is up to your repository rules.

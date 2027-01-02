@@ -311,16 +311,6 @@ def _nested(ws):
     return roots, children
 
 
-def _modules(found):
-    """What an import can name. ``found``: (file, absolute path, lstat)."""
-    files = {}
-    for owner, source, stat in found:
-        if S_ISREG(stat.st_mode):
-            _, repo, name = owner.split(":", 2)
-            files.setdefault(repo, {})[name] = source
-    return Modules(files)
-
-
 def complete(db):
     """Whether this version already read the project: what follows a change reads only what changed."""
     return get(db, "format") == reads() and bool(get(db, "snapshot"))
@@ -349,13 +339,13 @@ def catch_up(db, ws, seconds=None):
         return {}, 0
     until, done = time.monotonic() + (float("inf") if seconds is None else seconds), {}
     roots, children = _nested(ws)
-    found = [(f"file:{repo}:{name}", *checked) for repo, root in roots.items() if root.is_dir()
-             for name, checked in _scan(root, children[root], {"conflicts": []})
-             if checked and S_ISREG(checked[1].st_mode) and not name.startswith(".atipspec/")]
+    listed = {repo: {name: checked for name, checked in _scan(root, children[root], {"conflicts": []})
+                     if checked and S_ISREG(checked[1].st_mode) and not name.startswith(".atipspec/")} for repo, root in roots.items() if root.is_dir()}
+    found = [(f"file:{repo}:{name}", *checked) for repo, files in listed.items() for name, checked in files.items()]
     if len(found) <= AT_ONCE:
         return {}, 0
-    modules = _modules(found)
-    found = list({owner: (owner, *rest) for owner, *rest in reversed(found)}.values())
+    modules = Modules(lambda: {repo: {name: source for name, (source, _) in files.items()} for repo, files in listed.items()})
+    found.reverse()
     while found:
         with transaction(db, write=True):
             if get(db, "format") != reads():
@@ -563,15 +553,18 @@ def _refresh(db, ws, rebuild, asked, done):
         }
 
     def reached(owners):
-        """These, and all that depends on them, however far. Code that uses something of a file also imports that file."""
+        """These, and all that depends on them, however far."""
         named, found, every = {}, set(owners), set(owners)
-        for repo in roots:  # what the pages and the records name
-            for row in db.execute("SELECT DISTINCT e.owner,n.owner FROM edges e JOIN nodes n ON n.id=e.target WHERE e.owner>=? AND e.owner<? AND e.type!='contains'",
-                                  (f"file:{repo}:.atipspec/", f"file:{repo}:.atipspec0")):
-                named.setdefault(row[1], set()).add(row[0])
         while found:
-            importers = db.execute("SELECT DISTINCT owner FROM edges WHERE target IN (SELECT value FROM json_each(?)) AND type IN ('imports','could-import')", (json.dumps([*found]),))
-            found = {row[0] for row in importers}.union(*(named.get(owner, ()) for owner in found)) - every
+            if len(found) < 20:
+                found = set().union(*map(dependents, found)) - every
+            else:  # the same, for many at once: code that uses something of a file also imports it, and the rest is what the pages and records name
+                for repo in () if named else roots:
+                    for row in db.execute("SELECT DISTINCT e.owner,n.owner FROM edges e JOIN nodes n ON n.id=e.target WHERE e.owner>=? AND e.owner<? AND e.type!='contains'",
+                                          (f"file:{repo}:.atipspec/", f"file:{repo}:.atipspec0")):
+                        named.setdefault(row[1], set()).add(row[0])
+                importers = db.execute("SELECT DISTINCT owner FROM edges WHERE target IN (SELECT value FROM json_each(?)) AND type IN ('imports','could-import')", (json.dumps([*found]),))
+                found = {row[0] for row in importers}.union(*(named.get(owner, ()) for owner in found)) - every
             every |= found
         return every
 
@@ -605,7 +598,7 @@ def _refresh(db, ws, rebuild, asked, done):
             info["dependencies"] = spec.get("depends") or None
             continue
         listed[repo] = list(_scan(root, children[root], info))
-    graph.modules = _modules((f"file:{repo}:{name}", *checked) for repo in listed for name, checked in listed[repo] if checked)
+    graph.modules = Modules(lambda: {repo: {name: checked[0] for name, checked in listing if checked and S_ISREG(checked[1].st_mode)} for repo, listing in listed.items()})
     for repo, listing in listed.items():
         root, info = roots[repo], coverage[repo]
         technologies = set()
