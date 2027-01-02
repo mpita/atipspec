@@ -86,6 +86,11 @@ LACKS = [(re.compile(pattern), its) for pattern, its in (
     (r"a capability of its own: (.+?) is already in (\S+)\. If it is that one, move this draft to (\S+\.md)", {"es": r"un nombre propio: \1 ya está en \2. Si es esa, mueve este borrador a \3", "pt": r"um nome próprio: \1 já está em \2. Se for essa, mova este rascunho para \3"}),
     (r"a capability of its own: (.+?) is already in (\S+)\. If it is that one, delete this draft and go on in (\S+\.md)", {"es": r"un nombre propio: \1 ya está en \2. Si es esa, borra este borrador y sigue en \3", "pt": r"um nome próprio: \1 já está em \2. Se for essa, apague este rascunho e continue em \3"}),
     (r"brevity: a person cannot be shown it whole \(.+?\)\. Simplify it, or agree it in parts", {"es": "ser más corta: no cabe entera en el chat", "pt": "ser mais curta: não cabe inteira no chat"}),
+    (r"brevity: a person cannot be shown it whole \(\d+ characters in all\)\. Leave in it what is decided and why, and the rest in a document that it names", {
+        "es": "ser más corta: no cabe entera en el chat. En ella deja lo que se decide y por qué, y el resto en un documento que cite",
+        "pt": "ser mais curta: não cabe inteira no chat. Nela deixe o que se decide e por quê, e o resto em um documento que cite"}),
+    (r"its state out of the text \((`[^`]*`)\): with their yes it is decided, and the page would go on saying that it is not", {
+        "es": r"quitar del texto su estado (\1): con su sí queda decidido, y la página seguiría diciendo que no", "pt": r"tirar do texto o seu estado (\1): com o sim fica decidido, e a página continuaria dizendo que não"}),
     (r"a title that says what is decided \(`# \.\.\.`\)", {"es": "un título que diga qué se decide (`# ...`)", "pt": "um título que diga o que se decide (`# ...`)"}),
     (r"criteria \(`- AC-001: \.\.\.`\)", {"es": "criterios (`- AC-001: ...`)", "pt": "critérios (`- AC-001: ...`)"}),
     (r"(?<=[:,] )goal(?=[,.;])", {"es": "el objetivo", "pt": "o objetivo"}), (r"(?<=[:,] )out of scope(?=[,.;])", {"es": "lo que queda fuera", "pt": "o que fica de fora"}),

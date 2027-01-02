@@ -702,7 +702,7 @@ def _finish(db, ws, start, task, reports, untested=None, checked=None, evidence=
     if beside and status == "completed":
         other, asked = deciding.goes_on(db, ws, task, beside)
         receipt["proposed"] = {"task": other["id"], "pages": sorted(ref.split(":", 2)[2] for ref in beside), "missing": asked.get("missing"),
-                               "must": chat.told(asked["must"], asked.get("outside"), other.get("chat") or other.get("speaks")) if asked.get("must") else [],
+                               "must": chat.told(asked["must"], asked.get("outside"), other.get("chat") or other.get("speaks"), asked.get("decided")) if asked.get("must") else [],
                                "ask_with": tracking.ask_with(other), "shown": bool(asked.get("spec")) and other.get("_shown") == approvals.shows(asked)}
     # The recorded state, so the receipt suggests the same next step as the task.
     receipt["task_state"] = {k: task.get(k) for k in ("status", "rejected", "exceeded")}

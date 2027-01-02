@@ -24,6 +24,7 @@ import re
 import subprocess
 import time
 from collections import Counter
+from functools import lru_cache
 
 from ..delivery import PAGE, REQ_PATTERN, capability, living
 from ..errors import AtipSpecError
@@ -33,7 +34,7 @@ from ..trust import canonical, date_time, digest, read_regular, timestamp
 from ..ui import visible
 from . import access, chat, decisions, drafts, naming, tracking
 from .drafts import is_decision, is_page
-from .given import decisions as binding, waiting
+from .given import decisions as binding, waiting, yeses
 from .quality import TEST_PATH, listed
 from .records import started
 from .store import bounded, clean_text, emit, get, put, title
@@ -448,12 +449,16 @@ def half(db, ws, task, refs, start=None):
     work here is something else, and the open task to go on in, if there is one."""
     if not refs:
         return {}
-    found, tasks, mine, waits_, texts_ = {}, _ledger(db, task), _own(task)[1], waiting(ws), Texts(ws)
+    found, tasks, mine, waits_, texts_, yes = {}, _ledger(db, task), _own(task)[1], waiting(ws), Texts(ws), lru_cache(lambda: yeses(db))
     notes = _notes(tasks)
     for ref in sorted(refs):
         _, repo, name = ref.split(":", 2)
         now = shape(ws, ref, texts_)
         note, old, new = settled(db, ws, ref, now, tasks, start, notes)
+        if is_decision(ref) and ref not in waits_ and mine.get(ref) != _mark(now) and (task.get("chat") or _mark(now) in yes().get(ref, ())[:1]):
+            # It is in its place, and nobody proposes it: where a person decides in the chat, what an action writes there goes to a draft. So it is what they
+            # accepted in another work, what somebody wrote by hand, or what Git brought or took away, and who is told of it is told whether it has a yes.
+            continue
         place, whole = _under(ws, ref) if ref in waits_ else None, ref in mine and (task.get("_saved") or {}).get(ref) == _mark(now)  # their yes saved it as it is
         alone, still = [old, new] == [note["spec"], now], not _open(old, new, None if whole else mine.get(ref))
         asks = place is not None and _silent(place, now)
@@ -888,7 +893,7 @@ def beside(db, ws, task, files):
     refs = _naming(db, {*task["files"], *files})
     if not _own(task)[0]:
         refs |= {ref for (body,) in db.execute("SELECT body FROM tasks WHERE provider=? AND session=? AND status NOT IN ('completed','cancelled')",
-                                               (task["provider"], task["session"])) for ref in json.loads(body).get("_specs") or () if SPEC.fullmatch(ref)}
+                                               (task["provider"], task["session"])) for other in [json.loads(body)] for ref in other.get("_specs") or () if SPEC.fullmatch(ref) or ref in holding(other)}
     placed, mine = task.get("_apart") or {}, {*task["files"], *files}
 
     def apart(ref, its):  # nobody had to be asked, while this work touches nothing of the other
@@ -1429,13 +1434,15 @@ def question(db, ws, task, found, files=(), *, rest=False):
         for place in _replaced(ws, ref) if agreed[ref] else ():  # the page that they accepted, but for what others published since then
             its, changed = _things(agreed[ref]), _differ(place, new) | _differ(old, new)
             agreed[ref] = _put(place, {key: its.get(key) for key in _differ(place, agreed[ref]) & changed}, new) or agreed[ref]
-    lines, missing = [], []
+    lines, missing = {}, {}
     for ref, (old, new) in asked.items():
         name, seen = _named(ws, ref), agreed[ref]
         lacks = [label for key, label in PAGE.items() if not new.get("page", {}).get(key)]
         lacks = [] if old or not new or new["retired"] else lacks + ([] if new["criteria"] else ["criteria (`- AC-001: ...`)"])
         if ref in decided:
             lacks = [] if not new or new["retired"] or new["title"] else ["a title that says what is decided (`# ...`)"]
+            if (state := decisions.still_proposed(new)) and state not in old.get("said", []):
+                lacks.append(f"its state out of the text (`{state}`): with their yes it is decided, and the page would go on saying that it is not")
         if not old and new.get("capability"):
             said = Texts(ws)
             lacks += [f"a capability of its own: {new['capability']} is already in {_named(ws, other)}{_instead(ws, ref, other)}"
@@ -1452,16 +1459,22 @@ def question(db, ws, task, found, files=(), *, rest=False):
         for key, label in PAGE.items():
             if key != "out_of_scope" and new.get("page", {}).get(key) and (not old and not seen or key == "fits"):
                 shown.append(f"{label.capitalize()}: {_cut(new['page'][key], 400, name)}")
-        if any(len(line) > LONGEST_LINE for line in shown) or sum(map(len, shown)) > LONGEST:
+        if ref in decided and sum(map(len, shown)) > LONGEST:  # its paragraphs are read by sentences: see decisions
+            lacks.append(f"brevity: a person cannot be shown it whole ({LONGEST} characters in all). Leave in it what is decided and why, and the rest in a "
+                         "document that it names")
+        elif ref not in decided and (any(len(line) > LONGEST_LINE for line in shown) or sum(map(len, shown)) > LONGEST):
             lacks.append(f"brevity: a person cannot be shown it whole (a line of {LONGEST_LINE} characters and {LONGEST} in all). "
                          "Simplify it, or agree it in parts")
         if lacks:
             _, repo, path = ref.split(":", 2)  # what there is to complete is the draft
-            missing.append(f"{drafts.held(ws.repository(repo)).get(path, name)} lacks: {', '.join(lacks)}")
-        lines += shown
-    if missing:
-        return {"missing": f"{'What is decided' if len(decided) == len(asked) else 'The specification'} is not ready for a person to agree. " + "; ".join(missing)
+            missing[ref] = f"{drafts.held(ws.repository(repo)).get(path, name)} lacks: {', '.join(lacks)}"
+        lines[ref] = shown
+    if missing and (len(missing) == len(asked) or not missing.keys() <= {*(task.get("_free") or ())}):
+        return {"missing": f"{'What is decided' if len(decided) == len(asked) else 'The specification'} is not ready for a person to agree. " + "; ".join(missing.values())
                 + ". Complete it, then go on."}
+    later = "; ".join(missing.values())  # what holds nothing back is no reason to leave the rest without asking
+    asked, decided = ({ref: its for ref, its in some.items() if ref not in missing} for some in (asked, decided))
+    lines = [line for ref in asked for line in lines[ref]]
     if not asked:
         return asked
     # Who looks at what no test proves is part of what they accept: it is said before the rest, and not asked again at the end.
@@ -1471,7 +1484,7 @@ def question(db, ws, task, found, files=(), *, rest=False):
     pages = [(ref, was, new) for ref, (old, new) in asked.items() if ref not in decided for was in [agreed[ref] or old, *_replaced(ws, ref)]]
     looks, must = proposed(db) if by_hand else None, list(dict.fromkeys(
         [*(text for ref, was, new in pages for text in _must(_named(ws, ref), was, new, task.get("chat"))),
-         *(text for was, new in decided.values() for text in decisions.told(was, new, task.get("chat")))]))
+         *(text for was, new in decided.values() for text in decisions.told(was, new, task.get("chat"), label=len(decided) < len(asked)))]))
     # The draft against the specification that it takes the place of or, where there is no draft, against what there was.
     kept = {ref: [_named(ws, ref), its] for ref, (old, new) in asked.items()
             if ref not in decided and (its := _left_out((_replaced(ws, ref) or [agreed[ref] or old])[0], new))}
@@ -1493,7 +1506,8 @@ def question(db, ws, task, found, files=(), *, rest=False):
         must.append(said)
     return {"spec": {ref: task["specs"][ref] for ref in asked}, "reason": DECIDE if len(decided) == len(asked) else AGREE, "specification": lines, "must": must,
             **({"outside": outside} if (outside := sorted(_outside([(was, new) for _, was, new in pages]) & {*must})) else {}),
-            **({"left_out": kept} if kept else {}),
+            **({"decided": titles} if (titles := [new["title"] for _, new in decided.values() if new and not new["retired"]]) and len(decided) == len(asked) else {}),
+            **({"later": later} if later else {}), **({"left_out": kept} if kept else {}),
             **({"authorizes": guard, "verified": True} if guard and here else {}),
             **({"removes": removes} if removes else {}),
             **({"looks": {**looks, "of": by_hand}} if looks else {"unlooked": sorted(ac for its in by_hand.values() for ac in its)} if by_hand else {})}

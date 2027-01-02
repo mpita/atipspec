@@ -592,6 +592,21 @@ def _of_git(root, name, said, *, brought=...):
     return blob in git(root, "log", "--branches", "--tags", "--remotes", "HEAD", "-m", "--format=", "--raw", "--no-abbrev", "--", name).stdout.decode().split()
 
 
+def _committed(root, name, before, now):
+    """Whether what the last commit has of this page is what the action itself wrote and committed, as a script does in one go: Git brought nothing. In
+    the reflog, the commits made since where Git was are above it, each one with the command that made it."""
+    was, head = (next((mark[5:] for mark in marks if mark.startswith("HEAD ")), None) for marks in (before, now))
+    if not before or not head or was == head:
+        return False
+    for line in git(root, "log", "-g", "-n", "50", "--format=%H %P\t%gs", "HEAD").stdout.decode("utf-8", "replace").splitlines():
+        (commit, *parents), what = line.split("\t", 1)[0].split(), line.split("\t", 1)[1]
+        if commit == was:
+            break
+        if re.match(r"commit(?: \((?:initial|amend)\))?:", what) and _page_at(root, name, commit) != (_page_at(root, name, parents[0]) if parents else None):
+            return _page_at(root, name, commit) == _page_at(root, name, "HEAD")
+    return False
+
+
 def _unstage(root, name, said, was):
     """The next commit takes what they had accepted, and not what was moved to the draft, if it was already added to it."""
     made = git(root, "hash-object", "--stdin", f"--path={name}", data=said).stdout.decode().strip()
@@ -604,15 +619,25 @@ def _back_in_force(ws, repo, root, named, before):
     that it is not. Not what Git took away, nor one that has another name now."""
     folder, there, found = _copies(ws, repo, DECISIONS), _files(root / DECISIONS), []
     gone = {name: copy for name, copy in _files(folder).items() if name not in there and (named is None or f"file:{repo}:{DECISIONS}/{name}" in named)}
-    if not gone or before and [*before] != _heads(root):
+    if not gone:
         return found
+    now = _heads(root)
+    moved = {mark.partition(" ")[0] for mark in {*before} ^ {*now}} if before else set()
+
+    def of_git(page):
+        """A commit that has it takes nothing away, nor one that the action made itself; and what no commit had is not for a commit to take."""
+        return bool(moved - {"HEAD"}) or bool(moved) and _page_at(root, page, "HEAD") is None and _page_at(
+            root, page, next((mark[5:] for mark in before if mark.startswith("HEAD ")), "HEAD")) is not None and not _committed(root, page, before, now)
+
     with suppress(OSError, ValueError, AtipSpecError):
-        now = {read_regular(path) for path in there.values()}
+        texts = {read_regular(path) for path in there.values()}
         for name, copy in gone.items():
             page, said = f"{DECISIONS}/{name}", read_regular(copy)
-            if said in now or not decisions.in_force(decisions.read(said.decode("utf-8", "replace"))):
+            if said in texts or not decisions.in_force(decisions.read(said.decode("utf-8", "replace"))) or of_git(page):
                 continue
             atomic(local(root, page), said)
+            if _page_at(root, page, "HEAD") is not None and _page_at(root, page, "") is None:  # it was taken out of the next commit as well
+                git(root, "add", "--", page)
             _aside(ws, _stem(page), "taken-out", said)
             if page not in held(root):
                 atomic(local(root, draft_of(page)), decisions.taken_out(said))
@@ -620,12 +645,13 @@ def _back_in_force(ws, repo, root, named, before):
     return found
 
 
-def set_aside(ws, asks, named=None, edited=()):
+def set_aside(ws, asks, named=None, edited=(), agreed=lambda ref, said: False):
     """What an action wrote in a specification is a draft until a person accepts it: it goes to its draft, and the specification
     says what it said. ``named``: only these, when others may be of the person. What Git brought stays, and so do a conflict that
     is being resolved, that no commit of the assistant takes until they accept it, and one with another name. ``asks`` says whether two contents ask for something
     else that nobody accepted: a link that changed is no matter for them. ``edited``: these were written with an
-    editor, and nothing of them comes from Git, whatever it has. What was in the draft, and a copy of what moves, are
+    editor, and nothing of them comes from Git, whatever it has. ``agreed``: whether a person said yes to this text of what was decided, and to no other
+    after it: it is not lost because the last commit has an earlier one, when Git moved nothing. What was in the draft, and a copy of what moves, are
     kept in the folder of temporary files. Returns the references."""
     found, heads, mine, known = [], {}, _resolved(ws), _known(ws)
     with suppress(OSError, ValueError, AtipSpecError):
@@ -652,7 +678,8 @@ def set_aside(ws, asks, named=None, edited=()):
                     continue
                 # It is of both sides, and Git needs it there without marks. One that a person resolved, or accepted, is a page as any other.
                 before, now = heads.get(repo, ()), now or _heads(root)
-                brought = None if ref in edited else _brought(root, name, before, now)
+                own = home == DECISIONS and _committed(root, name, before, now)
+                brought = None if ref in edited or own else _brought(root, name, before, now)
                 began = bool(before) and any(not mark.startswith(("HEAD ", "STASH ")) for mark in {*now} - {*before}) and (
                     brought is None or _conflict(brought))
                 # The same change is looked at twice: when its action ends, and before the next one.
@@ -664,10 +691,11 @@ def set_aside(ws, asks, named=None, edited=()):
                     continue
                 kept = {other.name: read_regular(other) for other in folder.glob("*.md")}
                 # Of what was decided only its text says that it is the same one with another name: the rest would be in force with no yes.
-                if said in kept.values() or home == SPECS and was is None and any(not (there / other).exists() for other in kept):
+                # One that was there already is another thing: what took its place is no name of it.
+                if was is None and (said in kept.values() or home == SPECS and any(not (there / other).exists() for other in kept)):
                     continue
-                if ref not in edited:
-                    if _of_git(root, name, said, brought=brought):
+                if ref not in edited and not own:
+                    if _of_git(root, name, said, brought=brought) and not (home == DECISIONS and [*before] == now and agreed(ref, was)):
                         continue
                     # Never replace an accepted but uncommitted page with the older text in HEAD.
                     previous = next((item[5:] for item in before if item.startswith("HEAD ")), None)
@@ -683,7 +711,8 @@ def set_aside(ws, asks, named=None, edited=()):
                     path.unlink()
                 else:
                     atomic(path, was)
-                _unstage(root, name, said, was)
+                if not own:  # else the last commit has it, and what they accepted is a change of that
+                    _unstage(root, name, said, was)
                 found.append(ref)
     return found
 

@@ -26,7 +26,7 @@ from .effects import ATIPSPEC_READ, ATIPSPEC_STATE, NATIVE, SCRATCH, SHELLS, Eff
 from .given import ROOM, fit
 from .quality import PROGRAM
 from .remote import Reader
-from .specs import SPEC, only
+from .specs import SPEC, in_force, only
 from .store import Busy, Told, bounded, bounded_command, connect, get, put, view_line, whole_request
 from . import chat, tracking, words, writes
 from .tracking import call_digest, downloaded, session_id, unpacking
@@ -804,9 +804,10 @@ def _action(ws, name, tool, args, cwd, session, ended=False, alone=lambda: False
         require(matches, "Missing patch paths")
         matches = [(op, path) for op, path in matches if not _in_tmp(ws, cwd, path.strip())]  # a note among them is no part of the work
         files = sorted({_scope(ws, cwd, path.strip()) for _, path in matches})
-        if not ended and any(is_page(ws, f) for f in files) and not only(ws, files):
-            raise Refused("Change the specification in a patch of its own, before the other files: a person agrees its criteria first." if any(map(SPEC.fullmatch, files)) else
-                          "Write what is decided in a patch of its own, before the other files: a person says whether it is.")
+        if not ended and not only(ws, files) and any(map(SPEC.fullmatch, files)):
+            raise Refused("Change the specification in a patch of its own, before the other files: a person agrees its criteria first.")
+        if not ended and not only(ws, files) and any(is_page(ws, f) and in_force(ws, f) for f in files):  # one that is new holds nothing back: it goes to its draft
+            raise Refused("Change what was decided in a patch of its own, before the other files: a person says first whether it is.")
         if _goes(ws, cwd, patch):
             action = "delete"
     elif tool in FILE_TOOLS:
@@ -927,7 +928,9 @@ def _forward(ws, name, event, payload):
         correlation = payload.get("tool_use_id")
         # The pages that it names in their own place, and not through a draft.
         text = command_of(args) if tool in SHELLS else str(args.get("file_path") or args.get("input") or args.get("command") or "")
-        options["pages"] = [f for word in set(PAGE_PATH.findall(text or "")) for f in _named_page(ws, cwd, word) if is_page(ws, f)]
+        # Their names are only looked for in a text where no tool says which files it writes: a name may have a space, or any other sign.
+        named = [path.strip() for _, path in patched(cwd, text)] if tool == "apply_patch" else [text] if tool in FILE_TOOLS and text else set(PAGE_PATH.findall(text or ""))
+        options["pages"] = [f for word in named for f in _named_page(ws, cwd, word) if is_page(ws, f) and not DRAFTED.search(_slashed(cwd / word))]
         options["client_prompt"] = person_sees_prompt(name, payload)
         options["asks_ours"] = event == "PreToolUse" and (tool == "AskUserQuestion" or tool.startswith("request_user_input")) and ours(args)
         if name == "codex" and event == "PreToolUse" and tool in SHELLS and isinstance(args.get("command") or args.get("cmd"), str):
@@ -1078,8 +1081,10 @@ NOT_STOPPED = ("AtipSpec: nothing waits for their decision now, so a yes to that
                "it again as it was, with nothing else in that call: it is stopped, and it says what to show them. If not, do not end with that question.")
 NOT_PROPOSED = ("AtipSpec: nothing is proposed to be decided, so a yes to that question would be kept nowhere. Write it first in .atipspec/drafts/decisions/NAME.md, with a "
                 "title that says what is decided: AtipSpec says what to show. If there is nothing to decide, do not end with that question.")
+NOT_TAKEN = ("AtipSpec: a yes to that question would be kept nowhere: what is proposed waits in {0}, and no open work of this chat answers for it. To go on with it: {1}. "
+             "Then AtipSpec says what to show.")
 CONTINUED = {"show": f"{NOT_SHOWN} {{0}}", "again": "AtipSpec: a yes to that would not count yet. {0}", "check": f"{NOT_CHECKED} {GO_ON}", "agree": f"{NOT_AGREED} {AGREE_NOW}", "accept": f"{NOT_ACCEPTED} {AGREE_NOW}", "unasked": NOT_ASKED, "stopped": NOT_STOPPED,
-             "undecided": NOT_PROPOSED, "undo": "AtipSpec: they do not want it. {0}"}
+             "undecided": NOT_PROPOSED, "left": NOT_TAKEN, "undo": "AtipSpec: they do not want it. {0}"}
 SAID = re.compile("|".join(
     re.escape(words.say(text, lang)).replace(r"\{0\}", {"show": r"(?s:.*)", "again": r"(?s:.*)", "undo": r"(?s:.*)", "unasked": r"atipspec finish[^\n]*"}.get(key, r"atipspec (?:task )?approve(?: [0-9a-f]+)?"))
     for lang in ("en", "es", "pt") for key, text in CONTINUED.items()))
@@ -1159,7 +1164,7 @@ def handle_hook(ws: Workspace, name: str, payload: dict):
         return {}
     if event == "Stop":
         if result.get("go_on"):  # once: the assistant checks what it did, and nobody has to ask for it
-            return {"decision": "block", "reason": words.say(CONTINUED[result["go_on"]], result.get("speaks"), result.get("ask_with"))}
+            return {"decision": "block", "reason": words.say(CONTINUED[result["go_on"]], result.get("speaks"), *(its if isinstance(its := result.get("ask_with"), list) else [its]))}
         message = notice or (reason if denied else "")
         return {"systemMessage": message} if message else {}
     if not text and not denied:

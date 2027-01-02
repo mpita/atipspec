@@ -219,11 +219,12 @@ def decides(how, text, lang):
 OUTSIDE = {"en": "Out of scope: {}", "es": "Queda fuera: {}", "pt": "Fica de fora: {}"}
 
 
-def told(lines, outside, lang):
+def told(lines, outside, lang, decided=()):
     """What a person has to read, as the assistant is given it: what a specification leaves out says so, or it reads as one more thing that will
-    be done. It is only how it is given: each assistant says it in its way, and their yes is to the same lines."""
+    be done, and what is ``decided`` says that it is. It is only how it is given: each assistant says it in its way, and their yes is to the same lines."""
     said = tuple(its.format("") for its in OUTSIDE.values())
-    return [OUTSIDE[lang if lang in LANGUAGES else "en"].format(line) if line in (outside or ()) and not line.startswith(said) else line for line in lines]
+    return [OUTSIDE[lang if lang in LANGUAGES else "en"].format(line) if line in (outside or ()) and not line.startswith(said) else
+            decides("new", line, lang) if line in (decided or ()) else line for line in lines]
 
 
 NO_TEST = {"en": "no test", "es": "sin prueba", "pt": "sem teste"}
@@ -286,12 +287,12 @@ HIDDEN = tuple((re.compile(pattern), there) for pattern, there in (
     (r"(?m)^[ \t>*+-]*(?:\d+[.)][ \t]+)?\[[^\]]+\]:.*(?:\n[ \t>]*[\"'(].*)?$", " "), (_TAG, " ")))
 
 
-def _seen(text):
+def _seen(text, *, marked=False):
     """What a person reads of a message: what is code is there as it is. A few words of code are part of their line, and a block
-    of it has its own lines."""
+    of it has its own lines. ``marked``: with what says where each block begins and ends."""
     out, at = [], 0
     for match in CODE.finditer(text):
-        out += [_plain(text[at:match.start()]), f"\n{match[2]}\n" if match[2] is not None else match[4]]
+        out += [_plain(text[at:match.start()]), f"\n{match[0 if marked else 2]}\n" if match[2] is not None else match[4]]
         at = match.end()
     return "".join([*out, _plain(text[at:])])
 
@@ -344,9 +345,16 @@ def ours(args):
 
 def lacks(message, must):
     """What a person had to be shown and is not in the message, as it is written."""
-    said = f" {_flat(_seen(str(message or '')))} "
-    # Its words, and not the end of another one. A `>` that begins it is part of what it says, as in a list, and not the mark of a quote.
-    return [text for text in must if f" {_flat(f'- {text}' if text.lstrip().startswith('>') else text)} " not in said]
+    def left(said, must):
+        # Its words, and not the end of another one. A `>` that begins it is part of what it says, as in a list, and not the mark of a quote.
+        return [text for text in must if f" {_flat(f'- {text}' if text.lstrip().startswith('>') else text)} " not in f" {said} "]
+
+    if not (lines := left(_flat(_seen(str(message or ""))), must)):
+        return []
+    from .decisions import each
+
+    # Said as a page says it: each thing by itself, below the title or the line that introduces them all.
+    return left(" ".join(map(_flat, each(re.sub(r"(?m)^[ \t]*>[ \t]?", "", _seen(str(message), marked=True))))), lines)
 
 
 LONGEST_MESSAGE = 20_000  # of its end

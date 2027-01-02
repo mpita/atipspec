@@ -308,7 +308,7 @@ def knowledge(graph: Graph, ws: Workspace, owner: str, path: Path, text: str, re
                 )
         return
     # Keep the guided gate authoritative. A Markdown status alone never authenticates approval.
-    meta, body = frontmatter.split(text)
+    meta, body = frontmatter.split(text.removeprefix("\ufeff") if path.parent.name == "decisions" else text)  # as decisions.read
     key = f"legacy:{repo}:{path.parent.name}:{path.stem}"
     state = {"proposed": "proposed", "draft": "proposed", "rejected": "discarded", "superseded": "superseded",
              "retired": "superseded"}.get(

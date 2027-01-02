@@ -242,7 +242,7 @@ def request(task, *, action, level, files, reason, via="cli", call=None, review=
         "question": asked,
         **({"command": command, "only": call} if command else {}),
         **{k: v for k in KEPT if (v := (risk or {}).get(k)) or v == {}},
-        **{k: risk[k] for k in ("must", "outside") if (risk or {}).get(k)},
+        **{k: risk[k] for k in ("must", "outside", "decided") if (risk or {}).get(k)},
         "via": via,
         "call": call,
         "requested": timestamp(),
@@ -254,7 +254,7 @@ def request(task, *, action, level, files, reason, via="cli", call=None, review=
 
 def must_tell(task):
     """The same as `must_show`, as the assistant is given it."""
-    return chat.told(must_show(task), task["approval"].get("outside"), task.get("chat") or task.get("speaks"))
+    return chat.told(must_show(task), task["approval"].get("outside"), task.get("chat") or task.get("speaks"), task["approval"].get("decided"))
 
 
 def must_show(task):
@@ -320,6 +320,12 @@ def let_run(db, ws, task, extra):
 def program(db, task, call):
     """The permission by which this call, that did not say what it writes, just ran."""
     return next((dict(row) for row in granted(db, task["id"]) if (body := json.loads(row["body"] or "{}")).get("only") == call and "unsaid" in (body.get("factors") or ())), None)
+
+
+def let(db, task, call):
+    """Whether a person let this very line run, in the window of the client or from their terminal, having read which one it is."""
+    return bool(task and call) and (any(asked and (asked.get("call"), asked.get("via")) == (call, "client-prompt") for asked in (task.get("approval"), *(task.get("_asked") or ())))
+                                    or any(json.loads(row["body"] or "{}").get("only") == call for row in granted(db, task["id"])))
 
 
 def deleting(db, task, files, after):
@@ -622,7 +628,7 @@ def revoke(db, task_id):
 def taken_back(db, task, words):
     """They no longer want what they had just approved: its decisions stay in the record, with what they said after them."""
     given = (task.get("approval") or {}).get("id")
-    db.execute("UPDATE approvals SET status='revoked', note=trim(coalesce(note,'') || ' ' || ?) WHERE task_id=? AND (id=? OR json_extract(body,'$.with')=?)",
+    db.execute("UPDATE approvals SET status='revoked', body=json_set(body,'$.given_up',json('true')), note=trim(coalesce(note,'') || ' ' || ?) WHERE task_id=? AND (id=? OR json_extract(body,'$.with')=?)",
                (f"→ «{clean_text(words, 80)}»", task["id"], given, given))
 
 

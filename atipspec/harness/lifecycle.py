@@ -822,8 +822,8 @@ def _which(db, ws, task, files, extra):
     """Whether the assistant has to say first of which work this change is: they asked for something with this one half done, and
     it touches nothing that this one has or names. Once for each thing that they ask."""
     names = {*files, *(extra.get("mentions") or () if extra.get("rewrites") and not files else ())}
-    if not task.get("_which") or not names or all(map(specs.is_decision, {**(task.get("specs") or {}), **(task.get("specified") or {})})):
-        return False  # it has no specification: what it only decides waits by itself
+    if not task.get("_which") or not names or not specs.holding(task) and all(map(specs.is_decision, {**(task.get("specs") or {}), **(task.get("specified") or {})})):
+        return False  # it has no specification, and what it decides for the first time waits by itself
     known = {*task["files"], *(ref for page in (task.get("specs") or {}) for ref in specs.named_in(db, page))}
     task.pop("_which")
     return not names & known and not any(specs.is_page(ws, ref) for ref in names)
@@ -899,22 +899,17 @@ def _has_the_rules(db, ws, task, files):
     return packet["mandatory_complete"] or bool(packet["shortened"])
 
 
-OUT_OF_FORCE = ("What was decided is in force until they say that it is not, so its file is not deleted. Propose it: the same text in {0}, with `status: retired` between "
-                "two lines `---` at its beginning. AtipSpec says what to show.")
-
-
-def _still_decided(db, ws, provider, session, refs):
-    """Why an action does not delete these files: one of them says what was decided, and here a person says in the chat that it is not any more."""
-    lang = in_chat(db, provider, session)
-    its = [ref.split(":", 2)[2] for ref in refs if lang and specs.is_page(ws, ref) and specs.is_decision(ref) and specs.in_force(ws, ref)]
-    return words.say(OUT_OF_FORCE, lang, ", ".join(map(drafts.draft_of, its))) if its else None
+def _takes_out(db, ws, provider, session, files, extra):
+    """Whether all that this deletes is pages of what is decided now, where a person says in the chat that it is not any more: it is no deletion to ask about,
+    but a change as any other that an action makes in them. Each one is there again when it ends, and its draft proposes to take it out: see drafts."""
+    gone = {*files, *(extra.get("deletes") or extra.get("goes") or ())}
+    return bool(gone) and {*files} <= {*(extra.get("goes") or files)} and bool(in_chat(db, provider, session)) and all(
+        specs.is_page(ws, ref) and specs.is_decision(ref) and specs.in_force(ws, ref) for ref in gone)
 
 
 def _act(db, ws, provider, session, task, stage, files, action, factors, extra):
     mutation = action != "inspect"
     waits = {}
-    if stage == "pre_action" and action == "delete" and (kept := _still_decided(db, ws, provider, session, [*files, *(extra.get("deletes") or ())])):
-        return _response(task, reason=kept)
     if stage == "pre_action" and action == "delete" and extra.get("goes") and not set(files) - set(extra["goes"]) and (keep := _keep_it(db, provider, session, extra["goes"])):
         return _response(task, reason=keep)
     if stage == "pre_action" and (action == "edit" or action == "inspect" and extra.get("says") and extra.get("tool") in SHELLS or action == "delete" and files) and "credentials" not in factors:
@@ -1428,11 +1423,12 @@ def _hint(db, ws, provider, session, goal, asked=None, room=given.ROOM - 500):
                          task={"goal": asked, "files": []}, most=HINTED, width=500, room=room)
     parts, state = [text] if text else [], {s["id"]: s["state"] for s in packet["sources"] if s["kind"] == "decision"}
     decisions = [key for key in fresh if key in state and not key.startswith("draft:")]
-    yes = given.yeses(db) if any(key.startswith("legacy:") for key in decisions) else ()
+    yes = given.yeses(db) if any(key.startswith("legacy:") for key in decisions) else {}
     agreed = [key for key in decisions if given.decided(ws, key, state[key], yes)]
     if written := [key for key in decisions if key not in agreed]:
         parts.insert(0, f"\nWritten in this project as decided, and no yes of a person to it is on record: {', '.join(written)}. If the request goes against "
-                        "one, tell the person before you do it.")
+                        "one, tell the person before you do it." + "".join(
+                            f" They accepted this text of {key} once, and then another one in its place: what they said last is not this." for key in written if given.left_behind(ws, key, yes)))
     if agreed:
         parts.insert(
             0,
@@ -1545,6 +1541,8 @@ def _turn_started(db, ws, provider, session, task, goal, extra):
                 tracking.transition(db, task, "implement")
                 tracking.persist(db, task)
         return _response(task)
+    if task and not extra.get("no") and deciding.ended(db, ws, task):
+        task = None  # the response to their yes never said that it ended
     if not task:
         return _response(None, NOT_ASKED if extra.get("yes") and extra["unasked"] else _hint(db, ws, provider, session, goal, extra.get("asked")))
     task["turns"] = task.get("turns", 0) + 1
@@ -1735,8 +1733,8 @@ def _decided(db, ws, task):
     # Sensitive code that they authorized before is not accepted again at its end: a review of its security is part of what checks it.
     review = "the review, the review of its security (--security)" if question.get("authorizes") else "the review"
     told = "They accepted it, and it is recorded with their words." + _saved(saved)
-    if deciding.ended(db, ws, task):
-        return f"{told} Nothing else is needed for it: say it in one sentence, and ask nothing."
+    if deciding.ended(db, ws, task, close=False):
+        return f"{told} Say it in one sentence. {deciding.REST}"
     then = ("Resume it to go on." if tracking.paused(task) else {
         "spec": f"a test that fails for each criterion, {report}the code, {review} and `atipspec finish`", "spec without": f"the code, a test that passes for each criterion, "
         f"{review} and `atipspec finish`", "without": "each criterion still needs a test that passes", "beside": "it goes by itself, and what is not finished waits as it is",
@@ -1828,14 +1826,24 @@ def _to_agree(db, task, ws=None, *, news=False):
             return (f"\nNobody accepted it yet, and nobody kept who looks at what no test proves ({', '.join(asked['unlooked'])}). Before you show it, keep "
                     'what they said, alone: atipspec looks assistant --with "WHAT", or atipspec looks person. If they did not say it, ask them. It says what to show.')
         if asked.get("must") and not asked.get("beside"):
-            told = digest(canonical([asked["must"], asked["outside"]] if asked.get("outside") else asked["must"]))
-            if task.get("_listed") != told:
-                task["_listed"] = told
+            lines = {digest(line.encode())[:12]: line for line in chat.told(asked["must"], asked.get("outside"), task["chat"], asked.get("decided"))}
+            known, later, turn = {*had} if isinstance(had := task.get("_listed"), list) else set(), asked.get("later"), tracking.answering_turn(db, task["provider"], task["session"])
+            # In one response, each page that is added to the proposal says what it adds, and not all of it again.
+            new, more = [line for key, line in lines.items() if key not in known], bool(known) and known < lines.keys() and task.get("_listed_in") == turn
+            said = ""
+            if known != {*lines}:
+                said = ("\nThis is proposed too. Show it together with what you were told to show before, in one response and word for word:" if more else
+                        "\nNobody accepted it yet: until they do it is a proposal." + no_code
+                        + (" Then show it in the chat and end the response." if free else " If it is complete, show it now in the chat and end the response.")
+                        + " Word for word, as a list and without IDs, tests or files:") + "".join(
+                            f"\n- {chat.visible(clean_text(line, 10**6))}" for line in (new if more else lines.values())) + (
+                            "\n" + "And what you decided alone. " * (not more) + f"The last line is exactly: {deciding.asks(task)}")
+            if later and task.get("_lacks") != (told := digest(later.encode())):
+                task["_lacks"], said = told, said + f"\nIt cannot be asked with the rest yet: {later}. It holds nothing back. Complete it, and it says what to show."
+            if said:
+                task["_listed"], task["_listed_in"] = [*lines], turn
                 tracking.persist(db, task)
-                return ("\nNobody accepted it yet: until they do it is a proposal." + no_code
-                        + (" Then show it in the chat and end the response." if free else " If it is complete, show it now in the chat and end the response.") + " Word for word, as a list and without IDs, tests or files:"
-                        + "".join(f"\n- {chat.visible(clean_text(line, 10**6))}" for line in chat.told(asked["must"], asked.get("outside"), task["chat"]))
-                        + f"\nAnd what you decided alone. The last line is exactly: {deciding.asks(task)}")
+                return said
         if lacks := asked.get("missing"):  # to show it now would ask them for a yes that says nothing
             told = digest(lacks.encode())
             if (news or free) and task.get("_lacks") == told:
@@ -2031,11 +2039,17 @@ def _asked_nothing(db, provider, session, message):
     return told.get(key, 0) < 2
 
 
+def _undecided(db, ws, provider, session):
+    """The same, of a question about what is decided: what is proposed is named, when there is something and nobody here asks about it."""
+    left = deciding.left(db, ws, provider, session)
+    return {"go_on": "left" if left else "undecided", "ask_with": left and [left[0], words.say(left[1], get(db, SPEAKS))]}
+
+
 def _nothing_waits(db, ws, task, message):
     """What the assistant is told of a question that nobody could answer. Of something that was stopped and nobody let, to finish the work
     would leave it undone: it says again what that is or, when it is another thing now, it tries that one and it is asked as it is."""
     if message.ends_asking("decision"):
-        return {"go_on": "undecided", "ask_with": None}
+        return _undecided(db, ws, task["provider"], task["session"])
     if last := _left_to_ask(db, ws, task, message):
         lang, what = task.get("chat"), chat.kind(last)
         return {"go_on": "again", "ask_with": words.say("If they still want it as it was, say this just before the question, whole. If they want another thing, try that one: it is asked as it is.", lang)
@@ -2056,6 +2070,7 @@ def _not_yet(task, message, lacks):
                               task["chat"], words.lacking(lacks, task["chat"]))}
 
 
+ANOTHER = ("If you ask about something else, write that first in .atipspec/drafts/decisions/NAME.md, with a title that says what is decided: nothing is proposed of it yet.")
 STOPPED = ("action", "risk")  # what is asked in the chat before it is done, and stopped until they say yes
 
 
@@ -2134,7 +2149,7 @@ def _told(db, ws, task, message):
         approvals.ask_spec(task, now, "chat")
     about = approvals.shows(task["approval"])
     if not message or not message.ends_asking(what):
-        if again and what:  # they had it in front of them, and a response that nobody asked for came after
+        if again and what and what != "decision":  # they had it in front of them, and a response that nobody asked for came after
             return {"asked": False, "fix": _send_back(task, ["again", about]), "unshown": _ours(message),
                     "text": words.say("They have not answered yet what you showed them. End again with exactly: {0}", task["chat"], chat.asks(what, task["chat"]))}
         if _ours(message):  # another question of these: their yes would answer none
@@ -2143,13 +2158,15 @@ def _told(db, ws, task, message):
     if what in chat.PAGES and (left := _left(db, task, now)):
         return {"asked": False, "fix": _send_back(task, ["left", about]), "unshown": True, "text": words.lacking(words.say(left[0], task["chat"], *left[1:]), task["chat"])}
     # A page that they read whole is not shown again while it is the same. What a yes lets be done or written is: an action, or
-    # sensitive code, is in the response that they answer, whatever was shown before.
-    again_ = what in ("action", "risk") or bool(task["approval"].get("authorizes"))
+    # sensitive code, is in the response that they answer, whatever was shown before. So is what is decided: it may wait for days, while they
+    # talk of other things that could be decided too.
+    again_ = what in ("action", "risk", "decision") or bool(task["approval"].get("authorizes"))
     if left := [] if not again_ and task.get("_proposed") == approvals.proposal(task) else message.lacks(approvals.must_show(task)):
         # All that they have to read, and not only what was left: who is told one line shows that one alone, and they go together.
         return {"asked": False, "fix": _send_back(task, ["show", about], len(left)), "unshown": True,
                 "text": words.say("They were not shown all of this, so a yes would not count. Show these lines together, in one response and word for word:", task["chat"])
-                + "".join(f"\n- {chat.visible(clean_text(line, 10**6))}" for line in approvals.must_tell(task)) + "\n" + words.say("End with exactly: {0}", task["chat"], chat.asks(what, task["chat"]))}
+                + "".join(f"\n- {chat.visible(clean_text(line, 10**6))}" for line in approvals.must_tell(task)) + "\n" + words.say("End with exactly: {0}", task["chat"], chat.asks(what, task["chat"]))
+                + (" " + words.say(ANOTHER, task["chat"])) * (what == "decision" and len(left) == len(approvals.must_show(task)))}
     approvals.told_in_chat(db, ws, task)
     task.pop("_sent_back", None)
     emit(db, "approval.requested", action=task["approval"]["action"], level=task["approval"]["level"], files=task["approval"]["files"][:16], via="chat")
@@ -2165,11 +2182,12 @@ def _asked_apart(db, ws, provider, session, task, message):
         asked = specs.question(db, ws, other, specs.follow(db, ws, other, started(ws, other, db), tracking.footprint(db)))
         return bool(asked.get("must")) and not message.lacks(asked["must"])
 
-    if not found or not task or task["status"] in tracking.TERMINAL:
-        return next((other for other in found if len(found) > 1 and shows(other)), found[0]) if found else task
-    if task.get("execution") and not tracking.paused(task):
+    shown = next(filter(shows, found), None)
+    if not found or not task or task["status"] in tracking.TERMINAL or tracking.paused(task):
+        return shown or next(iter(found), task)  # what they were not shown, they do not answer: see _told
+    if task.get("execution"):
         with tracking.scope(task):
-            deciding.gathered(db, ws, task, started(ws, task, db), tracking.footprint(db))
+            deciding.gathered(db, ws, task, started(ws, task, db), tracking.footprint(db), shown)
             tracking.persist(db, task)
     return task
 
@@ -2192,11 +2210,14 @@ def _turn_completed(db, ws, provider, session, task, *, again=False, asking=Fals
         tracking.unpacking(db, provider, session, request)  # it never said that it ended: a download that failed, if nothing is there
         there = {os.path.basename(p) for p in places if os.path.lexists(p)}
         tracking.downloaded(db, provider, session, failed={os.path.basename(p) for p in places} - {"", *there})
+    if task and deciding.ended(db, ws, task):
+        task = None
     if message and message.ends_asking("decision") and not (task and specs.pending(task)):
         task = _asked_apart(db, ws, provider, session, task, message)
     if not task:
         if _asked_nothing(db, provider, session, message):
-            return {**_response(None), "speaks": get(db, SPEAKS), "go_on": "undecided" if message.ends_asking("decision") else "unasked", "ask_with": "atipspec finish"}
+            return {**_response(None), "speaks": get(db, SPEAKS), **(
+                _undecided(db, ws, provider, session) if message.ends_asking("decision") else {"go_on": "unasked", "ask_with": "atipspec finish"})}
         return _response(None)
     notice, go_on = "", None
     if in_terminal := (approvals.pending(task) or {}).get("terminal"):  # it was sent there: the end of the response answers nothing
@@ -2292,6 +2313,8 @@ def _spelled(db, task):
 
 def _interrupted(db, ws, provider, session, task, *, end=False, end_reason=None):
     tracking.close_turn(db, provider, session, "interrupted", task)
+    if end and task and deciding.ended(db, ws, task):
+        task = None
     result = _response(task)
     if task and task["status"] not in tracking.TERMINAL:
         with tracking.scope(task):
@@ -2394,8 +2417,9 @@ def _approving(db, ws, provider, session, stage, extra):
                     return _response(task, f"Nothing was approved in task {task['id']}: {failed}.")
                 approvals.go_on(db, task, "approved")
                 saved = specs.save(ws, task)
-                if deciding.ended(db, ws, task):
-                    return _response(task, f"The person approved task {task['id'][:12]} in the client's prompt.{_saved(saved)} Nothing else is needed for it.")
+                if deciding.ended(db, ws, task, close=False):
+                    tracking.persist(db, task)
+                    return _response(task, f"The person approved task {task['id'][:12]} in the client's prompt.{_saved(saved)} {deciding.REST}")
                 then = f"{_saved(saved)[1:]} " * bool(saved) + ("Resume it to go on." if tracking.paused(task) else
                     f"To close it: {tracking.finish_command(task).replace(task['execution'], task['id'][:12])}" if "accepts" in task["approval"] else "Go on.")
                 if task["approval"].get("spec") and task.get("tdd", True) and (kept := specs.with_its_test(specs.follow(
@@ -2788,7 +2812,11 @@ def _handle(db, ws, name, session, stage, goal, files, action, factors, key, rea
             # What changed while an action ran that does not say what it writes is of that action. Else, only what it names. The
             # tests write no specification, and they are long: what changes meanwhile is of the person.
             aside = drafts.set_aside(ws, specs.asks_more, None if stage == "post_action" and action != "inspect" and extra.get("writes") and not files else (
-                extra.get("pages") or ()) if stage == "post_action" else drafts.ended(ws), files if stage == "post_action" and extra.get("tool") not in SHELLS else ())
+                extra.get("pages") or ()) if stage == "post_action" else drafts.ended(ws), files if stage == "post_action" and extra.get("tool") not in SHELLS else (),
+                lambda ref, text: given.agreed(db, ref, text) and not (  # a line that names it, and that they let run, is their answer
+                    ref in (extra.get("pages") or ()) and approvals.let(db, tracking.session_task(db, name, session), extra.get("request"))))
+    if stage in ("pre_action", "post_action") and action == "delete" and _takes_out(db, ws, name, session, files, extra):
+        action, factors, extra = "edit", [], {**extra, "goes": [], "deletes": []}
     with transaction(db, write=True):
         current = tracking.session_task(db, name, session)
         if ready and needed(current):

@@ -263,6 +263,8 @@ def context(
         body = row["body"].strip()
         if row["kind"] in ("contract", "policy") and row["payload"] != "null":
             body = json.dumps(json.loads(row["payload"]), sort_keys=True, ensure_ascii=False)
+        if key.startswith("legacy:") and (said := given.unresolved(ws, row)) is not None:
+            body = said
         offer(key, section, state, row, row["owner"], body)
     shorten()
     mandatory = knowledge_available and not mandatory_ids.intersection(unavailable) and required_tokens <= limit

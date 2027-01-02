@@ -11,6 +11,10 @@ from .clients import CLIENTS
 from .records import started
 
 
+# What is said after a yes to what is decided, when nothing else of that work is left: whoever gives it may have asked for more.
+REST = "If something is left of what they asked, go on now with it and ask nothing else. Nothing else is needed for it."
+
+
 def only_decides(task):
     """Whether all that there is of a work is something that it proposes to decide, and that holds nothing back: what they ask next goes on
     beside it, and nobody has to say what becomes of it."""
@@ -56,7 +60,7 @@ def goes_on(db, ws, task, refs):
             _takes(db, ws, here, sorted(refs), start, current)
             tracking.persist(db, here)
             return here, specs.question(db, ws, here, specs.follow(db, ws, here, start, current))
-    known = {its: task.get(its) for its in ("_shown", "_proposed", "_listed")}  # what they were shown already is not insisted on
+    known = {its: task.get(its) for its in ("_shown", "_proposed", "_listed", "_listed_in")}  # what they were shown already is not insisted on
     client = task["provider"] if task["provider"] in CLIENTS else None
     packet = begin(db, ws, goal=task["goal"], files=sorted(refs), client=client, session=task["session"], automatic=True, factors=[], depth=1)
     other = tracking.required_task(db, packet["task_id"])
@@ -74,14 +78,15 @@ def waiting(db, provider, session, but=None):
     """The works of a session that only wait for a person to say whether something is decided, the latest first. One that was put off on
     purpose waits for whoever resumes it."""
     return [other for other in tracking.stored(db, "provider=? AND session=? AND status NOT IN ('completed','cancelled')", provider, session)
-            if other["id"] != but and other.get("execution") and only_decides(other) and not tracking.paused(other) and not other.get("rejected")]
+            if other["id"] != but and other.get("execution") and not other.get("beside") and specs.pending(other) and (specs.only_pages(other) or not other.get("changed"))
+            and specs.asks_for(other) == "decision" and not tracking.paused(other) and not other.get("rejected")]
 
 
-def gathered(db, ws, task, start, current):
+def gathered(db, ws, task, start, current, shown=None):
     """What this session proposed to decide in another work, and nobody answered, is of this one from now on: it is asked with what this one
-    proposes. Returns whether there was something."""
+    proposes. What holds the code back stays where it is, unless it is the one that they are ``shown``. Returns whether there was something."""
     taken = []
-    for other in waiting(db, task["provider"], task["session"], but=task["id"]):
+    for other in [other for other in waiting(db, task["provider"], task["session"], but=task["id"]) if not specs.holding(other) or other["id"] == (shown or {}).get("id")]:
         refs = [ref for ref in specs.pending(other) if ref in other["files"]]
         without(db, other, refs)
         other["approval"] = None
@@ -91,14 +96,31 @@ def gathered(db, ws, task, start, current):
     return bool(taken)
 
 
-def ended(db, ws, task):
-    """A work that only proposed what is decided ends with their yes: each page is in its place, and nothing else of it is to be checked.
-    Returns whether it ended. What changed meanwhile, and nobody answered for, is left for whoever goes on from it."""
+def left(db, ws, provider, session):
+    """What is proposed to be decided, and no open work of this session asks about: [the draft, how to go on with it], or None."""
+    from .given import waiting as drafted
+
+    works = tracking.open_tasks(db, limit=None)
+    for ref, draft in sorted(drafted(ws).items()):
+        if not drafts.is_decision(ref) or draft == ref.split(":", 2)[2]:
+            continue
+        its = next((work for work in works if ref in specs.pending(work)), None)
+        if its is None:
+            return [draft, "write it again with your editor, also as it is"]
+        if tracking.paused(its) and (its["provider"], its["session"]) == (provider, session):
+            return [draft, f"atipspec resume {its['id'][:12]}"]
+    return None
+
+
+def ended(db, ws, task, *, close=True):
+    """A work that only proposed what is decided ends with their yes: each page is in its place, and nothing else of it is to be checked. It is
+    closed when the response to that yes ends: until then it is the work of what is left of what they asked, and the one that they may not want any more.
+    Returns whether it is over. What changed meanwhile, and nobody answered for, is left for whoever goes on from it."""
     from .coordinator import left_outside
     from .index import refresh
     from .quality import entry
 
-    if task["status"] in tracking.TERMINAL or tracking.paused(task) or not task.get("execution") or specs.pending(task):
+    if task["status"] in tracking.TERMINAL or tracking.paused(task) or not task.get("execution") or specs.pending(task) or not any(map(drafts.is_decision, task.get("specified") or ())):
         return False
     refresh(db, ws)
     start, current = started(ws, task, db), tracking.footprint(db)
@@ -106,6 +128,8 @@ def ended(db, ws, task):
     accepted = task.get("specified") or {}
     if not changed or any(not specs.is_page(ws, ref) or not drafts.is_decision(ref) or ref not in accepted for ref in changed) or approvals.pending(task):
         return False
+    if not close:
+        return True
     own, who = sorted(changed), (task.get("approval") or {}).get("by") or "a person"
     task.update(
         changed=own, reason=None, _unresolved=left_outside(db, task, start["before"], current, ws), _observed={ref: current.get(ref) for ref in own},

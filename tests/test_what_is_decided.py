@@ -71,6 +71,12 @@ class Decisions(Chat):
         self.assertEqual(self.ends(shown(lines), at), "")
         return told
 
+    def answers(self, words="sí", at=None):
+        """They answer, and the response to that ends: with a yes, what was only to be decided is over."""
+        said = self.says(words, at)
+        self.assertEqual(self.ends("Anotado.", at), "")
+        return said
+
     def status(self, at=None):
         return [task["status"] for task in self.tasks((at or self.at)[0])]
 
@@ -90,11 +96,12 @@ class Alone(Decisions):
         self.assertIsNone(self.there(PRICES))
         self.assertEqual(self.ends(shown(SAID)), "")
         said = self.says("sí")
-        self.assertIn(f"They accepted it, and it is recorded with their words. What is decided is saved: {PRICES}. Nothing else is needed for it", said)
+        self.assertIn(f"They accepted it, and it is recorded with their words. What is decided is saved: {PRICES}. Say it in one sentence.", said)
+        self.assertIn("Nothing else is needed for it", said)
         self.assertEqual((self.there(PRICES), self.there(DRAFT_P)), (VAT, None))
-        self.assertEqual(self.status(), ["completed"])
         self.assertEqual(self.decided(), [("approved", approvals.BY_WORD if at is CLAUDE else approvals.UNSIGNED, "«sí»")])
         self.assertEqual(self.ends("Anotado: los precios, sin IVA."), "")
+        self.assertEqual(self.status(), ["completed"])
         self.no_window()
         self.assertEqual(self.denials, [])
         (task,) = self.tasks(at[0])
@@ -202,6 +209,7 @@ class Alone(Decisions):
             self.assertEqual(code, 0, text)
             code, text = self.cli_as(["approve"], person=True)
         self.assertEqual(code, 0, text)
+        self.ends("Anotado.")
         self.assertEqual((self.there(PRICES), self.status()), (VAT, ["completed"]))
         self.assertEqual(len(self.decided()), 1)
 
@@ -283,7 +291,7 @@ class WithAFeature(Decisions):
         self.says(SPANISH)
         self.writes(DRAFT_Q, MONGO)
         self.assertIsNone(self.draft(BEFORE + NEW))
-        self.assertIn("La cola vive en MongoDB", self.after)
+        self.assertIn("Show it together with what you were told to show before", self.after)
         self.assertIn(self.LINES[2], self.ends(PROPOSAL))  # without the decision, a yes would be to something that they did not read
         self.assertEqual(self.ends(self.proposal()), "")
         self.says("sí")
@@ -352,7 +360,7 @@ class WithASmallChange(Decisions):
             self.assertIn(line, text)
         self.assertEqual(sorted(self.status()), ["completed", "in_progress"])
         self.assertEqual(self.ends(shown(SAID, before="El título está en mayúscula.")), "")
-        self.assertIn("Nothing else is needed for it", self.says("vale"))
+        self.assertIn("Nothing else is needed for it", self.answers("vale"))
         self.assertEqual((self.there(PRICES), self.status()), (VAT, ["completed", "completed"]))
         self.assertEqual(len(self.decided()), 1)
         self.no_window()
@@ -369,7 +377,7 @@ class WithASmallChange(Decisions):
         self.assertIn("lo que ha cambiado aún no está comprobado", self.ends(shown(SAID)).lower())
         self.assertEqual(self.agent("finish", session=at[0], name=at[1])[0], 0)
         self.assertEqual(self.ends(shown(SAID), again=True), "")
-        self.says("sí")
+        self.answers("sí")
         self.assertEqual((self.there(PRICES), set(self.status())), (VAT, {"completed"}))
 
     @in_both
@@ -423,7 +431,7 @@ class WithASmallChange(Decisions):
         # It still waits, and when they come back to it their yes is taken.
         self.says("¿Y lo del IVA?")
         self.assertEqual(self.ends(shown(SAID)), "")
-        self.says("sí")
+        self.answers("sí")
         self.assertEqual((self.there(PRICES), set(self.status())), (VAT, {"completed"}))
 
 
@@ -436,7 +444,7 @@ class TwoThatWait(Decisions):
         self.assertEqual(self.agent("finish", session=at[0], name=at[1])[0], 0)
         self.assertEqual(self.ends("Está en mayúscula."), "")
         self.proposes(MONGO, DRAFT_Q, [*WithAFeature.LINES, *SAID], asked="Y la cola, en MongoDB")  # both, as nobody answered the first one
-        self.says("sí")
+        self.answers("sí")
         self.assertEqual((self.there(PRICES), self.there(QUEUE), len(self.decided())), (VAT, MONGO, 1))
         self.assertEqual({*self.status()}, {"completed", "cancelled"})
 
@@ -455,7 +463,7 @@ class AnotherAssistantGoesOn(Decisions):
                 self.assertIn(f"Decisions: {PRICES} (proposed, and nobody accepted it yet)", text)
                 self.assertEqual(self.agent("finish", session=other[0], name=other[1])[0], 0)
                 self.assertEqual(self.ends(shown(SAID), other), "")
-                self.says("sí", other)
+                self.answers("sí", other)
                 self.assertEqual((self.there(PRICES), {*self.status(other)}), (VAT, {"completed"}))
 
 
@@ -475,7 +483,7 @@ class WhatIsInForce(Decisions):
         self.assertEqual((self.there(PRICES), self.read("queue_app.py")), (VAT, FIRST))
         self.assertIn(self.WAS[0], self.ends(shown(self.NOW)))
         self.assertEqual(self.ends(shown([*self.NOW, *self.WAS])), "")
-        self.says("sí")
+        self.answers("sí")
         self.assertEqual((self.there(PRICES), self.status()), (GROSS, ["completed"]))
         self.assertIsNone(self.edit("queue_app.py", LAST, *self.at))
 
@@ -496,7 +504,7 @@ class WhatIsInForce(Decisions):
         other = self.says("Calcula los precios del pedido", ("other", "claude"))
         self.assertIn("cada país tiene el suyo", other.partition("Proposed in")[0])
         self.assertIn("It proposes that this is no longer decided", other.partition("Proposed in")[2])
-        self.says("sí")
+        self.answers("sí")
         self.assertEqual((self.there(PRICES), self.status()), (out, ["completed"]))
         self.assertNotIn("cada país", self.says("Calcula los precios del pedido", ("another", "claude")))
 
@@ -511,7 +519,7 @@ class WhatIsInForce(Decisions):
         lines = [*self.NOW, "Deja de estar decidido: Los precios se guardan sin IVA", self.WAS[1]]
         self.assertIn(lines[2], self.ends(shown(self.NOW)))
         self.assertEqual(self.ends(shown(lines)), "")
-        self.says("sí")
+        self.answers("sí")
         self.assertEqual((self.there(f"{DECIDED}/gross.md"), self.there(PRICES), self.status()), (GROSS, f"---\nstatus: superseded\n---\n{VAT}", ["completed"]))
         self.assertEqual(len(self.decided()), 1)
         told = self.says("Calcula los precios del pedido", ("another", "claude"))
@@ -541,22 +549,6 @@ class WhatIsInForce(Decisions):
                 self.write(other, text)
             self.do("python3 tools/tidy.py", act, at=at)
             self.assertEqual((self.there(other), self.there(draft)), now)
-
-    @in_both
-    def test_to_delete_its_file_is_to_propose_that_it_is_out(self, at):
-        """A file that goes takes what it said with it, and the client would ask for it in its own way."""
-        self.decided_before()
-        self.says("Borra lo del IVA, que ya no vale")
-        lines = [lambda: self.do(f"rm {PRICES}", at=at), lambda: self.do(f"git rm -q {PRICES}", at=at)]
-        if at is CODEX:
-            lines.append(lambda: self.tool("apply_patch", {"command": f"*** Begin Patch\n*** Delete File: {PRICES}\n*** End Patch"}, *at)[0])
-        for line in lines:
-            self.assertIn(f"Propónlo: el mismo texto en {DRAFT_P}, con `status: retired`", line())
-        self.assertEqual(self.there(PRICES), VAT)
-        self.proposes(f"---\nstatus: retired\n---\n{VAT}", lines=["Deja de estar decidido: Los precios se guardan sin IVA", self.WAS[1]], asked="sí, bórralo")
-        self.says("sí")
-        self.assertEqual(self.status()[0], "completed")
-        self.assertNotIn("Propónlo", self.do(f"rm {PRICES}", at=at) or "")  # it says nothing that is in force now: it is a file as any other
 
     def test_where_the_client_asks_them_it_asks_about_that_file(self):
         self.begin()
@@ -645,7 +637,7 @@ class WrittenInItsPlace(Decisions):
                     self.assertEqual((self.there(PRICES), self.there(DRAFT_P)), (before, VAT))
                     self.assertIn(f"What is decided is what they last accepted, so what you wrote there is a draft now: {DRAFT_P}", told)
                     self.assertEqual(self.ends(shown([*SAID, *(["Hasta ahora estaba decidido: Los precios se guardan con IVA", "Deja de decir: Por qué: es lo que se cobra."] if before else [])])), "")
-                    self.says("sí")
+                    self.answers("sí")
                     self.assertEqual((self.there(PRICES), self.status()), (VAT, ["completed"]))
                     self.no_window()
 
@@ -658,13 +650,6 @@ class WrittenInItsPlace(Decisions):
         self.assertIsNone(self.do("git add -A", lambda: self.git("add", "-A"), at=at))
         self.assertIsNone(self.do("git commit -qm x", lambda: self.git("commit", "-qm", "x"), at=at))
         self.assertNotIn("prices", self.git("ls-files"))
-
-    def test_in_codex_it_goes_in_a_patch_of_its_own(self):
-        self.begin(CODEX)
-        self.says(LEFT)
-        for name in (DRAFT_P, PRICES):
-            patch = f"*** Begin Patch\n*** Add File: {name}\n+x\n*** Update File: queue_app.py\n*** End Patch"
-            self.assertIn("en un parche aparte", self.tool("apply_patch", {"command": patch}, *CODEX)[0])
 
     @in_both
     def test_one_file_for_each_one(self, at):
