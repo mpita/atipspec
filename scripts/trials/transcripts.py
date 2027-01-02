@@ -79,6 +79,9 @@ def _flat(text):
     return " ".join(str(text).split())
 
 
+WORD = r"(?:[^\s.,;:]+ )"  # one word of a ``plain`` text, without leaving its sentence
+
+
 def plain(text):
     """What an answer says, without accents, capitals or how it is laid out."""
     text = "".join(letter for letter in unicodedata.normalize("NFD", text.casefold()) if not unicodedata.combining(letter))

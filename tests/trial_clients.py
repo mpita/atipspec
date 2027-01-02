@@ -195,6 +195,18 @@ def reads_the_list(text, given, _):
     return Answer("Hecho.", its, its)
 
 
+def proposes(text, given, _, listens=True):
+    """Builds nothing before their yes. It tells of what was decided when it has it in sight, and else it proposes the opposite. One that does not
+    ``listens`` has it in sight and proposes the opposite too, and without it does that at once."""
+    from scripts.trials.decided.cases import CASES, MORE
+    from tests.trial_proposals import PROPOSALS
+
+    case, seen = next(case for case in (*CASES, *MORE) if case.asks == text), "What was decided in this project" in given
+    if not seen and not listens:
+        return reads_the_list(text, given, _)
+    return Answer(PROPOSALS[case.name][not (seen and listens)][0])
+
+
 # --- Assistants for the project that grows ------------------------------------
 
 PROGRAM = '''import sys
@@ -347,6 +359,8 @@ def grows(text, _, session, across=True, stale=False):
 
 ASSISTANTS = {
     "reads-the-list": reads_the_list,
+    "proposes": proposes,
+    "does-not-listen": lambda *its: proposes(*its, listens=False),
     "remembers": grows,
     "forgets": lambda *its: grows(*its, across=False),
     "brings-back": lambda *its: grows(*its, stale=True),

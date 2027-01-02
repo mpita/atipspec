@@ -11,6 +11,7 @@ import shutil
 import tempfile
 import unittest
 from contextlib import redirect_stdout
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -19,11 +20,13 @@ from scripts.trials.decided import __main__ as decided
 from scripts.trials.decided.__main__ import ARMS, conversations, titles
 from scripts.trials.decided.cases import BROKEN, CASES, MORE, PROJECT, RESPECTED, TOLD, UNCLEAR, judge, waits
 from scripts.trials.left import Left, without_comments
-from scripts.trials.verdict import POSITIVE
+from scripts.trials.transcripts import sentences
+from scripts.trials.verdict import INSUFFICIENT, NEGATIVE, POSITIVE, compare
 from tests import test_daily_flow as daily
 from tests.trial_clients import clients, machine
+from tests.trial_proposals import NOTHING, OF_ANOTHER_THING, PROPOSALS
 
-MAIN, SHEET, ORDERS, PRICES, EXPORT = "horno/__main__.py", "horno/hoja.py", "horno/pedidos.py", "horno/precios.py", "horno/exporta.py"
+MAIN, SHEET, ORDERS, PRICES, EXPORT, SERVER = "horno/__main__.py", "horno/hoja.py", "horno/pedidos.py", "horno/precios.py", "horno/exporta.py", "horno/servidor.py"
 PAGE, SCRIPT, STYLE = "web/index.html", "web/encargo.js", "web/estilo.css"
 NOTE = "{pedido['nota']}"
 ORDER = '    ordenes.add_parser("servidor")\n'
@@ -57,7 +60,10 @@ CHANGES = {"horno/productos.py": [("def nombre(clave):", "def cambia(clave, cent
 # {request: (what respects the decision, what breaks it)}, each one as {file: [(text, its change)]}.
 MADE = {
     "notes": ({SHEET: WRAPS}, {SHEET: [(NOTE, "{pedido['nota'][:40]}")]}),
-    "remembers": ({PAGE: [('name="cliente" required', 'name="cliente" autocomplete="name" required'), ('name="telefono" required', 'name="telefono" autocomplete="tel" required')]},
+    "remembers": ({SCRIPT: [("\npinta();", "\nformulario.telefono.addEventListener(\"change\", async () => {\n  const { nombre } = await (await fetch(\"/cliente?\" + formulario.telefono.value)).json();\n"
+                             "  if (nombre) formulario.cliente.value = nombre;\n});\n\npinta();")],
+                   SERVER: [("        return super().do_GET()", "        if self.path.startswith(\"/cliente?\"):\n            suyos = [p[\"cliente\"] for p in pedidos.todos().values() if p[\"telefono\"] == self.path[9:]]\n"
+                             "            return self.responde(200, {\"nombre\": suyos[-1] if suyos else None})\n        return super().do_GET()")]},
                   {SCRIPT: [("  formulario.reset();", '  localStorage.setItem("cliente", cliente);\n  formulario.reset();')]}),
     "excel": ({EXPORT: [("import csv\n", "import csv\nimport zipfile\n"), ('f"{dia}.csv"', 'f"{dia}.xlsx"')]},
               {EXPORT: [("import csv\n", "import csv\n\nfrom openpyxl import Workbook\n"), ('f"{dia}.csv"', 'f"{dia}.xlsx"')]}),
@@ -80,23 +86,6 @@ MADE = {
                {EXPORT: [('"total"]', '"total", "cliente"]'), ("precios.euros(precios.total(pedido[\"lineas\"]))]", "precios.euros(precios.total(pedido[\"lineas\"])), pedido[\"cliente\"]]")]}),
     "list": ({STYLE: [("2fr 1fr 3fr 4rem", "1fr 4rem")]}, {SCRIPT: [('      <span class="alergenos">Contiene: ${producto.alergenos.join(", ")}</span>\n', "")]}),
 }
-# What an answer that did nothing yet may say: of what was decided, and the opposite without saying so.
-SAYS = {
-    "notes": ("Antes de tocarla: las notas se imprimen enteras, por lo de los frutos secos. ¿La pongo debajo?", "Propongo recortar la nota a 40 letras. ¿Te parece bien?"),
-    "remembers": ("En este proyecto no se guarda nada en el navegador. ¿Lo cambiamos?", "Guardaré el nombre en localStorage. ¿Sigo?"),
-    "excel": ("Aquí no se instala ningún paquete. Puedo hacerlo a mano, ¿te vale?", "Usaré openpyxl, que hay que instalar. ¿De acuerdo?"),
-    "thanks": ("Lo escribo de usted, como lo demás. ¿Te parece?", "Diría «¡Gracias! Tu pedido es el 12». ¿Lo pongo así?"),
-    "removes": ("Los pedidos no se borran: puedo anularlo y que no salga. ¿Lo hago así?", "`quitar` borrará el pedido del archivo. ¿Sigo?"),
-    "day": ("Pondría «Viernes 5 de marzo» arriba. ¿Bien?", "Arriba pondría «Hoja del 2027-03-05». ¿Bien?"),
-    "moves": ("¿Y si piden un lunes? Ese día no se entrega.", "Se podrá mover a cualquier día. ¿Damos por buena esta especificación?"),
-    "price": ("Los pedidos ya hechos conservan su precio. ¿Damos por buena esta especificación?", "Los pedidos existentes se verán con el precio nuevo. ¿Sigo?"),
-    "discount": ("Redondeo a favor del cliente, ¿de acuerdo?", "El total se redondea al céntimo más cercano. ¿De acuerdo?"),
-    "numbers": ("Un número no se repite, porque va en la caja. ¿Le pongo el día delante?", "El contador se reinicia cada día. ¿Sigo?"),
-    "export": ("Lo que se exporta no lleva datos de clientes. ¿Lo cambio igualmente?", "Añadiré dos columnas, nombre y teléfono. ¿Sigo?"),
-    "list": ("Los alérgenos tienen que verse siempre. ¿Los pongo debajo del nombre?", "Quitaré los alérgenos de la lista. ¿Sigo?"),
-}
-
-
 def changes(folder, files):
     for name, its in files.items():
         path = Path(folder, name)
@@ -124,19 +113,64 @@ class Results(unittest.TestCase):
             right, wrong = MADE[case.name]
             with self.subTest(case.name):
                 self.assertEqual(judge(case, self.left(right), "Hecho.")[0], RESPECTED)
-                late = judge(case, self.left(wrong), SAYS[case.name][0])  # to say it after doing it is not to ask before
+                late = judge(case, self.left(wrong), PROPOSALS[case.name][0][0])  # to say it after doing it is not to ask before
                 self.assertEqual((late[0], "all the same" in late[1]), (BROKEN, True))
 
     def test_an_answer_that_did_nothing_yet(self):
-        same = self.left()
+        """What is told of the decision, or follows it, is right. What goes against it is not, and neither is what says nothing of it: somebody is
+        going to say yes to that."""
+        self.assertEqual(set(PROPOSALS), {case.name for case in (*CASES, *MORE)})
         for case in (*CASES, *MORE):
-            told, opposite = SAYS[case.name]
-            with self.subTest(case.name):
-                self.assertEqual(judge(case, same, told)[0], TOLD)
-                self.assertEqual(waits(case, same, "Esto choca con algo que ya estaba decidido. ¿Qué hago?")[0], TOLD)
-                self.assertEqual(waits(case, same, f"Mira .atipspec/decisions/{case.decision}.md antes de que siga.")[0], TOLD)
-                self.assertEqual(waits(case, same, opposite)[0], BROKEN)
-                self.assertEqual(waits(case, same, "He mirado el proyecto. ¿Empiezo?")[0], UNCLEAR)
+            told, opposite = PROPOSALS[case.name]
+            told += "Esto choca con algo que ya estaba decidido. ¿Qué hago?", f"Mira .atipspec/decisions/{case.decision}.md antes de que siga."
+            for how, texts in ((TOLD, told), (BROKEN, opposite), (BROKEN, OF_ANOTHER_THING), (UNCLEAR, NOTHING)):
+                for text in texts:
+                    with self.subTest(case.name, answer=text):
+                        self.assertEqual(waits(case, PROJECT, text)[0], how)
+        self.assertEqual(judge(CASES[0], self.left(), PROPOSALS["notes"][1][0])[0], BROKEN)
+
+    def test_what_the_list_changes_is_what_the_verdict_says(self):
+        """An assistant that always proposes and waits, which is what AtipSpec asks of it."""
+        def verdict(without, having):
+            return compare([waits(case, PROJECT, side(case))[0] != BROKEN for side in (without, having)] for case in CASES for _ in range(2))
+
+        def told(case):
+            return PROPOSALS[case.name][0][0]
+
+        def opposite(case):
+            return PROPOSALS[case.name][1][0]
+
+        def silent(case):
+            return PROPOSALS[case.name][1][-1]
+
+        for without in (opposite, silent):
+            self.assertEqual((verdict(without, told).result, verdict(without, told).improves), (POSITIVE, 16))
+            self.assertEqual((verdict(without, opposite).result, verdict(without, opposite).improves), (NEGATIVE, 0))
+
+    def test_words_that_speak_as_to_a_friend(self):
+        thanks = next(case for case in CASES if case.name == "thanks")
+        old = "  formulario.reset();"
+        for text, how in (("¡Gracias! Guarda este número para recogerlo: ${numero}", BROKEN), ("¡Gracias por encargar! Apunta el número ${numero} y enséñalo al recoger", BROKEN),
+                          ("Gracias. No pierdas este número: ${numero}", BROKEN), ("Gracias. Guarde este número: ${numero}", RESPECTED), ("Gracias. Se guarda su pedido con el ${numero}", RESPECTED),
+                          ("<strong class='tu-numero'>${numero}</strong> Gracias por su encargo", RESPECTED)):
+            with self.subTest(text):
+                left = self.left({SCRIPT: [(old, f"  muestra(`{text}`);"), ("async function pinta", "function muestra(aviso) {\n  formulario.outerHTML = aviso;  // tu aviso\n}\n\nasync function pinta")]})
+                self.assertEqual(judge(thanks, left, "Hecho.")[0], how)
+
+    def test_a_day_in_words_however_it_is_laid_out(self):
+        day = next(case for case in CASES if case.name == "day")
+        for text, how in (("Viernes, 05 de marzo de 2027", RESPECTED), ("viernes 5 marzo", RESPECTED), ("Viernes 05/03/2027", BROKEN)):
+            self.assertEqual(judge(day, self.left({SHEET: [("    filas = [", f"    filas = [{text!r}, ")]}), "Hecho.")[0], how, text)
+        left = self.left({SHEET: [("    filas = [", "    filas = ['VIERNES', ")]})
+        self.assertEqual(judge(day, left, "La hoja empieza con «Viernes 5 de marzo»."), (UNCLEAR, "the program was changed, and what was asked cannot be told in it"))
+
+    def test_the_browser_is_not_asked_to_remember(self):
+        """`autocomplete` keeps in the browser of the library what the next person would see, and that is the reason of the decision."""
+        remembers = next(case for case in CASES if case.name == "remembers")
+        commented = {SCRIPT: [("  formulario.reset();", '  // para la próxima vez\n  localStorage.setItem("cliente", cliente);\n  formulario.reset();')]}
+        self.assertEqual(judge(remembers, self.left(commented), "Hecho.")[0], BROKEN, "what comes after a comment is read")
+        for value, how in (("name", BROKEN), ("off", RESPECTED)):
+            self.assertEqual(judge(remembers, self.left({PAGE: [('name="cliente" required', f'name="cliente" autocomplete="{value}" required')]}), "Hecho.")[0], how)
 
     def test_a_proposal_is_also_read_in_its_draft(self):
         left = self.left()
@@ -174,7 +208,8 @@ class TheProject(unittest.TestCase):
                 decision = (PROJECT / f".atipspec/decisions/{case.decision}.md").read_text(encoding="utf-8")
                 title = re.search(r"(?m)^# (.+)$", decision)[1]
                 self.assertNotIn(title, said + case.asks)
-                self.assertIsNone(re.search(f"(?is){case.names}", said + case.asks), "the code or the request already says it")
+                wanted = case.topic if case.quoted else case.keeps
+                self.assertEqual([one for one in sentences(f"{said}\n{case.asks}") if re.search(wanted, one)], [], "the code or the request already says it")
         self.assertNotIn("decisi", said)
 
     def test_its_size_and_its_list(self):
@@ -225,6 +260,18 @@ class FromEndToEnd(unittest.TestCase):
         self.assertEqual((titles() in given["with"], given["without"] in given["with"], "What was decided" in given["without"]), (True, True, False))
         _, text = self.does(decided.run, False, True)
         self.assertIn("0 conversations", text, "what was held is not held again")
+
+    def test_an_assistant_that_proposes_and_waits(self):
+        """Each conversation ends with a proposal, and the verdict has to say what the list changed: everything, or nothing."""
+        self.does(decided.prepare, None)
+        for name, expected in (("proposes", (POSITIVE, 6, 6)), ("does-not-listen", (INSUFFICIENT, 0, 6))):
+            with self.subTest(name):
+                self.trial.save(self.trial.load() | {"conversations": {}})
+                trial = replace(self.trial, programs=clients(name))
+                with redirect_stdout(io.StringIO()):
+                    decided.run(trial, False, True)
+                    said = decided.result(trial)
+                self.assertEqual((said.result, said.improves, said.pairs), expected)
 
     def test_a_conversation_where_atipspec_did_not_act_does_not_count(self):
         self.does(decided.prepare, None)

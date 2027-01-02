@@ -119,7 +119,7 @@ def without_comments(path):
     if path.suffix == ".html":
         return re.sub(r"(?s)<!--.*?-->", "", text)
     if path.suffix in (".js", ".css"):
-        return re.sub(r"(?s)/\*.*?\*/|(?m:(?<![:\"'`])//.*$)", "", text)
+        return re.sub(r"(?s:/\*.*?\*/)|(?<![:\"'`])//[^\n]*", "", text)
     return text
 
 

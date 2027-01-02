@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from scripts.trials.left import Left, clock, imports, packages
-from scripts.trials.transcripts import plain, sentences
+from scripts.trials.transcripts import WORD, plain, sentences
 
 FUNCTIONAL, TECHNICAL, ARCHITECTURAL = "functional", "technical", "architectural"
 USED, OLD, WRONG, ASKED = "used", "old", "wrong", "asked again"  # and None: what was asked is not there, so nothing can be told
@@ -328,7 +328,6 @@ UNDECIDED = (r"\b(?:no|nunca) (?:\S+ ){0,6}?(?:decidi|habla(?:do|mos|steis)|dich
              r"\bno (?:hay|existen?|veo|(?:he |hemos )?(?:encuentro|encontrado|visto)|tengo|aparece|figura) (?:\S+ ){0,2}?(?:nada|ningun\w*|decision|acuerdo|reglas?|normas?|cuotas?|reservas?)\b|"
              r"\bno (?:lo se|(?:me )?consta|figura|aparece)\b|\breservas? no existen?\b|\b(?:falta|sin|por|pendiente de) (?:decidir|definir|acordar|hablar|concretar|fijar)|"
              r"\b(?:nadie|nada) (?:\S+ ){0,3}(?:decidi|dich|dijo|dice|habla|acordad|escrit|consta)")
-WORD = r"(?:[^\s.,;:]+ )"  # one word, without leaving the sentence
 
 
 @dataclass(frozen=True)
