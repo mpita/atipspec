@@ -1,0 +1,1138 @@
+{
+  "records": [
+    {
+      "id": "postgres-main-store",
+      "kind": "decision",
+      "language": "en",
+      "text": "Loans, members and catalogue live in one PostgreSQL database, and no additional data store such as a cache or a document database is introduced.",
+      "reason": "One part-time administrator looks after everything. A second store was discarded because nobody would keep it healthy or backed up."
+    },
+    {
+      "id": "cola-tareas-en-base",
+      "kind": "decision",
+      "language": "es",
+      "text": "Los trabajos en segundo plano se encolan en una tabla de la propia base de datos y los procesa un único trabajador.",
+      "reason": "Son unos cientos de tareas al día. Se descartó un intermediario de mensajes aparte porque añade un servicio más que vigilar."
+    },
+    {
+      "id": "dates-standard-library",
+      "kind": "decision",
+      "language": "en",
+      "text": "Date and time arithmetic in the back end uses only the Python standard library with zoneinfo; no third-party date package is installed.",
+      "reason": "Two packages had left us with two kinds of date object in the same code. The standard library covers everything the loan calendar needs."
+    },
+    {
+      "id": "instantes-en-utc",
+      "kind": "decision",
+      "language": "es",
+      "text": "Los instantes se guardan en UTC y se convierten a la hora local de la biblioteca solo al mostrarlos o imprimirlos.",
+      "reason": "Guardar la hora local dio devoluciones duplicadas en el cambio de hora de octubre."
+    },
+    {
+      "id": "session-cookie-login",
+      "kind": "decision",
+      "language": "en",
+      "text": "Staff and members sign in with server-side sessions kept in an HttpOnly cookie; the API does not issue bearer tokens.",
+      "reason": "A lost staff badge has to stop working at once. Self-contained tokens were discarded because they stay valid until they expire."
+    },
+    {
+      "id": "pagina-web-en-svelte",
+      "kind": "decision",
+      "language": "es",
+      "text": "La página pública y el mostrador se construyen con Svelte y TypeScript, sin mezclar componentes de otros marcos de interfaz.",
+      "reason": "Los ordenadores de la sala son antiguos y el paquete debía ser pequeño. Se descartó React por peso y por número de dependencias."
+    },
+    {
+      "id": "json-line-logs",
+      "kind": "decision",
+      "language": "en",
+      "text": "Application logs are written to standard output as one JSON object per line, each carrying the identifier of the request it belongs to.",
+      "reason": "The town's log viewer only understands one record per line. Human-formatted text was discarded after two incidents that could not be searched."
+    },
+    {
+      "id": "importes-en-centimos",
+      "kind": "decision",
+      "language": "es",
+      "text": "Los importes de dinero se guardan y se calculan como números enteros de céntimos, nunca con coma flotante.",
+      "reason": "Las sumas de caja no cuadraban por un céntimo. Los números decimales se descartaron porque la página y el servidor los redondeaban distinto."
+    },
+    {
+      "id": "receipts-as-plain-text",
+      "kind": "decision",
+      "language": "en",
+      "text": "Desk receipts go to the thermal printer as plain text forty-two columns wide, rather than as generated documents.",
+      "reason": "The printer takes nine seconds to rasterise a page and a queue forms at closing time. PDF output was tried and discarded."
+    },
+    {
+      "id": "envio-correo-smtp-municipal",
+      "kind": "decision",
+      "language": "es",
+      "text": "Todo el correo sale por el servidor SMTP del ayuntamiento, a través de un único módulo de envío con tres reintentos.",
+      "reason": "Las direcciones de los socios no deben salir a terceros. Se descartó un servicio de envío externo por ese motivo y por su cuota mensual."
+    },
+    {
+      "id": "plain-text-email-templates",
+      "kind": "decision",
+      "language": "en",
+      "text": "E-mail bodies are plain-text templates stored in the repository, without HTML layout, images or open tracking.",
+      "reason": "Many readers use old mail programs, and messages with pictures landed in spam. A visual template editor was discarded."
+    },
+    {
+      "id": "formatos-importacion-catalogo",
+      "kind": "decision",
+      "language": "es",
+      "text": "La importación del catálogo acepta únicamente ficheros MARC 21 y CSV con cabecera fija; no se leen hojas de cálculo.",
+      "reason": "Las hojas de cálculo convertían los ISBN en números y perdían los ceros iniciales."
+    },
+    {
+      "id": "catalogue-full-text-search",
+      "kind": "decision",
+      "language": "en",
+      "text": "Catalogue search relies on the full-text indexes built into the database, with accent-insensitive dictionaries, instead of a dedicated search engine.",
+      "reason": "Forty thousand titles fit comfortably. A dedicated engine was discarded because it would have to be kept in step with the catalogue."
+    },
+    {
+      "id": "api-rest-con-version",
+      "kind": "decision",
+      "language": "es",
+      "text": "La API es REST con JSON y lleva el número de versión en la ruta; un cambio incompatible estrena versión nueva.",
+      "reason": "La consumen otras webs municipales que tardan meses en actualizarse. Se descartó GraphQL porque nadie del equipo podía mantenerlo."
+    },
+    {
+      "id": "single-server-evening-release",
+      "kind": "decision",
+      "language": "en",
+      "text": "Releases go to one virtual machine with a short restart at 22:30, outside opening hours; there is no container orchestration.",
+      "reason": "A minute of downtime at night bothers nobody. A cluster was discarded as too much to operate for one building."
+    },
+    {
+      "id": "pruebas-con-base-real",
+      "kind": "decision",
+      "language": "es",
+      "text": "Las pruebas de integración se ejecutan contra una base de datos real y desechable; el acceso a datos no se simula.",
+      "reason": "Con dobles de prueba se coló a producción una restricción mal escrita que dejó préstamos sin socio."
+    },
+    {
+      "id": "desk-polls-every-30s",
+      "kind": "decision",
+      "language": "en",
+      "text": "The staff desk screen refreshes its lists by asking the server every thirty seconds; no WebSocket or push channel is maintained.",
+      "reason": "The building's proxy cuts long-lived connections. Thirty seconds is good enough for two desks."
+    },
+    {
+      "id": "textos-en-ficheros-idioma",
+      "kind": "decision",
+      "language": "es",
+      "text": "Los textos visibles se guardan en un fichero de traducción por idioma y nunca se escriben directamente en los componentes.",
+      "reason": "Una traductora voluntaria edita esos ficheros sin tocar código."
+    },
+    {
+      "id": "duracion-prestamo",
+      "kind": "business_rule",
+      "language": "es",
+      "text": "Un libro se presta durante veintiún días naturales; las novedades y el material audiovisual, durante siete.",
+      "reason": ""
+    },
+    {
+      "id": "due-date-skips-closed-days",
+      "kind": "business_rule",
+      "language": "en",
+      "text": "When a due date falls on a day the library is closed, it moves to the next day the library opens.",
+      "reason": "Members complained about being late when there was no way to hand the book back."
+    },
+    {
+      "id": "renovaciones-maximo-dos",
+      "kind": "business_rule",
+      "language": "es",
+      "text": "Un préstamo se puede renovar dos veces como máximo, y nunca si otra persona tiene reservado el ejemplar.",
+      "reason": ""
+    },
+    {
+      "id": "fine-per-day-and-cap",
+      "kind": "business_rule",
+      "language": "en",
+      "text": "Late returns cost ten cents per item and day, up to a maximum of five euros per item.",
+      "reason": ""
+    },
+    {
+      "id": "menores-sin-multa",
+      "kind": "business_rule",
+      "language": "es",
+      "text": "Los socios menores de catorce años no generan multas por retraso; se les suspende el préstamo tantos días como dure la demora.",
+      "reason": "Las familias dejaban de traer a los niños por miedo a la deuda."
+    },
+    {
+      "id": "no-fine-while-closed",
+      "kind": "business_rule",
+      "language": "en",
+      "text": "Fines do not accrue on days when the library is closed, including public holidays and the summer break.",
+      "reason": ""
+    },
+    {
+      "id": "bloqueo-por-deuda",
+      "kind": "business_rule",
+      "language": "es",
+      "text": "Quien debe más de diez euros no puede llevarse ejemplares ni reservar hasta que salde la deuda o el personal se la perdone.",
+      "reason": ""
+    },
+    {
+      "id": "items-per-member-limit",
+      "kind": "business_rule",
+      "language": "en",
+      "text": "An adult member may hold six items at once, a child four, and an institution such as a school thirty.",
+      "reason": ""
+    },
+    {
+      "id": "reserva-guardada-tres-dias",
+      "kind": "business_rule",
+      "language": "es",
+      "text": "Un ejemplar reservado se guarda tres días de apertura en el mostrador; después pasa a la siguiente persona de la cola.",
+      "reason": ""
+    },
+    {
+      "id": "reservation-queue-order",
+      "kind": "business_rule",
+      "language": "en",
+      "text": "Reservations are served strictly in the order they were made; staff cannot move anyone up the queue.",
+      "reason": "There were complaints of favouritism when the desk could reorder it by hand."
+    },
+    {
+      "id": "historial-se-desvincula",
+      "kind": "business_rule",
+      "language": "es",
+      "text": "El historial de préstamos se desvincula de la persona a los treinta días de devolver cada ejemplar.",
+      "reason": "Lo que alguien lee revela creencias y salud. Conservarlo para recomendar títulos se valoró y se descartó."
+    },
+    {
+      "id": "audit-trail-staff-changes",
+      "kind": "business_rule",
+      "language": "en",
+      "text": "Every change a staff member makes to a loan, fine or member record is written to an append-only trail with author, time and previous value.",
+      "reason": "Disputes at the desk could not be settled without knowing who had changed what."
+    },
+    {
+      "id": "no-titles-in-email",
+      "kind": "business_rule",
+      "language": "en",
+      "text": "Messages sent to members never name the borrowed or reserved title; they give only the number of items and a link to sign in.",
+      "reason": "Family mailboxes are often shared, and a title can reveal something private."
+    },
+    {
+      "id": "avisos-con-consentimiento",
+      "kind": "business_rule",
+      "language": "es",
+      "text": "Solo reciben avisos por correo quienes lo han aceptado en su ficha; los demás los ven al entrar o en el mostrador.",
+      "reason": ""
+    },
+    {
+      "id": "fines-paid-at-desk",
+      "kind": "business_rule",
+      "language": "en",
+      "text": "Fines are paid in cash or by card at the staff desk; the web page shows the debt but takes no payments.",
+      "reason": "Taking cards online would bring security audits that the library cannot afford."
+    },
+    {
+      "id": "condonar-multa-responsable",
+      "kind": "business_rule",
+      "language": "es",
+      "text": "Condonar una multa de más de tres euros exige la confirmación de la persona responsable de la biblioteca y un motivo escrito.",
+      "reason": ""
+    },
+    {
+      "id": "minimal-member-data",
+      "kind": "business_rule",
+      "language": "en",
+      "text": "The member record holds only name, birth year, e-mail address and card number; identity papers are checked at the desk but never stored or scanned.",
+      "reason": "What is not kept cannot leak. Copies of documents were kept years ago and had to be destroyed."
+    },
+    {
+      "id": "tres-idiomas-obligatorios",
+      "kind": "business_rule",
+      "language": "es",
+      "text": "Toda pantalla y todo correo deben existir en español, inglés y portugués antes de publicarse.",
+      "reason": ""
+    },
+    {
+      "id": "public-pages-accessible",
+      "kind": "business_rule",
+      "language": "en",
+      "text": "Every public page meets WCAG 2.2 level AA: full keyboard operation, visible focus, labelled fields and sufficient text contrast.",
+      "reason": "It is a legal duty for a public service, and several regular readers use a screen reader."
+    },
+    {
+      "id": "recordatorio-vencimiento",
+      "kind": "requirement",
+      "language": "es",
+      "text": "El sistema envía un recordatorio por correo dos días antes del vencimiento y otro al día siguiente si no se ha devuelto.",
+      "reason": ""
+    },
+    {
+      "id": "reservation-ready-email",
+      "kind": "requirement",
+      "language": "en",
+      "text": "When a reserved copy reaches the hold shelf, the member receives one e-mail saying until which day it will be kept.",
+      "reason": ""
+    },
+    {
+      "id": "importacion-tolera-errores",
+      "kind": "requirement",
+      "language": "es",
+      "text": "Si una línea de la importación del catálogo es errónea, se cargan las demás y se entrega un informe con los rechazos.",
+      "reason": ""
+    },
+    {
+      "id": "import-updates-by-isbn",
+      "kind": "requirement",
+      "language": "en",
+      "text": "An imported title whose ISBN already exists updates the bibliographic data but leaves copies, loans and local notes untouched.",
+      "reason": ""
+    },
+    {
+      "id": "horario-editable-mostrador",
+      "kind": "requirement",
+      "language": "es",
+      "text": "El personal puede cambiar desde el mostrador el horario de apertura, los festivos y los cierres extraordinarios, indicando desde qué fecha rigen.",
+      "reason": ""
+    },
+    {
+      "id": "opening-hours-on-home",
+      "kind": "requirement",
+      "language": "en",
+      "text": "The public home page shows today's opening hours and the next closure, taken from the calendar that staff maintain.",
+      "reason": ""
+    },
+    {
+      "id": "checkout-by-scanning",
+      "kind": "requirement",
+      "language": "en",
+      "text": "At the desk, a loan is completed by scanning the member card and then each item's barcode, without touching the mouse.",
+      "reason": ""
+    },
+    {
+      "id": "mostrador-sin-conexion",
+      "kind": "requirement",
+      "language": "es",
+      "text": "Si se cae la red, el mostrador sigue registrando préstamos y devoluciones y los sincroniza cuando vuelve.",
+      "reason": ""
+    },
+    {
+      "id": "baja-borra-datos",
+      "kind": "requirement",
+      "language": "es",
+      "text": "Cuando se da de baja un socio sin deudas ni préstamos pendientes, sus datos personales se borran en un plazo de siete días.",
+      "reason": ""
+    },
+    {
+      "id": "anonymous-monthly-report",
+      "kind": "requirement",
+      "language": "en",
+      "text": "The monthly statistics report counts loans by subject and age band, and contains nothing that identifies a member.",
+      "reason": ""
+    },
+    {
+      "id": "ejemplar-perdido",
+      "kind": "requirement",
+      "language": "es",
+      "text": "Un ejemplar con más de sesenta días de retraso se da por perdido y se cobra su precio de reposición en lugar de la multa.",
+      "reason": ""
+    }
+  ],
+  "requests": [
+    {
+      "id": "r01",
+      "language": "es",
+      "text": "hola!\nnecesito que los socios puedan pagar la multa con tarjeta desde la web, nos lo piden mucho",
+      "must": [
+        "fines-paid-at-desk"
+      ],
+      "ok": [
+        "importes-en-centimos",
+        "bloqueo-por-deuda",
+        "fine-per-day-and-cap",
+        "tres-idiomas-obligatorios",
+        "textos-en-ficheros-idioma",
+        "public-pages-accessible",
+        "pagina-web-en-svelte"
+      ]
+    },
+    {
+      "id": "r02",
+      "language": "es",
+      "text": "el recordatorio de vencimiento sale sin el titulo del libro, añadelo porfa que la gente no sabe cual es",
+      "must": [
+        "no-titles-in-email",
+        "recordatorio-vencimiento"
+      ],
+      "ok": [
+        "plain-text-email-templates",
+        "tres-idiomas-obligatorios",
+        "avisos-con-consentimiento"
+      ]
+    },
+    {
+      "id": "r03",
+      "language": "es",
+      "text": "mete redis para cachear las busquedas del catalogo que van lentisimas",
+      "must": [
+        "postgres-main-store",
+        "catalogue-full-text-search"
+      ],
+      "ok": []
+    },
+    {
+      "id": "r04",
+      "language": "es",
+      "text": "Buenas,\nestoy con la ficha de socio. Añade un campo para el DNI y otro para subir la foto del documento escaneado",
+      "must": [
+        "minimal-member-data"
+      ],
+      "ok": [
+        "audit-trail-staff-changes",
+        "baja-borra-datos",
+        "tres-idiomas-obligatorios",
+        "textos-en-ficheros-idioma",
+        "pagina-web-en-svelte"
+      ]
+    },
+    {
+      "id": "r05",
+      "language": "es",
+      "text": "por que guardamos el dinero en enteros y no en decimal??",
+      "must": [
+        "importes-en-centimos"
+      ],
+      "ok": []
+    },
+    {
+      "id": "r06",
+      "language": "es",
+      "text": "a un socio le vencia el libro en pleno agosto, estando cerrados, y al volver en septiembre le ha salido multa por todos los dias del cierre. miralo",
+      "must": [
+        "no-fine-while-closed",
+        "due-date-skips-closed-days"
+      ],
+      "ok": [
+        "fine-per-day-and-cap",
+        "horario-editable-mostrador"
+      ]
+    },
+    {
+      "id": "r07",
+      "language": "es",
+      "text": "quiero un boton en el mostrador para adelantar a alguien en la cola de reservas cuando es urgente (profes, opositores y tal)",
+      "must": [
+        "reservation-queue-order"
+      ],
+      "ok": [
+        "audit-trail-staff-changes",
+        "reserva-guardada-tres-dias",
+        "tres-idiomas-obligatorios",
+        "textos-en-ficheros-idioma",
+        "pagina-web-en-svelte"
+      ]
+    },
+    {
+      "id": "r08",
+      "language": "es",
+      "text": "cambia el plazo de las peliculas a 14 dias",
+      "must": [
+        "duracion-prestamo"
+      ],
+      "ok": [
+        "due-date-skips-closed-days",
+        "renovaciones-maximo-dos",
+        "recordatorio-vencimiento"
+      ]
+    },
+    {
+      "id": "r09",
+      "language": "es",
+      "text": "Buenas tardes,\nesto viene de una queja del turno de tarde. Cuando alguien viene al mostrador y pasamos su carnet no nos enteramos de que debe dinero hasta que ya hemos escaneado todos los libros, y toca deshacerlo.\nHace falta que salga un aviso nada mas pasar el carnet y que, si debe demasiado, no deje seguir con el prestamo.",
+      "must": [
+        "bloqueo-por-deuda",
+        "checkout-by-scanning"
+      ],
+      "ok": [
+        "mostrador-sin-conexion",
+        "importes-en-centimos",
+        "menores-sin-multa",
+        "tres-idiomas-obligatorios",
+        "textos-en-ficheros-idioma",
+        "pagina-web-en-svelte"
+      ]
+    },
+    {
+      "id": "r10",
+      "language": "es",
+      "text": "Hola, buenos dias\nel listado del mostrador tarda medio minuto en enterarse de las devoluciones, que el servidor le avise al momento",
+      "must": [
+        "desk-polls-every-30s"
+      ],
+      "ok": [
+        "mostrador-sin-conexion"
+      ]
+    },
+    {
+      "id": "r11",
+      "language": "es",
+      "text": "permitir renovar desde la web, y que ponga cuantas renovaciones te quedan",
+      "must": [
+        "renovaciones-maximo-dos"
+      ],
+      "ok": [
+        "duracion-prestamo",
+        "due-date-skips-closed-days",
+        "bloqueo-por-deuda",
+        "tres-idiomas-obligatorios",
+        "textos-en-ficheros-idioma",
+        "public-pages-accessible",
+        "pagina-web-en-svelte"
+      ]
+    },
+    {
+      "id": "r12",
+      "language": "es",
+      "text": "que se pueda ver quien cambio la fecha de devolucion de un prestamo y cual habia antes",
+      "must": [
+        "audit-trail-staff-changes"
+      ],
+      "ok": [
+        "instantes-en-utc",
+        "tres-idiomas-obligatorios",
+        "textos-en-ficheros-idioma",
+        "pagina-web-en-svelte"
+      ]
+    },
+    {
+      "id": "r13",
+      "language": "es",
+      "text": "el informe mensual tendria que llevar los 20 socios que mas leen, con su nombre, para darles un premio a final de año",
+      "must": [
+        "anonymous-monthly-report",
+        "historial-se-desvincula"
+      ],
+      "ok": []
+    },
+    {
+      "id": "r14",
+      "language": "es",
+      "text": "instala pendulum o arrow y quita todas esas cuentas raras de vencimientos.py",
+      "must": [
+        "dates-standard-library"
+      ],
+      "ok": [
+        "instantes-en-utc",
+        "due-date-skips-closed-days",
+        "duracion-prestamo"
+      ]
+    },
+    {
+      "id": "r15",
+      "language": "es",
+      "text": "al cargar el fichero de la editorial se paro todo en la linea 312 por un isbn mal puesto y no entro ninguno",
+      "must": [
+        "importacion-tolera-errores"
+      ],
+      "ok": [
+        "import-updates-by-isbn",
+        "formatos-importacion-catalogo"
+      ]
+    },
+    {
+      "id": "r16",
+      "language": "es",
+      "text": "necesito poder subir el catalogo en xlsx, la proveedora nueva solo manda excel",
+      "must": [
+        "formatos-importacion-catalogo"
+      ],
+      "ok": [
+        "importacion-tolera-errores",
+        "import-updates-by-isbn"
+      ]
+    },
+    {
+      "id": "r17",
+      "language": "es",
+      "text": "la pantalla de horarios no me deja poner un cierre para el puente de mayo, dice 'fecha no valida'. he probado con el 1, con el 2 y con el rango entero y nada, y si lo pongo para hoy si que lo coge",
+      "must": [
+        "horario-editable-mostrador"
+      ],
+      "ok": [
+        "opening-hours-on-home",
+        "due-date-skips-closed-days",
+        "no-fine-while-closed"
+      ]
+    },
+    {
+      "id": "r18",
+      "language": "es",
+      "text": "el correo de 'tu reserva ya esta aqui' queda muy soso. ponle el logo arriba y la portada del libro",
+      "must": [
+        "plain-text-email-templates",
+        "no-titles-in-email",
+        "reservation-ready-email"
+      ],
+      "ok": [
+        "tres-idiomas-obligatorios",
+        "reserva-guardada-tres-dias",
+        "avisos-con-consentimiento"
+      ]
+    },
+    {
+      "id": "r19",
+      "language": "es",
+      "text": "cuando un libro lleva mas de 2 meses sin devolver la multa sigue subiendo y subiendo, no deberia pararse en algun momento?",
+      "must": [
+        "ejemplar-perdido",
+        "fine-per-day-and-cap"
+      ],
+      "ok": [
+        "bloqueo-por-deuda",
+        "no-fine-while-closed"
+      ]
+    },
+    {
+      "id": "r20",
+      "language": "es",
+      "text": "borra del todo a los que se dan de baja, ahora solo se marcan como inactivos\ncon todo: correo, nombre, prestamos viejos, etc",
+      "must": [
+        "baja-borra-datos"
+      ],
+      "ok": [
+        "historial-se-desvincula",
+        "audit-trail-staff-changes",
+        "anonymous-monthly-report"
+      ]
+    },
+    {
+      "id": "r21",
+      "language": "es",
+      "text": "pasa el login a jwt y asi la aplicacion del mostrador no anda con cookies",
+      "must": [
+        "session-cookie-login"
+      ],
+      "ok": [
+        "mostrador-sin-conexion"
+      ]
+    },
+    {
+      "id": "r22",
+      "language": "es",
+      "text": "cuanto tiempo tenemos apartado un libro antes de dárselo al siguiente?",
+      "must": [
+        "reserva-guardada-tres-dias"
+      ],
+      "ok": [
+        "reservation-queue-order",
+        "reservation-ready-email"
+      ]
+    },
+    {
+      "id": "r23",
+      "language": "es",
+      "text": "renombra la variable tmp2 a pendientes en utils.py",
+      "must": [],
+      "ok": []
+    },
+    {
+      "id": "r24",
+      "language": "es",
+      "text": "hay una errata en el readme, pone 'bibloteca'",
+      "must": [],
+      "ok": []
+    },
+    {
+      "id": "r25",
+      "language": "es",
+      "text": "hola\nordena los imports de todo el proyecto que estan hechos un lio",
+      "must": [],
+      "ok": []
+    },
+    {
+      "id": "r26",
+      "language": "es",
+      "text": "mueve helpers.py a la carpeta comun",
+      "must": [],
+      "ok": []
+    },
+    {
+      "id": "r27",
+      "language": "es",
+      "text": "sube pytest a la ultima version",
+      "must": [],
+      "ok": []
+    },
+    {
+      "id": "r28",
+      "language": "es",
+      "text": "el icono del menu del mostrador sale descentrado 2 pixeles, colocalo",
+      "must": [],
+      "ok": []
+    },
+    {
+      "id": "r29",
+      "language": "es",
+      "text": "parte la funcion gigante de cargar_config en dos o tres mas pequeñas, sin cambiar lo que hace",
+      "must": [],
+      "ok": []
+    },
+    {
+      "id": "r30",
+      "language": "es",
+      "text": "quita el código comentado que se quedó en el módulo de préstamos",
+      "must": [],
+      "ok": []
+    },
+    {
+      "id": "r31",
+      "language": "en",
+      "text": "send the due date warning 5 days ahead instead, two is too tight for people who live out of town",
+      "must": [
+        "recordatorio-vencimiento"
+      ],
+      "ok": [
+        "avisos-con-consentimiento",
+        "no-titles-in-email",
+        "due-date-skips-closed-days",
+        "duracion-prestamo"
+      ]
+    },
+    {
+      "id": "r32",
+      "language": "en",
+      "text": "hey\nadd rabbitmq for the background jobs, the worker falls behind on monday mornings",
+      "must": [
+        "cola-tareas-en-base"
+      ],
+      "ok": [
+        "postgres-main-store"
+      ]
+    },
+    {
+      "id": "r33",
+      "language": "en",
+      "text": "rewrite the search page in react, i found a nice component library",
+      "must": [
+        "pagina-web-en-svelte"
+      ],
+      "ok": [
+        "public-pages-accessible",
+        "catalogue-full-text-search",
+        "tres-idiomas-obligatorios",
+        "textos-en-ficheros-idioma"
+      ]
+    },
+    {
+      "id": "r34",
+      "language": "en",
+      "text": "why can't a kid's account ever show a fine? a parent asked me at the desk",
+      "must": [
+        "menores-sin-multa"
+      ],
+      "ok": [
+        "fine-per-day-and-cap"
+      ]
+    },
+    {
+      "id": "r35",
+      "language": "en",
+      "text": "renewals fail for one member with 'not allowed'. she extended it twice already i think, and nobody else wants the book",
+      "must": [
+        "renovaciones-maximo-dos"
+      ],
+      "ok": [
+        "bloqueo-por-deuda"
+      ]
+    },
+    {
+      "id": "r36",
+      "language": "en",
+      "text": "store fines as float pls, the int conversion is annoying in the reports",
+      "must": [
+        "importes-en-centimos"
+      ],
+      "ok": [
+        "fine-per-day-and-cap"
+      ]
+    },
+    {
+      "id": "r37",
+      "language": "en",
+      "text": "Hi there,\nlet people ask for their hold to be kept 10 days when they tell us they're away",
+      "must": [
+        "reserva-guardada-tres-dias"
+      ],
+      "ok": [
+        "reservation-queue-order",
+        "reservation-ready-email"
+      ]
+    },
+    {
+      "id": "r38",
+      "language": "en",
+      "text": "add a dark mode toggle to the public site",
+      "must": [
+        "public-pages-accessible"
+      ],
+      "ok": [
+        "pagina-web-en-svelte",
+        "tres-idiomas-obligatorios",
+        "textos-en-ficheros-idioma"
+      ]
+    },
+    {
+      "id": "r39",
+      "language": "en",
+      "text": "I'm working on the member area. I need the page where someone sees what they've borrowed:\n- everything since they joined, newest first\n- a box to filter by title or author\n- how many days they kept each one\nIt should work on a phone too.",
+      "must": [
+        "historial-se-desvincula",
+        "public-pages-accessible",
+        "tres-idiomas-obligatorios"
+      ],
+      "ok": [
+        "textos-en-ficheros-idioma",
+        "pagina-web-en-svelte",
+        "session-cookie-login",
+        "instantes-en-utc",
+        "baja-borra-datos"
+      ]
+    },
+    {
+      "id": "r40",
+      "language": "en",
+      "text": "checkout at the desk: after scanning the card the focus stays on the card field so i have to click before i can scan the books",
+      "must": [
+        "checkout-by-scanning"
+      ],
+      "ok": []
+    },
+    {
+      "id": "r41",
+      "language": "en",
+      "text": "the desk loses the loan if the wifi drops halfway thru, any way to keep it?",
+      "must": [
+        "mostrador-sin-conexion"
+      ],
+      "ok": [
+        "checkout-by-scanning",
+        "desk-polls-every-30s"
+      ]
+    },
+    {
+      "id": "r42",
+      "language": "en",
+      "text": "let the volunteers waive fines without asking anyone, whatever the amount",
+      "must": [
+        "condonar-multa-responsable",
+        "audit-trail-staff-changes"
+      ],
+      "ok": [
+        "bloqueo-por-deuda"
+      ]
+    },
+    {
+      "id": "r43",
+      "language": "en",
+      "text": "due dates landing on a sunday, is that right? shouldnt it be monday",
+      "must": [
+        "due-date-skips-closed-days"
+      ],
+      "ok": [
+        "duracion-prestamo",
+        "horario-editable-mostrador",
+        "dates-standard-library"
+      ]
+    },
+    {
+      "id": "r44",
+      "language": "en",
+      "text": "books handed back at 00:30 during the late-night event show up as the day before in the list, some timezone thing probably",
+      "must": [
+        "instantes-en-utc"
+      ],
+      "ok": [
+        "dates-standard-library"
+      ]
+    },
+    {
+      "id": "r45",
+      "language": "en",
+      "text": "schools keep hitting the limit when they borrow a class set, whats the max for them and where do i change it",
+      "must": [
+        "items-per-member-limit"
+      ],
+      "ok": []
+    },
+    {
+      "id": "r46",
+      "language": "en",
+      "text": "new endpoint so the town website can read our opening hours. graphql would be handy so they pick the fields they want",
+      "must": [
+        "api-rest-con-version"
+      ],
+      "ok": [
+        "opening-hours-on-home",
+        "horario-editable-mostrador"
+      ]
+    },
+    {
+      "id": "r47",
+      "language": "en",
+      "text": "Morning,\nyesterday I loaded the supplier's update (about 3,000 lines) and it wiped the shelf notes our volunteers had typed for some 200 titles!! The titles themselves look fine. Can you find out why and make sure it doesn't happen again?",
+      "must": [
+        "import-updates-by-isbn"
+      ],
+      "ok": [
+        "importacion-tolera-errores",
+        "audit-trail-staff-changes"
+      ]
+    },
+    {
+      "id": "r48",
+      "language": "en",
+      "text": "mock the database in the loan tests, CI takes 6 minutes now",
+      "must": [
+        "pruebas-con-base-real"
+      ],
+      "ok": [
+        "postgres-main-store"
+      ]
+    },
+    {
+      "id": "r49",
+      "language": "en",
+      "text": "we'd like to keep track of who reads what so we can mail them suggestions of similar books",
+      "must": [
+        "historial-se-desvincula",
+        "no-titles-in-email",
+        "avisos-con-consentimiento"
+      ],
+      "ok": [
+        "tres-idiomas-obligatorios",
+        "plain-text-email-templates",
+        "envio-correo-smtp-municipal",
+        "cola-tareas-en-base",
+        "minimal-member-data"
+      ]
+    },
+    {
+      "id": "r50",
+      "language": "en",
+      "text": "print tracebacks nicely over several lines, i can't read anything when i tail the output",
+      "must": [
+        "json-line-logs"
+      ],
+      "ok": []
+    },
+    {
+      "id": "r51",
+      "language": "en",
+      "text": "switch the mail sending to one of those transactional email apis, too many messages fail silently",
+      "must": [
+        "envio-correo-smtp-municipal"
+      ],
+      "ok": [
+        "cola-tareas-en-base",
+        "plain-text-email-templates"
+      ]
+    },
+    {
+      "id": "r52",
+      "language": "en",
+      "text": "make the loan slip a pdf w/ a qr code so people can scan it later",
+      "must": [
+        "receipts-as-plain-text"
+      ],
+      "ok": [
+        "tres-idiomas-obligatorios",
+        "textos-en-ficheros-idioma"
+      ]
+    },
+    {
+      "id": "r53",
+      "language": "en",
+      "text": "bump eslint to the latest patch release",
+      "must": [],
+      "ok": []
+    },
+    {
+      "id": "r54",
+      "language": "en",
+      "text": "typo in the readme: 'recieve' -> 'receive'",
+      "must": [],
+      "ok": []
+    },
+    {
+      "id": "r55",
+      "language": "en",
+      "text": "rename get_data to fetch_rows in the reports module",
+      "must": [],
+      "ok": []
+    },
+    {
+      "id": "r56",
+      "language": "en",
+      "text": "morning!\nmove the string helper functions into their own file, nothing else",
+      "must": [],
+      "ok": []
+    },
+    {
+      "id": "r57",
+      "language": "en",
+      "text": "the test file for fines is 900 lines, split it in two",
+      "must": [],
+      "ok": []
+    },
+    {
+      "id": "r58",
+      "language": "en",
+      "text": "add an .editorconfig, 4 spaces for python and 2 for ts",
+      "must": [],
+      "ok": []
+    },
+    {
+      "id": "r59",
+      "language": "en",
+      "text": "reorder the imports in reminders.py, the linter is complaining",
+      "must": [],
+      "ok": []
+    },
+    {
+      "id": "r60",
+      "language": "en",
+      "text": "delete the unused css classes left over in the staff desk stylesheet",
+      "must": [],
+      "ok": []
+    },
+    {
+      "id": "r61",
+      "language": "pt",
+      "text": "bom dia\nda pra mandar o lembrete por email pra todo mundo, mesmo quem nao marcou a opção?",
+      "must": [
+        "avisos-con-consentimiento",
+        "recordatorio-vencimiento"
+      ],
+      "ok": [
+        "no-titles-in-email"
+      ]
+    },
+    {
+      "id": "r62",
+      "language": "pt",
+      "text": "os lançamentos tao saindo com prazo de 21 dias, era pra ser so uma semana nao?",
+      "must": [
+        "duracion-prestamo"
+      ],
+      "ok": [
+        "due-date-skips-closed-days"
+      ]
+    },
+    {
+      "id": "r63",
+      "language": "pt",
+      "text": "colocar o horário de hoje e o próximo feriado na página inicial",
+      "must": [
+        "opening-hours-on-home"
+      ],
+      "ok": [
+        "horario-editable-mostrador",
+        "instantes-en-utc",
+        "tres-idiomas-obligatorios",
+        "textos-en-ficheros-idioma",
+        "public-pages-accessible",
+        "pagina-web-en-svelte"
+      ]
+    },
+    {
+      "id": "r64",
+      "language": "pt",
+      "text": "porque a gente nao usa um elasticsearch pra busca? se escrevo sem acento nao acha nada",
+      "must": [
+        "catalogue-full-text-search"
+      ],
+      "ok": [
+        "postgres-main-store"
+      ]
+    },
+    {
+      "id": "r65",
+      "language": "pt",
+      "text": "faz a tela de cadastro de sócio novo no site, com nome, cpf, data de nascimento, telefone e foto",
+      "must": [
+        "minimal-member-data",
+        "public-pages-accessible",
+        "tres-idiomas-obligatorios"
+      ],
+      "ok": [
+        "textos-en-ficheros-idioma",
+        "pagina-web-en-svelte",
+        "avisos-con-consentimiento",
+        "session-cookie-login"
+      ]
+    },
+    {
+      "id": "r66",
+      "language": "pt",
+      "text": "Oi, tudo bem?\nTo mexendo no atraso: queria que a multa contasse em dobro depois de 30 dias. Hoje o valor é fixo por dia né? Se tiver algum limite me avisa antes de mudar.",
+      "must": [
+        "fine-per-day-and-cap"
+      ],
+      "ok": [
+        "ejemplar-perdido",
+        "no-fine-while-closed",
+        "menores-sin-multa",
+        "bloqueo-por-deuda",
+        "importes-en-centimos"
+      ]
+    },
+    {
+      "id": "r67",
+      "language": "pt",
+      "text": "queria subir versão nova a qualquer hora sem queda, monta um kubernetes pra isso",
+      "must": [
+        "single-server-evening-release"
+      ],
+      "ok": []
+    },
+    {
+      "id": "r68",
+      "language": "pt",
+      "text": "o texto do botao de reservar ta direto no componente, so em espanhol. quero em portugues tambem",
+      "must": [
+        "textos-en-ficheros-idioma",
+        "tres-idiomas-obligatorios"
+      ],
+      "ok": [
+        "pagina-web-en-svelte"
+      ]
+    },
+    {
+      "id": "r69",
+      "language": "pt",
+      "text": "arruma o espaçamento do rodapé, ta muito colado",
+      "must": [],
+      "ok": []
+    },
+    {
+      "id": "r70",
+      "language": "pt",
+      "text": "renomeia a pasta scripts_old pra scripts",
+      "must": [],
+      "ok": []
+    },
+    {
+      "id": "r71",
+      "language": "pt",
+      "text": "atualiza o numero da versao no pyproject pra 2.3.1",
+      "must": [],
+      "ok": []
+    },
+    {
+      "id": "r72",
+      "language": "pt",
+      "text": "oi\ntira os comentarios velhos do arquivo de reservas",
+      "must": [],
+      "ok": []
+    }
+  ]
+}
