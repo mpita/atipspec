@@ -57,6 +57,7 @@ class Conversation:
     session: str
     folder: str
     version: str = ""
+    models: list[str] = field(default_factory=list)
     given: list[str] = field(default_factory=list)  # before the first message
     turns: list[Turn] = field(default_factory=list)
     agents: list[Tokens] = field(default_factory=list)  # requests of the agents that it started
@@ -142,7 +143,7 @@ def _look(turn, line, folder):
 # --- Claude Code -------------------------------------------------------------
 
 # What the client writes as a message and nobody asked: a command of its own, what it printed, the report of an agent.
-_APART = re.compile(r"\s*<(?:command-|local-command|bash-|task-notification|system-reminder|agent-message)")
+_APART = re.compile(r"\s*(?:<(?:command-|local-command|bash-|task-notification|system-reminder|agent-message)|/compact\b)")
 
 
 def _text(content):
@@ -169,6 +170,7 @@ def _claude(path):
                        next((row["version"] for row in rows if row.get("version")), ""))
     refused = {part.get("tool_use_id") for row in rows if row.get("type") == "user" and isinstance((row.get("message") or {}).get("content"), list)
                for part in row["message"]["content"] if isinstance(part, dict) and part.get("is_error")}
+    its.models = sorted({row["message"]["model"] for row in rows if row.get("type") == "assistant" and (row.get("message") or {}).get("model", "<synthetic>") != "<synthetic>"})
     tokens, seen, compacted = _tokens_of_claude(rows), set(), False
     for row in rows:
         if row.get("isSidechain"):
@@ -190,7 +192,7 @@ def _claude(path):
             origin = row.get("turnOrigin") or "human"
             its.turns.append(Turn(text, "person" if origin == "human" else origin, compacted=compacted))
             compacted = False
-        elif kind == "assistant" and turn:
+        elif kind == "assistant" and turn and message.get("model") != "<synthetic>":  # that one is written by the client
             if compacted:
                 turn.compacted, compacted = True, False
             if (key := message.get("id") or row.get("uuid")) in tokens and key not in seen:
@@ -238,6 +240,8 @@ def _codex(path):
         if its is None:
             continue
         turn = its.turns[-1] if its.turns else None
+        if row.get("type") == "turn_context" and said.get("model") and said["model"] not in its.models:
+            its.models.append(said["model"])
         if row.get("type") == "compacted" or kind == "context_compacted" or item.get("type") == "ContextCompaction":
             # Codex compacts before it answers, when the message is already there, or while it works.
             if turn and not turn.said:
@@ -279,10 +283,10 @@ def _codex(path):
 
 # --- Where they are ----------------------------------------------------------
 
-def home(client):
+def home(client, env=os.environ):
     if client == "claude":
-        return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "projects"
-    return Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex") / "sessions"
+        return Path(env.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "projects"
+    return Path(env.get("CODEX_HOME") or Path.home() / ".codex") / "sessions"
 
 
 def _first(path):
@@ -301,9 +305,9 @@ def _first(path):
     return {}
 
 
-def files(client, folder):
+def files(client, folder, env=os.environ):
     """The files of the conversations that were held in this folder, the oldest first. Of any other only its first rows are read."""
-    place, wanted = home(client), {str(folder), os.path.realpath(folder)}
+    place, wanted = home(client, env), {str(folder), os.path.realpath(folder)}
     if client == "claude":  # one folder for each project, with its path as a name
         found = {path for name in wanted for path in (place / re.sub(r"[^A-Za-z0-9]", "-", name)).glob("*.jsonl")}
     else:

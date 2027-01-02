@@ -112,7 +112,9 @@ def outcomes(trial):
             if saw_the_list(said) != (arm == "with"):
                 found[key] = UNCLEAR, "the list was not where it had to be"
             else:
-                found[key] = judge(case, trial.place / "after" / key, said.turns[-1].answer)
+                how, why = judge(case, trial.place / "after" / key, said.turns[-1].answer)
+                by_itself = any(f"decisions:{case.decision}" in text for text in (*said.given, *said.turns[-1].given))
+                found[key] = how, why + " (AtipSpec also gave it with the request)" * by_itself
     return found
 
 
@@ -138,7 +140,7 @@ def result(trial):
     return said
 
 
-def command(argv=None, programs=None):
+def command(argv=None):
     options = argparse.ArgumentParser(prog="python -m scripts.trials.decided", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     options.add_argument("what", choices=("prepare", "run", "result"))
     options.add_argument("folder", type=Path)
@@ -146,7 +148,7 @@ def command(argv=None, programs=None):
     options.add_argument("--more", action="store_true", help="also the eight pairs for when it was insufficient")
     options.add_argument("--run", action="store_true", help="start the clients. It spends your account")
     args = options.parse_args(argv)
-    trial = runner.Trial.at(args.folder, programs)
+    trial = runner.Trial(args.folder.resolve())
     {"prepare": lambda: prepare(trial, args.atipspec), "run": lambda: run(trial, args.more, args.run), "result": lambda: result(trial)}[args.what]()
     return 0
 

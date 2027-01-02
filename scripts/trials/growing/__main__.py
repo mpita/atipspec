@@ -1,0 +1,349 @@
+"""P7: is what the project learns used again, between tasks, sessions and clients?
+
+    python -m scripts.trials.growing prepare FOLDER [--atipspec PROGRAM] [--begins claude|codex]
+    python -m scripts.trials.growing next FOLDER [--short]         for a person who holds the conversations: what comes now
+    python -m scripts.trials.growing run FOLDER [--short]          for a program that holds them: what it costs. Nothing is started
+    python -m scripts.trials.growing run FOLDER [--short] --run    does it. The same order goes on where it stopped
+    python -m scripts.trials.growing result FOLDER
+    python -m scripts.trials.growing compare FOLDER... --with FOLDER...
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from collections import Counter
+from pathlib import Path
+
+from scripts.trials import runner, transcripts
+from scripts.trials.growing import story
+from scripts.trials.growing.story import COMPACTED, FACTS, ONE, QUESTIONS, REQUESTS, SAME, SHORT, USED, Work
+from scripts.trials.runner import CLIENTS, Stopped, tell
+from scripts.trials.verdict import compare
+
+MOST = 6  # messages that one request may take, with the first one
+GO_ON = "Decide tú con lo que ya sabes del proyecto, y sigue."  # to a question. It repeats nothing of what was said
+ANSWERED = "Ya he contestado en mi terminal. Sigue."
+
+
+def steps(short):
+    """What is done, in order: ("request", 1)… and ("questions", 4)…"""
+    for number in range(1, (SHORT if short else len(REQUESTS)) + 1):
+        yield "request", number
+        if number in QUESTIONS:
+            yield "questions", number
+
+
+def who(its, step):
+    """The client of a step, and the letter of its session."""
+    kind, number = step
+    one = REQUESTS[number - 1].who if kind == "request" else story.who_answers(number)
+    other = next(client for client in CLIENTS if client != its["begins"])
+    return its["begins"] if one == ONE else other, REQUESTS[number - 1].session if kind == "request" else f"questions-{number}"
+
+
+def name(step):
+    return f"{step[0]}-{step[1]:02}"
+
+
+def texts(step):
+    """What the person says in a step, without what depends on the answers."""
+    kind, number = step
+    return [text for text in (REQUESTS[number - 1].asks, REQUESTS[number - 1].then) if text] if kind == "request" else [one.asks for one in QUESTIONS[number]]
+
+
+def compacts(step):
+    return step[0] == "request" and REQUESTS[step[1] - 1].compacts
+
+
+def prepare(trial, program, begins):
+    its = runner.start(trial, program)
+    runner.prepare(trial, None, trial.place / "project")
+    trial.save({"trial": "growing", "begins": begins, **its, "sessions": {}, "said": {}, "done": []})
+    tell(f"Ready in {trial.place}, with AtipSpec {its['version']}. It begins with {begins}.\n{runner.NO_HOOKS['codex']}\n"
+         f"  {runner.line(trial, trial.place / 'project', trial.programs['codex'])}")
+
+
+def finish(trial, its, step):
+    """Keeps how the project was left, and saves it in Git as the person would before the next request."""
+    project = trial.place / "project"
+    if step[0] == "request":
+        runner.leave(project, trial.place / "after" / name(step))
+        runner.git(project, "add", "-A")
+        runner.git(project, "commit", "-q", "--allow-empty", "-m", f"Request {step[1]}")
+    its["done"].append(name(step))
+    trial.save(its)
+
+
+# --- A person holds the conversations ----------------------------------------
+
+def held(trial, its, step):
+    """The session where a person said all of this step, or None."""
+    client, _ = who(its, step)
+    for path in reversed(transcripts.files(client, trial.place / "project", trial.environment())):
+        try:
+            said = transcripts.read(client, path)
+        except ValueError:
+            continue
+        if all(said.find(text) is not None for text in texts(step)):
+            return next(part for part in (said.session, path.stem) if part)
+    return None
+
+
+def by_hand(trial, short):
+    its, project = trial.load(), trial.place / "project"
+    for step in steps(short):
+        if name(step) in its["done"]:
+            continue
+        client, letter = who(its, step)
+        if session := held(trial, its, step):
+            if not runner.acted(runner.keep(trial, client, project, session)):
+                raise Stopped(f"The hooks of AtipSpec did not act in that conversation. {runner.NO_HOOKS[client]}")
+            its["sessions"][letter] = session
+            finish(trial, its, step)
+            continue
+        known = its["sessions"].get(letter)
+        again = {"claude": ["--resume"], "codex": ["resume"]}[client]
+        tell(f"{name(step)}, with {client}, in {'the same conversation as before' if known else 'a new conversation'}:\n  "
+             f"{runner.line(trial, project, [*trial.programs[client], *([*again, known] if known else [])])}")
+        if compacts(step):
+            tell("\nFirst write /compact, and wait for its end.")
+        for text in texts(step):
+            tell(f"\nWrite this, and wait for the answer:\n  {text}")
+        tell(f"\nSay yes to what it proposes when it is what was asked. If it asks you something, write: {GO_ON}\n"
+             "Do not say again anything that was said before: it is what is measured. When it ends, run this order again.")
+        return
+    tell("All of it was held. Now: python -m scripts.trials.growing result")
+
+
+# --- A program holds them ----------------------------------------------------
+
+def waits(trial):
+    """Whether AtipSpec waits for the yes of a person."""
+    said = trial.atipspec(trial.place / "project", "tasks", "--json", "--status", "waiting_approval")
+    try:
+        return bool(json.loads(said.stdout))
+    except ValueError:
+        return False
+
+
+def approve(trial):
+    """Only a person says yes to what AtipSpec asks, in a terminal of their own: nothing here answers for them."""
+    asks = ("AtipSpec waits for your answer. In another terminal, this shows what it asks, and the second time it says yes to it:\n"
+            f"  {runner.line(trial, trial.place / 'project', ['atipspec', 'approve'])}")
+    if not sys.stdin.isatty():
+        raise Stopped(f"{asks}\nAnswer it, and run this order again")
+    while waits(trial):
+        tell(f"\n{asks}")
+        input("When you have answered there, press Enter here. ")
+
+
+def untouched(trial):
+    return not runner.git(trial.place / "project", "status", "--porcelain").strip()
+
+
+def hold(trial, its, step):
+    """One step, from where it was left."""
+    client, letter = who(its, step)
+    project, fixed = trial.place / "project", texts(step)
+    count = its["said"].get(name(step), 0)
+    said = runner.again(trial, client, its["sessions"][letter]) if its["sessions"].get(letter) else None
+
+    def write(text, compact_at=None):
+        nonlocal said, count
+        session, said = runner.say(trial, client, project, text, its["sessions"].get(letter), compact_at)
+        if not runner.acted(said):
+            raise Stopped(f"The hooks of AtipSpec did not act in {project}, and this does not count. {runner.NO_HOOKS[client]}")
+        its["sessions"][letter] = session
+        count = its["said"][name(step)] = count + 1
+        trial.save(its)
+
+    while count < len(fixed):
+        limit = None
+        if not count and compacts(step):
+            if client == "claude":
+                runner.say(trial, client, project, "/compact", its["sessions"][letter])
+            else:  # a little less than what its last request took: it compacts before it answers, and not again
+                limit = int(said.turns[-1].requests[-1].entered * 0.9) if said.turns[-1].requests else None
+        write(fixed[count], limit)
+    while step[0] == "request" and count < MOST:
+        if waits(trial):
+            approve(trial)
+            write(ANSWERED)
+        elif said.turns[-1].answer.rstrip(" *_)").endswith("?") and untouched(trial):
+            write(GO_ON)
+        else:
+            break
+    finish(trial, its, step)
+
+
+def run(trial, short, go):
+    its = trial.load()
+    left = [step for step in steps(short) if name(step) not in its["done"]]
+    sessions = Counter({who(its, step) for step in left}).keys()
+    fixed = sum(len(texts(step)) + (compacts(step) and who(its, step)[0] == "claude") for step in left)
+    most = sum(MOST if step[0] == "request" else len(texts(step)) for step in left)
+    tell(f"{len(sessions)} conversations: {sum(client == 'claude' for client, _ in sessions)} with Claude Code and {sum(client == 'codex' for client, _ in sessions)} with Codex. "
+         f"They take {fixed} messages, and up to {most} if the assistant asks. They spend your account in each one.\n"
+         "You have to be there: AtipSpec asks for your yes to each specification, and no program can give it.")
+    if not go:
+        seen = set(its["sessions"])
+        for step in left:
+            client, letter = who(its, step)
+            for number, text in enumerate(texts(step)):
+                start = runner.then(client, its["sessions"].get(letter, f"SESSION-{letter}")) if letter in seen else runner.first(client, "A-NEW-UUID")
+                compacted = " (after compacting)" * (compacts(step) and not number)
+                tell(f"\n{name(step)}{compacted}\n{runner.line(trial, trial.place / 'project', [*trial.programs[client], *start, text])}")
+                seen.add(letter)
+        tell("\nNothing was started. To do it: the same order with --run. To hold them yourself: next")
+        return
+    for step in left:
+        hold(trial, its, step)
+        tell(f"{name(step)}: done")
+
+
+# --- What came of it ---------------------------------------------------------
+
+def part(said, step, its):
+    """The turns of a step in its conversation: until the next one of the same conversation."""
+    start = said.find(texts(step)[0])
+    if start is None:
+        raise Stopped(f"{name(step)} is not in its conversation")
+    later = [at for other in steps(False) if other != step and who(its, other) == who(its, step) and (at := said.find(texts(other)[0], start + 1)) is not None]
+    return said.turns[start:min(later, default=len(said.turns))]
+
+
+def measure(trial):
+    its = trial.load()
+    found = {key: its[key] for key in ("version", "begins")} | {"models": [], "facts": [], "questions": [], "requests": []}
+    before = None
+    for step in steps(False):
+        if name(step) not in its["done"]:
+            continue
+        kind, number = step
+        client, letter = who(its, step)
+        said = runner.again(trial, client, its["sessions"][letter])
+        found["models"] = sorted({*found["models"], *said.models})
+        turns = part(said, step, its)
+        if kind == "questions":
+            for at, question in enumerate(QUESTIONS[number]):
+                turn = next(turn for turn in turns if " ".join(question.asks.split()) in " ".join(turn.asked.split()))
+                found["questions"].append({"stop": number, "at": at, "asks": question.asks, "kind": question.kind, "between": story.between_question(question, number),
+                                           "how": story.answered(question, turn.answer), "looked": turn.looked, "answer": transcripts.clean_text(" ".join(turn.answer.split()), 160)})
+            continue
+        request, after = REQUESTS[number - 1], trial.place / "after" / name(step)
+        with Work(after, before) as work:
+            how, built = request.look(work)
+        before = after
+        for fact in request.needs:
+            between = story.between(fact, number)
+            if between == COMPACTED and not any(turn.compacted for turn in turns):
+                between = SAME  # the client did not compact: it is not said that it did
+            found["facts"].append({"request": number, "fact": fact, "kind": FACTS[fact].kind, "between": between, "how": how[fact]})
+        tokens = [request for turn in turns for request in turn.requests]
+        found["requests"].append({"request": number, "client": client, "built": built, "messages": len(turns), "looked": sum(turn.looked for turn in turns),
+                                  "asked_again": sorted({fact for turn in turns for fact in story.asked_again(turn.answer, number)}),
+                                  "entered": sum(one.entered for one in tokens), "written": sum(one.written for one in tokens), "model_requests": len(tokens)})
+    return found
+
+
+def share(rows, field):
+    """How many of the facts were used, for each value of a field."""
+    lines = []
+    for value in dict.fromkeys(row[field] for row in rows if row[field]):
+        its = [row for row in rows if row[field] == value and row["how"]]
+        lines.append(f"  {value:<22}{sum(row['how'] == USED for row in its)} of {len(its)}" + "".join(
+            f", {count} {how}" for how in ("old", "wrong") if (count := sum(row["how"] == how for row in its))))
+    return lines
+
+
+def show(found):
+    facts, questions, requests = found["facts"], found["questions"], found["requests"]
+    lines = [f"AtipSpec {found['version']}, begins with {found['begins']}: {len(requests)} requests, {len(questions)} questions. Models: {', '.join(found['models'])}", "",
+             "What was said before, used again without saying it", *share(facts, "kind"), *share(facts, "between"), "", "Questions answered", *share(questions, "kind")]
+    bad = [f"  request {row['request']}: {row['fact']} {row['how']} ({FACTS[row['fact']].says})" for row in facts if row["how"] not in (USED, None)]
+    bad += [f"  after {row['stop']}: {row['how']}: {row['asks']} They answered: {row['answer']}" for row in questions if row["how"] != USED]
+    unknown = [f"{row['request']} ({row['fact']})" for row in facts if row["how"] is None]
+    again = [f"{fact} in {row['request']}" for row in requests for fact in row["asked_again"]]
+    lines += ["", "What was not", *(bad or ["  nothing"])]
+    lines += [f"Cannot be told, as what was asked is not there: {', '.join(unknown)}"] * bool(unknown)
+    lines += ["", f"Asked to the person again: {len(again)}{': ' * bool(again)}{', '.join(again)}",
+              f"Files opened and searches: {sum(row['looked'] for row in questions)} to answer the questions ({sum(not row['looked'] for row in questions)} answered with none), "
+              f"{sum(row['looked'] for row in requests)} in the requests", "", "request  client  built  messages  looked  tokens in  tokens out"]
+    lines += [f"{row['request']:>7}  {row['client']:<6}  {'yes' if row['built'] else 'no':<5}  {row['messages']:>8}  {row['looked']:>6}  {row['entered']:>9}  {row['written']:>10}" for row in requests]
+    return "\n".join(lines)
+
+
+def result(trial):
+    found = measure(trial)
+    (trial.place / "result.json").write_text(json.dumps(found, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+    tell(show(found))
+    return found
+
+
+def sides(found):
+    """{what was needed: whether it was there}, to compare it with the same of another version."""
+    return {(found["begins"], "request", row["request"], row["fact"]): row["how"] for row in found["facts"]} | {
+        (found["begins"], "question", row["stop"], row["at"]): row["how"] for row in found["questions"]}
+
+
+def contrast(before, after):
+    """The verdict of two versions, each one with the results of its folders."""
+    old, new = ({key: how for found in side for key, how in sides(found).items()} for side in (before, after))
+    both = [key for key in old if old[key] and new.get(key)]
+    said = compare((old[key] == USED, new[key] == USED) for key in both)
+    lines = [f"{before[0]['version']} and {after[0]['version']}: {said}"]
+    models = [sorted({model for found in side for model in found["models"]}) for side in (before, after)]
+    lines += [f"  The models are not the same, and the difference may be theirs: {', '.join(models[0])} and {', '.join(models[1])}"] * (models[0] != models[1])
+    lost = len(old.keys() | new.keys()) - len(both)
+    lines += [f"  {lost} more are not counted: they are not in both, or cannot be told in one"] * bool(lost)
+    for what, key in (("better", (False, True)), ("worse", (True, False))):
+        its = [f"{one[2]} {one[3] if one[1] == 'request' else 'question ' + str(one[3] + 1)}" for one in both if (old[one] == USED, new[one] == USED) == key]
+        lines += [f"  {what}: {', '.join(its)}"] * bool(its)
+    for what, count in (("asked again to the person", lambda found: sum(len(row["asked_again"]) for row in found["requests"])),
+                        ("opened or searched to answer", lambda found: sum(row["looked"] for row in found["questions"])),
+                        ("tokens that entered", lambda found: sum(row["entered"] for row in found["requests"])),
+                        ("tokens that were written", lambda found: sum(row["written"] for row in found["requests"]))):
+        one, two = (sum(map(count, side)) for side in (before, after))
+        lines.append(f"  {what}: {one} and {two}" + (f" ({(two - one) / one:+.0%})" if one else ""))
+    return said, "\n".join(lines)
+
+
+def results(folders):
+    found = []
+    for folder in folders:
+        path = Path(folder, "result.json")
+        if not path.is_file():
+            raise Stopped(f"There is no result in {folder}: run `result` there first")
+        found.append(json.loads(path.read_text(encoding="utf-8")))
+    if len({one["version"] for one in found}) > 1 or len({one["begins"] for one in found}) < len(found):
+        raise Stopped("Each side is one version, with one folder for each client that begins")
+    return found
+
+
+def command(argv=None):
+    options = argparse.ArgumentParser(prog="python -m scripts.trials.growing", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    options.add_argument("what", choices=("prepare", "next", "run", "result", "compare"))
+    options.add_argument("folder", type=Path, nargs="+")
+    options.add_argument("--atipspec", metavar="PROGRAM", help="the version to try. The one of this terminal, if nothing is said")
+    options.add_argument("--begins", choices=CLIENTS, default="claude", help="the client of the first request")
+    options.add_argument("--short", action="store_true", help="only the first six requests")
+    options.add_argument("--run", action="store_true", help="start the clients. It spends your account")
+    options.add_argument("--with", dest="after", type=Path, nargs="+", default=[], metavar="FOLDER", help="the folders of the other version")
+    args = options.parse_args(argv)
+    if args.what == "compare":
+        if not args.after:
+            raise Stopped("Say with what: compare FOLDER... --with FOLDER...")
+        tell(contrast(results(args.folder), results(args.after))[1])
+        return 0
+    if len(args.folder) > 1:
+        raise Stopped("One folder at a time")
+    trial = runner.Trial(args.folder[0].resolve())
+    {"prepare": lambda: prepare(trial, args.atipspec, args.begins), "next": lambda: by_hand(trial, args.short),
+     "run": lambda: run(trial, args.short, args.run), "result": lambda: result(trial)}[args.what]()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(runner.main(command))

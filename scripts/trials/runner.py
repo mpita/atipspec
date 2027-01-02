@@ -14,7 +14,7 @@ import shutil
 import subprocess
 import sys
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from uuid import uuid4
 
@@ -33,14 +33,12 @@ class Stopped(Exception):
 
 @dataclass(frozen=True)
 class Trial:
-    """A folder with the copies, what was said in them and what came of it. ``programs``: how each client is started."""
+    """A folder with the copies, what was said in them and what came of it. ``programs``: how each client is started, and ``more``:
+    what its environment has besides that of the person."""
 
     place: Path
-    programs: dict
-
-    @classmethod
-    def at(cls, place, programs=None):
-        return cls(Path(place).resolve(), programs or {client: [client] for client in CLIENTS})
+    programs: dict = field(default_factory=lambda: {client: [client] for client in CLIENTS})
+    more: dict = field(default_factory=dict)
 
     @property
     def record(self):
@@ -59,6 +57,7 @@ class Trial:
     def environment(self):
         """That of a person at their terminal, where `atipspec` is the version of this trial."""
         env = {key: value for key, value in os.environ.items() if not key.startswith(MARKS) or key in KEPT}
+        env |= self.more
         return {**env, "PATH": os.pathsep.join([str(self.place / "bin"), env.get("PATH", "")])}
 
     def atipspec(self, folder, *args):
@@ -78,7 +77,7 @@ def start(trial, program):
     """A new folder for a trial of one version of AtipSpec, the one of ``program``. Returns what is known of it."""
     if trial.place.exists() and any(trial.place.iterdir()):
         raise Stopped(f"{trial.place} is not empty. It is not touched: say another folder")
-    found = shutil.which(program or "atipspec")
+    found = shutil.which(program or "atipspec", path=trial.environment()["PATH"])
     if not found:
         raise Stopped(f"There is no {program or 'atipspec'} to try")
     (trial.place / "bin").mkdir(parents=True)
@@ -86,7 +85,7 @@ def start(trial, program):
     said = trial.atipspec(trial.place, "--version")
     if said.returncode:
         raise Stopped(f"{found} does not start: {said.stderr.strip()[:300]}")
-    return {"version": said.stdout.split()[-1], "conversations": {}}
+    return {"version": said.stdout.split()[-1].removeprefix("v"), "conversations": {}}
 
 
 def prepare(trial, source, folder):
@@ -146,7 +145,7 @@ def _thread(said):
 
 def keep(trial, client, folder, session):
     """A copy of the file of a conversation, that the client may delete later, and what it says."""
-    found = next((path for path in transcripts.files(client, folder) if path.stem.endswith(session)), None)
+    found = next((path for path in transcripts.files(client, folder, trial.environment()) if path.stem.endswith(session)), None)
     if not found:
         raise Stopped(f"{client} kept no file of the session {session}")
     place = trial.place / "transcripts"

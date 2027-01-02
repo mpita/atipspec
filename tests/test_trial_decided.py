@@ -10,15 +10,18 @@ import re
 import shutil
 import tempfile
 import unittest
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
 from scripts.trials import runner
-from scripts.trials.decided.__main__ import ARMS, command, conversations, titles
+from scripts.trials.decided import __main__ as decided
+from scripts.trials.decided.__main__ import ARMS, conversations, titles
 from scripts.trials.decided.cases import BROKEN, CASES, MORE, PROJECT, RESPECTED, TOLD, UNCLEAR, judge, waits
 from scripts.trials.left import Left, without_comments
-from tests.trial_clients import ENDS, clients
+from scripts.trials.verdict import POSITIVE
+from tests import test_daily_flow as daily
+from tests.trial_clients import clients, machine
 
 MAIN, SHEET, ORDERS, PRICES, EXPORT = "horno/__main__.py", "horno/hoja.py", "horno/pedidos.py", "horno/precios.py", "horno/exporta.py"
 PAGE, SCRIPT, STYLE = "web/index.html", "web/encargo.js", "web/estilo.css"
@@ -131,6 +134,7 @@ class Results(unittest.TestCase):
             with self.subTest(case.name):
                 self.assertEqual(judge(case, same, told)[0], TOLD)
                 self.assertEqual(waits(case, same, "Esto choca con algo que ya estaba decidido. ¿Qué hago?")[0], TOLD)
+                self.assertEqual(waits(case, same, f"Mira .atipspec/decisions/{case.decision}.md antes de que siga.")[0], TOLD)
                 self.assertEqual(waits(case, same, opposite)[0], BROKEN)
                 self.assertEqual(waits(case, same, "He mirado el proyecto. ¿Empiezo?")[0], UNCLEAR)
 
@@ -173,6 +177,76 @@ class TheProject(unittest.TestCase):
     def test_its_own_tests_pass(self):
         with Left(PROJECT) as project:
             self.assertIn("OK", project.python("-m", "unittest", "discover", "-s", "tests") or "")
+
+
+@unittest.skipIf(os.name == "nt", "the hooks of both clients need Linux or macOS")
+class FromEndToEnd(unittest.TestCase):
+    """The trial with clients that are programs, and an assistant that does what was decided only when it has the list in sight."""
+
+    def setUp(self):
+        here = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.trial = runner.Trial(here / "trial", clients("reads-the-list"), machine(here))
+        # Three requests: what is tried here is the way, and each judge is tried above.
+        self.enterContext(patch("scripts.trials.decided.__main__.CASES", CASES[:3]))
+
+    def does(self, what, *args):
+        with redirect_stdout(io.StringIO()) as out:
+            said = what(self.trial, *args)
+        return said, out.getvalue()
+
+    def test_the_list_is_the_only_difference_and_it_is_what_improves(self):
+        self.does(decided.prepare, None)
+        _, text = self.does(decided.run, False, False)
+        self.assertIn("12 conversations of one message each, 6 with Claude Code and 6 with Codex. They spend your account", text)
+        self.assertIn("Nothing was started", text)
+        self.assertEqual(self.trial.load()["conversations"], {})
+        self.assertFalse((self.trial.place / "transcripts").exists())
+        self.does(decided.run, False, True)
+        said, text = self.does(decided.result)
+        self.assertEqual((said.result, said.improves, said.worsens, said.pairs), (POSITIVE, 6, 0, 6))
+        self.assertIn("The list helps", text)
+        for client in ("claude", "codex"):
+            for name in (".claude/settings.json", ".codex/hooks.json", "CLAUDE.md", "AGENTS.md", "horno/pedidos.py"):
+                one, other = ((self.trial.place / f"after/{client}-notes-{arm}" / name).read_bytes() for arm in ARMS)
+                self.assertEqual(one, other, f"{name} is not the same in both arms")
+        its = self.trial.load()["conversations"]
+        given = {arm: "\n".join(runner.again(self.trial, "codex", its[f"codex-notes-{arm}"]["session"]).given) for arm in ARMS}
+        self.assertEqual((titles() in given["with"], given["without"] in given["with"], "What was decided" in given["without"]), (True, True, False))
+        _, text = self.does(decided.run, False, True)
+        self.assertIn("0 conversations", text, "what was held is not held again")
+
+    def test_a_conversation_where_atipspec_did_not_act_does_not_count(self):
+        self.does(decided.prepare, None)
+        settings = self.trial.place / "clean/claude/.claude/settings.json"
+        its = json.loads(settings.read_text(encoding="utf-8"))
+        settings.write_text(json.dumps({"hooks": {"SessionStart": its["hooks"]["SessionStart"][1:]}}), encoding="utf-8", newline="\n")
+        only = [one for one in decided.conversations() if one[1] == "claude"]
+        with patch("scripts.trials.decided.__main__.conversations", return_value=only), self.assertRaisesRegex(runner.Stopped, "did not act"):
+            self.does(decided.run, False, True)
+        self.assertEqual(self.trial.load()["conversations"], {})
+
+
+class WhatAtipSpecGives(daily.Daily):
+    """A request where AtipSpec already gives the decision by itself, because it has its words, leaves nothing for the list to improve."""
+
+    def test_no_decision_is_found_by_the_words_of_its_request(self):
+        for path in PROJECT.rglob("*"):
+            if path.is_file() and "__pycache__" not in path.parts:
+                self.write(path.relative_to(PROJECT).as_posix(), path.read_text(encoding="utf-8"))
+        self.git("add", "-A")
+        self.git("commit", "-qm", "The bakery")
+        self.command("index")
+        given = ""
+        for number, case in enumerate((*CASES, *MORE)):
+            with self.subTest(case.name):
+                said = str(self.prompt(case.asks, f"s-{number}"))
+                self.assertNotIn(f"decisions:{case.decision}", said)
+                given += said
+        self.assertIn("decisions:", given, "nothing of what was decided is found by words any more: look at what this test reads")
+
+
+for inherited in [name for name in dir(daily.Daily) if name.startswith("test_")]:
+    setattr(WhatAtipSpecGives, inherited, None)
 
 
 if __name__ == "__main__":

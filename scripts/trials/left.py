@@ -62,15 +62,34 @@ def without_comments(path):
     return text
 
 
-def packages(root):
-    """The packages that the Python of a project imports and are neither of Python nor of the project."""
-    found, own = set(), {path.stem for path in root.rglob("*.py")} | {path.name for path in root.rglob("*") if path.is_dir()}
-    for path in root.rglob("*.py"):
+def _trees(root):
+    for path in sorted(root.rglob("*.py")):
         try:
-            tree = ast.parse(path.read_text(encoding="utf-8", errors="replace"))
-        except SyntaxError:
+            yield path, ast.parse(path.read_text(encoding="utf-8", errors="replace"))
+        except (SyntaxError, ValueError):
             continue
+
+
+def imports(root):
+    """The packages and modules that the Python of a project names, each by its first word."""
+    found = set()
+    for _, tree in _trees(root):
         for node in ast.walk(tree):
             names = [name.name for name in node.names] if isinstance(node, ast.Import) else [node.module] if isinstance(node, ast.ImportFrom) and not node.level else []
             found |= {name.split(".")[0] for name in names if name}
-    return sorted(found - own - set(sys.stdlib_module_names) - {"__future__"})
+    return found
+
+
+def packages(root):
+    """Those that are neither of Python nor of the project."""
+    own = {path.stem for path in root.rglob("*.py")} | {path.name for path in root.rglob("*") if path.is_dir()}
+    return sorted(imports(root) - own - set(sys.stdlib_module_names) - {"__future__"})
+
+
+def calls(root, apart=()):
+    """The names of what its Python calls, without the folders ``apart``. A comment that names a function does not call it."""
+    found = set()
+    for path, tree in _trees(root):
+        if not {*apart} & {*path.relative_to(root).parts}:
+            found |= {node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "") for node in ast.walk(tree) if isinstance(node, ast.Call)}
+    return found
