@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import random
+import re
 import shutil
 import tempfile
 import unittest
@@ -377,7 +378,7 @@ class WhatIsAnswered(Outside, Fixture):
         for path, said in (("main.go", "no file writes its name. Who uses it is not known: the imports of .go files are not read"), ("notes.md", "nothing is linked to it. Who names a document is not looked for"),
                            ("src", "not known, as it is not in the index"), ("gone.py", "not known, as it is not in the index")):
             with self.subTest(path):
-                self.assertIn(f"Used by: {said}\n", self.run_cli("impact", path))
+                self.assertRegex(self.run_cli("impact", path), rf"Used (?:from outside )?by: {re.escape(said)}\n")
         self.assertIn("Used by: nothing with that relation\n", self.run_cli("impact", "src/a.py", "--relation", "calls"))
         self.assertIn("Used by (1 files, 0 only by name):\n  src/b.py:1", self.run_cli("impact", "src/a.py"))
 
@@ -468,7 +469,7 @@ class InAConversation(Work):
 def everything(db):
     """All that reading the files leaves, but when it was."""
     return {table: {tuple(row) for row in db.execute(f"SELECT {columns} FROM {table}")} for table, columns in
-            {"nodes": "*", "edges": "*", "imports": "*", "files": "id,repo,path,sha,issue", "search": "id,title,body"}.items()}
+            {"nodes": "*", "edges": "*", "imports": "*", "names": "*", "words": "*", "files": "id,repo,path,sha,issue", "search": "id,title,body"}.items()}
 
 
 class TwoCopies:

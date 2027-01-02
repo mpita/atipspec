@@ -481,7 +481,8 @@ Find current and observed nodes. Request history explicitly for retired decision
 of a specification says is given as that, with the state `proposed`. The answer, at
 most 1500 characters, gives each definition of that exact name as `path:first-last` line with the
 files and lines that use it, then a few other matches. A use that a link of the index has is given as it is.
-Other indexed files that write the name as a word, comment lines aside, are listed as `by name`:
+In JavaScript and TypeScript an import decides, and a word is no use: [below](#who-takes-it) it says how. Of anything
+else, other indexed files that write the name as a word, comment lines aside, are listed as `by name`:
 first those that import the file or a re-export of it (under the new name too, when it is exported
 as another), then the rest. Not every one of them: for a function or class (not a method), a file that
 defines the same name at its top level, or calls another definition of it, and imports neither the
@@ -495,11 +496,11 @@ is said only when it was looked for and there is none of them. It also says when
 files could not be analysed, and it counts what it leaves out.
 
 `--json` gives every hit with the earlier fields plus `path`, `line`, `end`, `also` when there is one
-and, for definitions, `used_by`, whole, and `could_use`, with the `path`, the `line` and what it `imports`
-(`*` is what is known only while it runs); `workspace search` keeps printing JSON.
+and, for definitions, `used_by`, whole, `could_use`, with the `path`, the `line` and what it `imports`
+(`*` is what is known only while it runs), and `not_looked_for`, what can be said when there is none of them;
+`workspace search` keeps printing JSON.
 
-Over MCP, `search` and `graph` cut long `used_by`, `users`, `could_use`, `tests` and `symbols` lists: `..._more`
-counts what is left and `all` is the command that prints it, with the same `--depth`, `--limit`,
+Over MCP, `search` and `graph` cut long `used_by`, `users`, `could_use`, `tests` and `symbols` lists: `..._more` counts what is left and `all` is the command that prints it, with the same `--depth`, `--limit`,
 `--relation` and `--history`. The definitions of one `search` share 40 `used_by` entries.
 
 Known limits of these uses:
@@ -509,11 +510,27 @@ Known limits of these uses:
 - A name built at run time (`getattr`, string concatenation, reflection) is not seen.
 - A rename that happens by assignment (`alias = name`) or by JavaScript destructuring
   (`{name: other}`) is not followed: the line that does it is listed, the uses of the new name are not. A re-export is followed through
-  `import` and `export` statements (CommonJS `exports` too) and `*`; a JS/TS file that exports something is
-  also taken to pass on any name it writes on its own, not as a member.
+  `import` and `export` statements and `*`. A file with `exports` (CommonJS) that takes another one whole is
+  taken to hand on what it writes on its own and does not define.
 - Only definitions have users: functions, classes, tests, operations and JS/TS `const` declarations.
   A Python module constant or a JS class method is not one; search the text for it.
 - `by name` can be another thing that happens to share the name.
+- Each file that is listed `by name` is opened to say its line: a name that thousands of files write takes longer.
+
+#### Who takes it, in JavaScript and TypeScript { #who-takes-it }
+
+What a module defines is used only by who takes it with an import that reaches it, also through other files that hand
+it on: `export { Card } from "./Card"`, `export *`, with another name or as `default`. It is given as sure, with the line
+where the file uses it. Who writes the same word and takes it from a library or from another file, or from nowhere, is not
+listed. If nobody takes it, it says `no import takes it` or, of a file, `no file imports it`; of that file, what writes its
+name with its extension is listed then, as the page that loads it.
+
+It stays as a hint, `by name`:
+
+- when the import does not say what it takes (`import * as ui`, `import()` or `require()` with no names) and the file writes the name;
+- when the file takes it and also defines something with that name;
+- when no import has to say it: a script with no `import` nor `export`, a `.d.ts`, and what a module leaves in `window` or `globalThis`;
+- when a `package.json` asks for a tool that imports by itself (Nuxt, `unplugin-auto-import`, `unplugin-vue-components`): who calls it, or writes it as a tag.
 
 #### What an import names { #what-an-import-names }
 
@@ -563,8 +580,8 @@ relative to the current folder or to the workspace (with several repositories, a
 them when no other has that file); an ambiguous path lists the candidates. `graph` takes the same.
 The answer, at most 1500 characters, lists what the file defines, the files that use it with the
 names they use, and its tests (`by name` when only the test file's name links them). Besides the
-graph's links, a file that writes a name the file defines is listed `by name`, last unless it imports
-the file. Methods are listed only where the graph links them: use `search Class.name`. For a file with no names that the map
+graph's links, it lists who takes by an import a name the file defines or, when it is no JavaScript or TypeScript
+module, who writes it, `by name` and last unless it imports the file. Methods are listed only where the graph links them: use `search Class.name`. For a file with no names that the map
 reads (`.html`, `.css`), what writes the name of the file is listed, also `by name`. `--depth`
 goes on from linked and importing files, and past the first step follows the graph's links only. A file that was deleted
 is still told with who imports it. When no use is found it says why if it was not looked for: what is not in the index, a document, or a

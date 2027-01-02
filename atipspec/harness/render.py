@@ -403,7 +403,7 @@ def found(hits, query, notes):
             continue
         could = _could(hit["could_use"], "    ")
         if not users:
-            lines += ["  used by: " + ("not known" if could else "no mention in the indexed files"), *could]
+            lines += ["  used by: " + ("not known" if could else hit["not_looked_for"] or "no mention in the indexed files"), *could]
             continue
         lines.append("  used by:")
         lines += [*_rows(users, room, lambda kept: f"    +{len(users) - kept} more: {command} --json"), *could]

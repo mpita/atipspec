@@ -256,6 +256,16 @@ class EveryUse(Outside, Fixture):
         self.assertEqual(self.users("registered")["pkg/core.py"]["line"], 13)
         self.assertEqual(self.users("deco")["pkg/core.py"]["line"], 20)
 
+    def test_a_module_that_another_hands_on_is_all_of_it(self):
+        self.write("pkg/__init__.py")
+        self.write("pkg/core.py", "def helper():\n    return 1\n")
+        self.write("middle.py", "from pkg import core\n")
+        self.write("z_user.py", "from middle import core\n\nhold(core.helper)\n")
+        self.write("a_word.py", "helper = 1\n")
+        self.write("a_mention.py", "x.helper\n")
+        (hit,) = [hit for hit in json.loads(self.run_cli("search", "helper", "--json")) if "used_by" in hit]
+        self.assertEqual([user["path"] for user in hit["used_by"]], ["z_user.py", "a_mention.py", "a_word.py"])  # who gets to it by its imports goes first
+
     def test_a_star_reexport_and_a_submodule_named_from_its_package_are_followed(self):
         self.write("pkg/__init__.py", "from .core import *\n")
         self.write("pkg/core.py", "def helper():\n    return 1\n")
@@ -267,7 +277,7 @@ class EveryUse(Outside, Fixture):
     def test_a_javascript_require_that_takes_names_is_a_use(self):
         self.write("lib.js", "export function greet() {}\n")
         self.write("app.js", "const {greet} = require('./lib')\ngreet()\n")
-        self.assertEqual((self.users("greet")["app.js"]["line"], self.users("greet")["app.js"]["by"]), (2, "name"))
+        self.assertEqual((self.users("greet")["app.js"]["line"], self.users("greet")["app.js"]["by"]), (2, "link"))
 
     def test_importers_come_first_and_another_binding_of_the_name_is_not_mixed_in(self):
         self.write("z/core.py", "def helper():\n    return 1\n")
@@ -535,7 +545,7 @@ class EveryUse(Outside, Fixture):
             "words.js": "require('./core');\n" + fill("import ") + " run\n",
             "taken.js": "require('./core');\n" + fill("const {") + " run\n",
             "comments.js": "require('./core');\nrun; " + fill("/* ") + "\n",
-            "decls.js": "".join(f"function f{n}() {{}}\n" for n in range(30_000)) + "run\n",
+            "decls.js": "require('./core');" + "".join(f"function f{n}() {{}}\n" for n in range(30_000)) + "run\n",
             "blank.js": "".join(f"{' ' * n}function g{n}() {{\n" for n in range(600)) + "\n" * 500_000,
             "api.json": json.dumps({"openapi": "3.1.0", "info": {"title": "a", "version": "1"}, "paths": {
                 f"/r{n}": {"get": {"responses": {}}} for n in range(12_000)}}),
@@ -591,6 +601,132 @@ class EveryUse(Outside, Fixture):
         self.assertEqual({len(h["used_by"]) + h.get("used_by_more", 0) for h in hits}, {1})
 
 
+CARD = "export function Card({ front }) {\n  return <button>{front}</button>\n}\n"
+
+
+class OnlyWhoTakesIt(Outside, Fixture):
+    maxDiff = None
+
+    """In JavaScript and TypeScript nobody uses what a module defines without an import that says so: a word is no use of it."""
+
+    run_cli = CodeMap.run_cli
+
+    def files(self, **said):
+        """``said``: {name of the file, with __ for / and its extension after _: its text}"""
+        for name, text in said.items():
+            self.write(name.replace("__", "/").rpartition("_")[0] + "." + name.rpartition("_")[2], text)
+
+    def users(self, name, path):
+        """{file: (line, how it is known)} of one definition."""
+        (hit,) = [hit for hit in json.loads(self.run_cli("search", name, "--json", "--limit", "100")) if "used_by" in hit and hit["path"] == path]
+        return {user["path"]: (user["line"], user["by"]) for user in hit["used_by"]}
+
+    def touched(self, path):
+        return {user["path"]: user["by"] for user in json.loads(self.run_cli("impact", path, "--json"))["users"]}
+
+    def test_a_word_is_not_a_use(self):
+        self.files(ui__Card_tsx=CARD, ui__List_tsx='import { Card } from "./Card"\n\nexport const List = () => <Card front="a" />\n',
+                   other__Card_tsx=CARD, other__Use_tsx='import { Card } from "./Card"\n\nexport const Use = () => <Card front="b" />\n',
+                   lib_tsx='import { Card, Progress } from "@mantine/core"\n\nexport const Week = () => <Card.Section><Card /></Card.Section>\n',
+                   own_tsx='import { List } from "./ui/List"\n\nconst Card = () => <List />\nexport const Own = () => <Card />\n',
+                   text_tsx='export const title = "Card (3)"\nexport const Title = () => <h2>Card</h2>\n', typed_ts="/**\n * What a Card shows.\n */\nexport interface Shown { Card: string }\n",
+                   words_json='{"Card": "Tarjeta"}\n', page_css=".Card { color: red }\n", server_py="class Card:\n    pass\n\n\nCard()\n", page_html="<p>Card</p>\n")
+        for path, user in (("ui/Card.tsx", "ui/List.tsx"), ("other/Card.tsx", "other/Use.tsx")):
+            self.assertEqual(self.users("Card", path), {user: (3, "link")})
+            self.assertEqual(self.touched(path), {user: "link"})
+        text = self.run_cli("impact", "ui/Card.tsx")
+        self.assertIn("Used by (1 files, 0 only by name):\n  ui/List.tsx:1", text)
+
+    def test_what_goes_through_another_file_is_followed_to_who_takes_it(self):
+        self.files(ui__Card_tsx=CARD + "export function Lid() {}\nexport default Lid\n", ui__index_ts='export * from "./Card"\nexport { default as Cover } from "./Card"\nexport { Card as Tile } from "./Card"\nexport const other = 1\n',
+                   ui__again_ts='import { Card as Inner } from "./Card"\nimport * as all from "./Card"\nexport { Inner as Box, all as boxes }\n',
+                   a_tsx='import { Card } from "./ui"\n\nexport const A = () => <Card />\n', b_tsx='import {\n  other,\n  Tile as Own,\n} from "./ui"\n\nexport const B = () => <Own />\n',
+                   c_tsx='import { Box } from "./ui/again"\n\nexport const C = () => <Box />\n', d_tsx='import { other } from "./ui"\n\nexport const Card = other\n',
+                   e_tsx='import { Cover } from "./ui"\n\nexport const E = () => <Cover />\n', f_tsx='import { boxes } from "./ui/again"\n\nexport const F = () => <boxes.Card />\n')
+        every = {"a.tsx": (3, "link"), "b.tsx": (6, "link"), "c.tsx": (3, "link"), "f.tsx": (3, "name")}
+        self.assertEqual({path: how for path, how in self.users("Card", "ui/Card.tsx").items() if "ui/" not in path}, every)
+        self.assertEqual({path: how for path, how in self.users("Lid", "ui/Card.tsx").items() if "ui/" not in path}, {"e.tsx": (3, "link")})
+        self.assertEqual({path: how for path, how in self.touched("ui/Card.tsx").items() if "ui/" not in path}, {**{path: how for path, (_, how) in every.items()}, "e.tsx": "link"})
+
+    def test_every_way_to_take_it_is_one(self):
+        ways = {
+            "import { run } from './core'\nrun()": "link", "import { type Shape, run as go } from './core'\ngo()": "link", "import def, { run } from './core.js'\nrun()": "link",
+            "import type { run } from './core'\nlet a: typeof run": "link", "import { type run } from './core'\nlet a: typeof run": "link", "export { run } from './core'": "link", "export { run as other } from './core'": "link",
+            "const { run } = require('./core')\nrun()": "link", "const { run: go } = require('./core')\ngo()": "link", "const { run } = await import('./core')\nrun()": "link",
+            "const go = require('./core').run\ngo()": "name", "import * as core from './core'\ncore.run()": "link", "const core = require('./core')\ncore.run()": "link",
+            "import * as core from './core'\nhand(core.run)": "name", "import('./core').then(({ run }) => run())": "name", "import {run}from'./core'\nrun()": "name",
+            "export * from './core'": None, "import { Shape } from './core'\nconst run = 1": None, "import './core'": None, "import { run } from 'library'\nrun()": None, "run()": None, "x.run()": None,
+        }
+        self.write("core.ts", "export function run() {}\nexport interface Shape {}\n")
+        for number, text in enumerate(ways):
+            self.write(f"way{number:02}.ts", text + "\n")
+        found = self.users("run", "core.ts")
+        self.assertEqual({text: found.get(f"way{number:02}.ts", (0, None))[1] for number, text in enumerate(ways)}, ways)
+
+    def test_every_way_to_hand_it_on_is_one(self):
+        ways = {"export function run() {}": "{ run }", "export const run = () => 1": "{ run }", "const run = () => 1\nexport { run }": "{ run }", "const run = () => 1\nexport { run as go }": "{ go }",
+                "export default function run() {}": "any", "function run() {}\nexport default run": "any", "const run = () => 1\nexport default memo(run)": "any", "class run {}\nexport = run": "any",
+                "const run = () => 1\nexport { run as default }": "any", "function run() {}\nmodule.exports = { run }": "{ run }", "function run() {}\nexports.run = run": "{ run }"}
+        for number, (text, name) in enumerate(ways.items()):
+            self.write(f"{number:02}/core.ts", text + "\n")
+            self.write(f"{number:02}/relay.ts", "export { default } from './core'\n" if name == "any" else "export * from './core'\n")
+            for where in ("core", "relay"):
+                self.write(f"{number:02}/{where}_user.ts", f"import {name} from './{where}'\n\nhold({name.strip('{ }')})\n")
+        for number, text in enumerate(ways):
+            with self.subTest(text):
+                found = self.users("run", f"{number:02}/core.ts")
+                self.assertEqual({path: how for path, how in found.items() if "user" in path}, {f"{number:02}/{where}_user.ts": (3, "link") for where in ("core", "relay")})
+
+    def test_what_a_module_does_not_hand_on_is_only_its_own(self):
+        self.files(core_ts="function inner() {}\nexport function outer() {\n  return inner()\n}\n", use_ts="import { outer } from './core'\n\nconst inner = outer()\nhold(inner)\n")
+        self.assertEqual(self.users("inner", "core.ts"), {"core.ts": (3, "link")})
+
+    def test_who_also_defines_one_of_that_name_is_in_doubt(self):
+        self.files(core_ts="export function run() {}\n", use_ts="import { run } from './core'\n\nexport function go() {\n  const run = 1\n  return run\n}\nrun()\n")
+        self.assertEqual(self.users("run", "core.ts"), {"use.ts": (4, "name")})
+
+    def test_nobody_imports_it_is_said_as_that(self):
+        self.files(core_ts="import './a.css'\nexport function run() {}\n", words_ts="export const text = 'run'\n")
+        self.assertIn("  used by: no import takes it", self.run_cli("search", "run"))
+        self.assertIn("Used by: no file imports it", self.run_cli("impact", "core.ts"))
+        self.write("page.html", '<script type="module" src="/core.ts"></script>\n')
+        self.assertEqual(self.touched("core.ts"), {"page.html": "name"})  # who loads it writes the name of the file
+        self.write("2026-01 a.css", "a { color: red }\n")
+        self.write("page.html", '<link rel="stylesheet" href="2026-01 a.css">\n')
+        self.assertEqual(self.touched("2026-01 a.css"), {"page.html": "name"})
+
+    def test_what_is_of_the_page_is_used_by_its_name(self):
+        """A script that is no module, what a module leaves in the page, and what a .d.ts says that there is."""
+        self.files(old_js="function save() {}\n", mod_js="import './x.js'\nfunction send() {}\nfunction hide() {}\nwindow.send = send\n", x_js="", all_d_ts="", page_html='<a onclick="save(); send(); hide()">a</a>\n')
+        self.write("all.d.ts", "export {}\ndeclare global {\n  interface Price {}\n}\n")
+        self.write("use.ts", "import './x.js'\n\nlet price: Price\n")
+        self.assertEqual(self.users("save", "old.js"), {"page.html": (1, "name")})
+        self.assertEqual(self.users("send", "mod.js"), {"mod.js": (4, "name"), "page.html": (1, "name")})
+        self.assertEqual(self.users("hide", "mod.js"), {})
+        self.assertEqual(self.users("Price", "all.d.ts"), {"use.ts": (3, "name")})
+        self.write("drawn.d.ts", "declare module 'drawn' {\n  export interface Line {}\n}\n")
+        self.write("draws.ts", "import type { Line } from 'drawn'\n\nlet line: Line\n")
+        self.assertEqual(self.users("Line", "drawn.d.ts"), {"draws.ts": (3, "name")})
+        self.assertEqual(self.touched("mod.js"), {"page.html": "name"})
+
+    def test_where_a_tool_imports_by_itself_its_name_is_a_hint(self):
+        self.files(composables__useCart_ts="export function useCart() {}\n", composables__useCart_test_ts="import { useCart } from './useCart'\n\nuseCart()\n", components__Lid_vue="<template><b>lid</b></template>\n",
+                   pages__index_vue="<script setup>\nconst cart = useCart()\n</script>\n<template><Lid :cart='cart' /></template>\n", pages__other_vue="<script setup>\nimport { useCart } from 'library'\nconst cart = useCart()\n</script>\n",
+                   text_ts="export const text = 'useCart and Lid'\n")
+        test = {"composables/useCart_test.ts": (3, "link")}
+        self.assertEqual(self.users("useCart", "composables/useCart.ts"), test)
+        self.write("package.json", '{"devDependencies": {"nuxt": "^3.0.0"}}\n')
+        self.assertEqual(self.users("useCart", "composables/useCart.ts"), {**test, "pages/index.vue": (2, "name")})
+        self.assertEqual(self.touched("components/Lid.vue"), {"pages/index.vue": "name"})
+
+    def test_python_is_as_it_was(self):
+        self.files(core_py="def run():\n    return 1\n", use_py="def go(x):\n    return x.run\n", use_js="run()\n")
+        self.assertEqual(self.users("run", "core.py"), {"use.js": (1, "name"), "use.py": (2, "name")})
+        self.write("perhaps.py", "try:\n    from library import run\nexcept ImportError:\n    def run():\n        return 2\n\nhold(run)\n")
+        self.write("other.py", "def run():\n    return 3\n\n\nhold(run)\n")
+        self.assertEqual(self.users("run", "core.py"), {"perhaps.py": (7, "name"), "use.js": (1, "name"), "use.py": (2, "name")})
+
+
 class TheLengthOfAnAnswer(unittest.TestCase):
     def test_it_is_never_over_its_limit(self):
         """With no tests, and whatever the length of each path is."""
@@ -605,6 +741,22 @@ class WhatOneAnswerReads(Outside, Fixture):
     """An answer opens who writes what was asked, and not the whole project; and two of them are the same text."""
 
     run_cli = CodeMap.run_cli
+
+    def test_only_who_writes_it_is_opened(self):
+        self.write("core.py", "def run():\n    return 1\n\n\ndef own():\n    return 3\n")  # each part has one of its own
+        self.write("use.py", "import core\n\nhold(core.run)\n")
+        self.write("core.ts", "export function walk() {}\n")
+        self.write("use.ts", "import { walk } from './core'\n\nhold(walk)\n")
+        for n in range(40):
+            self.write(f"many/part_{n:02}.py", "# run() and walk()\nrunning = 'nothing'\n\n\ndef own():\n    return 2\n")
+            self.write(f"many/part_{n:02}.ts", "export const walk = 2\n")
+        self.run_cli("index")
+        opened, text = set(), graph._Map.text
+        with patch.object(graph._Map, "text", lambda m, ref: opened.add(ref) or text(m, ref)):
+            for argv, files in ((("search", "run"), {"core.py", "use.py"}), (("impact", "core.py"), {"use.py"}), (("impact", "core.ts"), {"core.ts"}), (("search", "nothing_has_it"), set())):
+                opened.clear()
+                self.assertIn(argv[1], self.run_cli(*argv))
+                self.assertLessEqual(opened, {f"file:root:{file}" for file in files}, argv)
 
     def test_the_map_of_the_start_has_one_order(self):
         names = [f"folder_{letter}" for letter in "qzmbxaktwcor"]

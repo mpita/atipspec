@@ -226,7 +226,8 @@ program runs is not known: then it keeps which files it could be. The
   are not symbols there.
 - `search` and `impact` add `by name` indexed files that write a name, so a use that
   no link has is listed but not proven; a file with a definition of the
-  same name of its own can be left out. Names built at run time,
+  same name of its own can be left out. Of a JavaScript or TypeScript module they
+  do not: only who takes the name by an import uses it, and a word is another thing. Names built at run time,
   renames by assignment and files that are not indexed or not read are not seen
   (the CLI reference lists them).
 

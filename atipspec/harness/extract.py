@@ -12,7 +12,7 @@ from .. import frontmatter
 from ..delivery import parse_spec
 from ..trust import digest
 from . import openapi
-from .graph import CODE, Graph
+from .graph import CODE, TEXT, Graph
 from .modules import OUTSIDE
 from .reader import SCRIPT
 from .memory import validate
@@ -73,7 +73,7 @@ def python(graph: Graph, owner: str, path: Path, text: str, revision: str):
         return None if target.startswith(OUTSIDE) else target
 
     imports = _own(meant, tree)
-    found, shared = {}, set()
+    found, shared, given = {}, set(), []
     # An import anywhere uses a file.
     for node in ast.walk(tree):
         if isinstance(node, (ast.Global, ast.Nonlocal)):
@@ -81,10 +81,13 @@ def python(graph: Graph, owner: str, path: Path, text: str, revision: str):
         specs = ()
         if isinstance(node, (ast.Import, ast.ImportFrom)):
             specs = [spec for _, spec in _written(node)]
+            given += [(name, spec, spec.partition("#")[2] or "*") for name, spec in _written(node) if "#" in spec]
         elif isinstance(node, ast.Call) and node.args and getattr(node.func, "attr", getattr(node.func, "id", "")) in ("import_module", "__import__"):
             specs = [_running(node)]
         for spec in specs:
             graph.imports(owner, spec, f"ast:{node.lineno}", revision, 0.8)
+    if given:  # a name that a module imports can be imported from it
+        graph.names(owner, [], given)
 
     imports.update(dict.fromkeys(shared))
 
@@ -155,22 +158,67 @@ def python(graph: Graph, owner: str, path: Path, text: str, revision: str):
         node = (real or nodes)[-1]
         kind = "class" if isinstance(node, ast.ClassDef) else "test" if node.name.startswith("test_") else "function"
         graph.node(owner, key, kind, title, body=(ast.get_docstring(node) or "")[:512], scope=f"repo:{prefix}",
-                   payload={**_span(node.lineno, node.end_lineno, [n.lineno for n in nodes if n is not node]), "held": digest(ast.dump(node).encode())})
+                   payload={**_span(node.lineno, node.end_lineno, [n.lineno for n in nodes if n is not node], node.col_offset), "held": digest(ast.dump(node).encode())})
 
 
 JS_KEYWORDS = {"if", "for", "while", "switch", "catch", "function", "return", "typeof", "new", "await",
                "import", "require", "super", "constructor", "class", "with", "do", "else", "in", "of", "void"}
 
 
-TEXT = r"""(?:"(?:[^"\\\n]++|\\.)*+"|'(?:[^'\\\n]++|\\.)*+'|`(?:[^`\\]++|\\.)*+`)"""
 COMMENT = re.compile(rf"({TEXT})|//[^\n]*+|/\*(?:[^*]++|\*(?!/))*+(?:\*/|\Z)", re.DOTALL)
 IMPORT = re.compile(rf"(?<![\w$.])(?:(?:from|import)\s*+(?=['\"])|(?:import|require)\s*+(\()\s*+)({TEXT})?+|{TEXT}", re.DOTALL)
 
 
+# What a script takes from each file, and what it hands on. What one of these begins to read, it reads once, whatever comes after.
+TAKES = re.compile(r"""import\s((?:[^;'"\s]++|\s++(?!from\b\s*+['"]))*+)(?:\s++from\s++['"]([^'"\s]+)['"])?+""")
+REQUIRES = re.compile(r"""(?:const|let|var|import)\s+(\{[^{}]*+\}|[\w$]+)\s*=\s*(?:await\s+)?(?:require|import)\(\s*['"]([^'"\s]+)['"]\s*\)(?:\.([\w$]+))?""")
+GIVES = re.compile(r"""export\b\s*+(?:type\s*+(?=[{*]))?+(?:\{([^{}]*+)\}|(\*)(?:\s*+as\s++([\w$]++))?+)(?:\s*+from\s*+['"]([^'"\s]++)['"])?+""")
+DEFINES = re.compile(r"""export\s++(default\s++)?+(?:(?:declare|abstract|async)\s++)*+(?:(?:const\s++enum|const|let|var|class|interface|type|enum|namespace|module|function)\b
+                     \s*+\*?\s*+([\w$]++|\{[^{}]*+\}|\[[^\[\]]*+\])|([^\n;{]*+))""", re.VERBOSE)
+WHOLE = re.compile(r"""\bexports\s*+=\s*+require\(\s*+['"]([^'"\s]++)""")
+
+
+def _pieces(said):
+    """[(name, what it is called from there on)] of a list between braces: `a`, `a as b`, `type a` or, of a require, `a: b`."""
+    found = []
+    for piece in said.split(","):
+        words = re.findall(r"[\w$]+", piece.partition("=")[0])
+        words = words[1:] if words[:1] == ["type"] and words[1:2] not in ([], ["as"]) else words
+        found += [("*" if "..." in piece else words[0], words[-1])] if words else []
+    return found
+
+
+def _names(code, specs):
+    """([what a script takes: (from where, its name there, its name here)], [what it hands on: (its name for others, from where, its name there)]).
+    * is all of it. From where is empty for what is of the script itself, and its name for others when nobody can tell which ones they are."""
+    taken, given = [], []
+    for clause, spec in TAKES.findall(code):
+        outside, _, inside = clause.partition("{")
+        names = [name.split() for name in outside.split(",")] if spec else []
+        taken += [(spec, "*" if name[0] == "*" else "default", name[-1]) for name in names if name and not (name == ["type"] and inside)]
+        taken += [(spec, *pair) for pair in _pieces(inside)] if spec else []
+    for what, spec, member in REQUIRES.findall(code) if "require(" in code or "import(" in code else ():
+        taken += [(spec, *pair) for pair in _pieces(what)] if what[0] == "{" else [(spec, member or "*", what)]
+    here = {name: (spec, its) for spec, its, name in taken}
+    for inside, star, name, spec in GIVES.findall(code):
+        given += [(name or "*", spec, "*")] if star else [(other, *((spec, its) if spec else here.get(its, ("", its)))) for its, other in _pieces(inside)]
+    for default, name, said in DEFINES.findall(code):
+        words = re.findall(r"[\w$]+", name or said)
+        if default or said[:1] == "=":  # `memo(Card)` is still what this file calls Card; what it makes of something of another file is another thing
+            given += [("default", *here.get(word, ("", word))) for word in words if len(words) == 1 or word not in here] or [("default", "", "")]
+        elif name:
+            given += [(word, "", word) for word in words]
+    if not given and re.search(r"exports\b", code):
+        given = [("", "", ""), *(("" if its == "*" else name, spec, its) for spec, its, name in taken), *(("*", spec, "*") for spec in WHOLE.findall(code))]
+    told = {spec for spec, *_ in taken} | {spec for _, spec, _ in given}
+    return taken + [(spec, "*", "") for spec in specs if spec not in told], given
+
+
 def script_imports(graph: Graph, owner: str, path: Path, text: str, revision: str):
-    """Link a script, or the page that has one, to what it imports. Returns its text without comments, with every line where it was."""
+    """Link a script, or the page that has one, to what it imports. Returns its text without comments, with every line where it was, and
+    what it takes, as _names() says."""
     code = COMMENT.sub(lambda found: found[1] or re.sub(r"[^\n]", " ", found[0]), text)
-    line, at = 1, 0
+    line, at, specs = 1, 0, {}
     for found in IMPORT.finditer(code):
         called, said = found.groups()
         if said:  # with something else after it, as in "./a/" + name, that is only how it starts
@@ -184,7 +232,11 @@ def script_imports(graph: Graph, owner: str, path: Path, text: str, revision: st
         line, at = line + code.count("\n", at, start), start
         if spec and not re.search(r"\s", spec):  # with a space it is a text of the page
             graph.imports(owner, spec, f"js-pattern:{line}", revision, 0.65)
-    return code
+            specs[spec] = None
+    taken, given = _names(code, specs)
+    if taken or given:
+        graph.names(owner, taken, given)
+    return code, taken
 
 
 def javascript(graph: Graph, owner: str, path: Path, text: str, revision: str):
@@ -208,35 +260,20 @@ def javascript(graph: Graph, owner: str, path: Path, text: str, revision: str):
     ends = _closes(lines, {line for declared in symbols.values() for _, line, _ in declared})
     for name, declared in symbols.items():
         # The outermost one; of several, the last: the implementation after its overloads.
-        _, line, kind = min(reversed(declared), key=lambda found: found[0])
+        indent, line, kind = min(reversed(declared), key=lambda found: found[0])
         graph.node(owner, owner + "#" + name, kind, name, scope="repo:" + owner.split(":")[1],
-                   payload=_span(line, ends[line], [n for _, n, _ in declared if n != line]))
+                   payload=_span(line, ends[line], [n for _, n, _ in declared if n != line], indent))
         graph.edge(owner, owner, owner + "#" + name, "defines", "js-pattern", revision, 0.65)
 
-    def module(spec):
+    code, taken = script_imports(graph, owner, path, text, revision)
+    named, namespaces = {}, {}
+    for spec, its, name in taken:
         target = graph.modules.meant(owner, spec)[0]
-        return None if target.startswith(OUTSIDE) else target
-
-    code, named, namespaces = script_imports(graph, owner, path, text, revision), {}, {}
-    for clause, spec in re.findall(
-        r"""import\s((?:[^;'"\s]++|\s++(?!from\b\s*+['"]))*+)(?:\s++from\s++['"]([^'"\s]+)['"])?+""", code):
-        target = spec and module(spec)
-        if not target:
-            continue
-        clause = clause.strip()
-        if star := re.match(r"\*\s+as\s+([\w$]+)", clause):
-            namespaces[star.group(1)] = target
-            continue
-        default, _, rest = clause.partition("{")
-        if default.strip().rstrip(","):
-            namespaces[default.strip().rstrip(",").strip()] = target
-        for item in rest.rstrip("}").split(","):
-            original, _, alias = item.strip().partition(" as ")
-            if original.strip():
-                named[(alias or original).strip()] = target + "#" + original.strip()
-    for name, spec in re.findall(r"""(?:const|let|var)\s+([\w$]+)\s*=\s*require\(\s*['"]([^'"\s]+)['"]""", code):
-        if target := module(spec):
-            namespaces[name] = target
+        if name and not target.startswith(OUTSIDE):
+            if its in ("*", "default"):
+                namespaces[name] = target
+            else:
+                named[name] = target + "#" + its
     # A name that is imported, from anywhere, is not the file's own: a local of that name is another thing.
     imported = {name for clause in re.findall(
         r"""\bimport\s((?:(?!\bimport\s|\sfrom\b)[^;'"])*+)(?=\sfrom\b)|(?:const|let|var)\s+(\{[^{}]*+\}|[\w$]+)\s*=\s*(?:await\s+)?(?:require|import)\(""",
@@ -256,8 +293,9 @@ def javascript(graph: Graph, owner: str, path: Path, text: str, revision: str):
             graph.edge(owner, owner, target, "calls", f"js-pattern:{line_of(match.start())}", revision, 0.6)
 
 
-def _span(line, end, also):
-    return {"line": line, "end": end, **({"also": also} if also else {})}
+def _span(line, end, also, indent):
+    """Where a definition is. ``inside``: of something else, or of an `if`, so the rest of its file may mean another thing by that name."""
+    return {"line": line, "end": end, **({"also": also} if also else {}), **({"inside": True} if indent else {})}
 
 
 def _closes(lines, starts):

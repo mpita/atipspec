@@ -4,19 +4,23 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
 import tomllib
 import unittest
 from collections import defaultdict
+from contextlib import contextmanager
 from functools import cache
 from pathlib import Path, PurePosixPath
 from posixpath import dirname, join, normpath
 from unittest.mock import patch
 
 from atipspec.delivery import parse_spec
-from tests.example_projects import ENOUGH, EXAMPLES, NAMES, SCRIPTS, figures, measure, pairs, python_imports, script_imports, texts, truth
+from atipspec.harness.service import execute
+from atipspec.harness.workspace import Workspace
+from tests.example_projects import ENOUGH, EXAMPLES, LEFT, NAMES, SCRIPTS, figures, measure, pairs, python_imports, script_imports, texts, truth
 
 CODE = (".py", *SCRIPTS)
 PAGES = (".atipspec/specs/", ".atipspec/drafts/")
@@ -468,6 +472,34 @@ class WhatTheIndexFinds(unittest.TestCase):
     def test_documents_alone_import_nothing(self):
         nothing = {"found": 0, "wrong": []}
         self.assertEqual(measure("pool"), {"all": 0, "stored": nothing, "asked": nothing, "libraries": {}, "unknown": {}})
+
+
+class WhatImpactSays(unittest.TestCase):
+    """Of each file that the truth asks about: who uses it, and nobody else that has the word."""
+
+    @contextmanager
+    def asking(self, one):
+        """A copy of a project, and what `impact` says of a path of it."""
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve() / one.name
+            shutil.copytree(EXAMPLES / one.name, root, ignore=shutil.ignore_patterns(*LEFT))
+            ws = Workspace.initialize(root)
+            yield lambda path: execute(ws, "graph", start=path, direction="in")
+
+    def users(self, one, said, by=("link", "name")):
+        return sorted({user["path"] for user in said["users"] if user["path"] in one.files and user["by"] in by and not user["path"].startswith(".atipspec/")})
+
+    def test_what_the_truth_asks_about(self):
+        for one in examples():
+            with self.asking(one) as ask:
+                for question in one.said["questions"]:
+                    if question["kind"] == "impact" and "#" not in question["about"] and not question["about"].endswith("/"):
+                        with self.subTest(question["asks"]):
+                            said = ask(question["about"])
+                            self.assertEqual(self.users(one, said, by=("link",)), question["used_by"])
+                            self.assertEqual(set(self.users(one, said)) & {*question.get("never", ())}, set())
+                            if question["about"].endswith((".ts", ".tsx")):
+                                self.assertEqual(self.users(one, said), question["used_by"])
 
 
 if __name__ == "__main__":

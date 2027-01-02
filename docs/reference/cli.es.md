@@ -499,7 +499,8 @@ Busca nodos vigentes y observados. Pide el historial explícitamente para decisi
 que solo dice un borrador de una especificación se da como tal, con el estado `proposed`. La
 respuesta, de 1500 caracteres como máximo, da cada definición con ese nombre exacto como
 `ruta:primera-última` línea, con los archivos y líneas que la usan, y después algunas coincidencias
-más. Un uso que tiene un enlace del índice se da tal cual. Otros archivos indexados que escriban el nombre
+más. Un uso que tiene un enlace del índice se da tal cual. En JavaScript y TypeScript decide el import, y una palabra
+no es un uso: [más abajo](#who-takes-it) se dice cómo. De todo lo demás, otros archivos indexados que escriban el nombre
 como palabra, líneas de comentario aparte, se listan como `by name`: primero los que importan el
 archivo o una reexportación suya (también con el nombre nuevo, si se exporta como otro), luego el
 resto. No todos: para una función o clase (no un método), un archivo que define el mismo nombre en su
@@ -514,8 +515,9 @@ solo se dice cuando se ha buscado y no hay ninguno de ellos. También dice cuán
 coincidencias y qué archivos no se pudieron analizar, y cuenta lo que deja fuera.
 
 `--json` da cada resultado con los campos de antes más `path`, `line`, `end`, `also` cuando lo hay y,
-en las definiciones, `used_by`, completo, y `could_use`, con `path`, `line` y lo que importa en `imports`
-(`*` es lo que solo se sabe mientras se ejecuta); `workspace search` sigue imprimiendo JSON.
+en las definiciones, `used_by`, completo, `could_use`, con `path`, `line` y lo que importa en `imports`
+(`*` es lo que solo se sabe mientras se ejecuta), y `not_looked_for`, lo que se puede decir cuando no hay ninguno;
+`workspace search` sigue imprimiendo JSON.
 
 Por MCP, `search` y `graph` recortan las listas largas `used_by`, `users`, `could_use`, `tests` y `symbols`:
 `..._more` cuenta lo que queda y `all` es la orden que lo imprime,
@@ -530,12 +532,28 @@ Límites conocidos de estos usos:
 - Un nombre construido en ejecución (`getattr`, concatenación de cadenas, reflexión) no se ve.
 - Un cambio de nombre por asignación (`alias = name`) o por desestructuración de JavaScript
   (`{name: other}`) no se sigue: la línea que lo hace se lista, los usos del nombre nuevo no. Una reexportación se sigue por las
-  sentencias `import` y `export` (también `exports` de CommonJS) y por `*`; de un archivo JS/TS que exporta
-  algo se supone además que pasa cualquier nombre que escribe suelto, no como miembro.
+  sentencias `import` y `export` y por `*`. De un archivo con `exports` (CommonJS) que toma otro entero se supone que
+  pasa lo que escribe suelto y no define él.
 - Solo las definiciones tienen usuarios: funciones, clases, pruebas, operaciones y declaraciones
   `const` de JS/TS. Una constante de módulo de Python o un método de clase de JS no lo son; búscalos
   en el texto.
 - `by name` puede ser otra cosa que comparte el nombre.
+- Cada archivo que se lista `by name` se abre para decir su línea: un nombre que escriben miles de archivos tarda más.
+
+#### Quién lo toma, en JavaScript y TypeScript { #who-takes-it }
+
+Lo que define un módulo solo lo usa quien lo toma con un import que llega a él, también a través de otros archivos que lo
+pasan: `export { Card } from "./Card"`, `export *`, con otro nombre o como `default`. Se da como seguro, con la línea donde
+el archivo lo usa. Quien escribe la misma palabra y la toma de una librería o de otro archivo, o de ninguna parte, no se
+lista. Si nadie lo toma, dice `no import takes it` o, de un archivo, `no file imports it`; de ese archivo se lista entonces
+quien escribe su nombre con la extensión, como la página que lo carga.
+
+Queda como pista, `by name`:
+
+- cuando el import no dice qué toma (`import * as ui`, `import()` o `require()` sin nombres) y el archivo escribe el nombre;
+- cuando el archivo lo toma y además define algo con ese nombre;
+- cuando ningún import tiene que decirlo: un script sin `import` ni `export`, un `.d.ts`, y lo que un módulo deja en `window` o `globalThis`;
+- cuando un `package.json` pide una herramienta que importa por su cuenta (Nuxt, `unplugin-auto-import`, `unplugin-vue-components`): quien lo llama, o lo escribe como etiqueta.
 
 #### Qué nombra un import { #what-an-import-names }
 
@@ -585,8 +603,9 @@ nodo o una ruta normal, relativa a la carpeta actual o al workspace (con varios 
 también a uno de ellos cuando ningún otro tiene ese archivo); una ruta ambigua lista los
 candidatos. `graph` admite lo mismo. La respuesta, de 1500 caracteres como máximo, lista lo que
 define el archivo, los archivos que lo usan con los nombres que usan, y sus pruebas (`by name`
-cuando solo las une el nombre del archivo de prueba). Además de los enlaces del grafo, un archivo
-que escriba un nombre que el archivo define se lista `by name`, al final salvo que lo importe. Los
+cuando solo las une el nombre del archivo de prueba). Además de los enlaces del grafo, lista quien toma con un
+import un nombre que el archivo define o, cuando no es un módulo de JavaScript o TypeScript, quien lo escribe, `by name` y al
+final salvo que lo importe. Los
 métodos solo se listan donde el grafo los enlaza: usa `search Class.name`. De un archivo sin nombres que el mapa lea (`.html`, `.css`) se lista quien escribe el nombre del archivo, también `by name`. `--depth` solo continúa
 desde archivos enlazados o que importan, y tras el primer paso sigue solo los enlaces del grafo. De un archivo borrado se sigue
 diciendo quién lo importa. Cuando no encuentra ningún uso, dice por qué si no lo ha buscado: lo que no está en el índice, un documento, o un
