@@ -569,23 +569,26 @@ Alters      current (app/company.py), used by 21 files: app/bills.py, app/orders
 
 | Pede um teste | Não pede nada |
 |---|---|
-| Uma função, uma classe ou um valor que outro arquivo toma, ou o que usa dentro do seu arquivo | Um comentário, o que documenta o código e como ele é escrito |
-| O que um arquivo faz ao ser carregado, para todos os que o carregam | Algo novo que ninguém usa ainda: uma função, um valor, uma classe, ou um método de uma classe que não estende outra nem tem decoradores |
-| O que já não está ou tem outro nome, também se o trabalho mudou quem o usava | O que nenhum outro arquivo usa |
-| Um arquivo que foi apagado e que outros ainda nomeiam | Um tipo de TypeScript: não existe quando o programa roda |
-| O que um teste usa | Aquilo de que só os testes são feitos (`conftest.py`, uma ajuda em `tests/` ou `e2e/`) |
+| Uma função, uma classe ou um valor que outro arquivo toma, ou o que usa dentro do seu arquivo | Um comentário, o que documenta o código, como ele é escrito e o aspecto de uma página (`class`, `className`, `style`, um bloco `<style>`) |
+| O que um arquivo faz ao ser carregado, para todos os que o carregam. Também o que ele registra em outro lugar, e um import que o arquivo não usa | Algo novo que ninguém usa ainda: uma função, um valor, uma classe, ou um método de uma classe que não estende outra nem tem decoradores. A não ser que se registre em algum lugar |
+| O que já não está ou tem outro nome, também se o trabalho mudou, moveu ou apagou quem o usava | O que nenhum outro arquivo usa |
+| Um arquivo que foi apagado e que outros ainda nomeiam | Um tipo de TypeScript, e os tipos do que uma função recebe e devolve: não existem quando o programa roda |
+| O que um teste usa | Aquilo de que só os testes são feitos (`conftest.py`, o que há em `tests/`, `__tests__/` ou `e2e/`), enquanto não verifique menos do que antes |
+| As palavras de uma página: um título, o texto de um botão | |
 
-Na dúvida o arquivo inteiro conta como mudado, e um teste é pedido se alguém o usa: em uma linguagem que não é lida
-assim (`.vue`, `.svelte`, `.astro`), quando um arquivo não pode ser lido, quando nem um commit nem o trabalho têm o
-que havia, quando um módulo é entregue a outra coisa como um valor, e quando só se sabe ao executar qual arquivo é
-importado, ou qual dos seus nomes.
+Na dúvida o arquivo inteiro conta como mudado, e um teste é pedido se alguém o usa: quando não pode ser lido ou passa de 1 MB,
+quando o que uma página diz parece um comentário (`image/*`), quando nem um commit nem o trabalho têm o que havia, quando um
+módulo é entregue a outra coisa como um valor, e quando só se sabe ao executar qual arquivo é importado, ou qual dos seus
+nomes. Se nada tem o que havia, a linha diz isso: `it cannot be told what changed in …`.
 
-Python é lido com a sua própria gramática. JavaScript e TypeScript, pelas suas palavras e chaves, e o que ali não se entende é
-de todo o arquivo. Uma mudança de mais de 20 arquivos precisa dos seus testes, mude o que mudar.
+Python é lido com a sua própria gramática, e os tipos que declara contam, porque há programas que os leem. JavaScript e
+TypeScript, pelas suas palavras e chaves, e o que ali não se entende é de todo o arquivo. Uma página de Vue, Svelte ou Astro é
+uma coisa só, sem os seus comentários nem o seu aspecto. Uma mudança de mais de 20 arquivos precisa dos seus testes, mude o que mudar.
 
 O que nenhum import mostra não é visto: o código em qualquer outra linguagem, uma página ou uma rota que um framework encontra
 pela pasta, um comando que é chamado pelo nome e uma chamada pela rede. Também não se vê que um arquivo dê os seus valores em
-outra ordem. O código que só código novo usa não é pedido por si só.
+outra ordem, nem o que documenta uma função quando uma ferramenta o mostra, como faz `--help`. O código que só código novo usa
+não é pedido por si só.
 
 ### `atipspec graph`
 

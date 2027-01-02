@@ -9,7 +9,7 @@ What is checked depends on what changes. Who decides depends on the risk. More r
 | What changes | What has to be proven | Who decides |
 |---|---|---|
 | Text and style | nothing | nobody |
-| A comment, how the code is written, something new that nobody uses yet, and code that nothing else uses | nothing; the end says that no test was run | nobody |
+| A comment, how the code is written, how a page looks, something new that nobody uses yet, and code that nothing else uses | nothing; the end says that no test was run | nobody |
 | A function, a class or a value that another file already used, or what it uses inside. And dependencies | a report of tests that passed | a person, if the risk is high |
 | Access and permissions | tests that passed, and a security review or your word without one | a person |
 | Infrastructure, pipelines, SQL and the settings of the assistant | no test covers them, and the question says so | a person |

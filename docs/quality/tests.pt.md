@@ -9,7 +9,7 @@ O que se verifica depende do que muda. Quem decide depende do risco. Mais risco 
 | O que muda | O que precisa ser comprovado | Quem decide |
 |---|---|---|
 | Texto e estilo | nada | ninguém |
-| Um comentário, a forma de escrever o código, algo novo que ninguém usa ainda e o código que nada mais usa | nada; o final diz que nenhum teste foi executado | ninguém |
+| Um comentário, a forma de escrever o código, o aspecto de uma página, algo novo que ninguém usa ainda e o código que nada mais usa | nada; o final diz que nenhum teste foi executado | ninguém |
 | Uma função, uma classe ou um valor que outro arquivo já usava, ou o que usa por dentro. E as dependências | um relatório de testes que passaram | uma pessoa, se o risco é alto |
 | Acesso e permissões | testes que passaram, e uma revisão de segurança ou a sua palavra sem ela | uma pessoa |
 | Infraestrutura, pipelines, SQL e os ajustes do assistente | nenhum teste os cobre, e a pergunta diz isso | uma pessoa |

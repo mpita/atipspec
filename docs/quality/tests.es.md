@@ -9,7 +9,7 @@ Lo que se comprueba depende de lo que cambia. Quién decide depende del riesgo. 
 | Qué cambia | Qué hay que demostrar | Quién decide |
 |---|---|---|
 | Texto y estilo | nada | nadie |
-| Un comentario, la forma de escribir el código, algo nuevo que nadie usa todavía y el código que nada más usa | nada; el final dice que no se ejecutó ninguna prueba | nadie |
+| Un comentario, la forma de escribir el código, el aspecto de una página, algo nuevo que nadie usa todavía y el código que nada más usa | nada; el final dice que no se ejecutó ninguna prueba | nadie |
 | Una función, una clase o un valor que otro archivo ya usaba, o lo que usa por dentro. Y las dependencias | un informe de pruebas que pasaron | una persona, si el riesgo es alto |
 | Acceso y permisos | pruebas que pasaron, y una revisión de seguridad o tu palabra si no la hay | una persona |
 | Infraestructura, pipelines, SQL y los ajustes del asistente | ninguna prueba los cubre, y la pregunta lo dice | una persona |

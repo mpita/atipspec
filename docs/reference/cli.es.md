@@ -569,23 +569,26 @@ Alters      current (app/company.py), used by 21 files: app/bills.py, app/orders
 
 | Pide una prueba | No pide nada |
 |---|---|
-| Una función, una clase o un valor que otro archivo toma, o lo que usa dentro de su archivo | Un comentario, lo que documenta el código y cómo está escrito |
-| Lo que hace un archivo al cargarse, para todos los que lo cargan | Algo nuevo que nadie usa todavía: una función, un valor, una clase, o un método de una clase que no extiende otra ni lleva decoradores |
-| Lo que ya no está o tiene otro nombre, también si el trabajo cambió a quien lo usaba | Lo que ningún otro archivo usa |
-| Un archivo que se borró y que otros siguen nombrando | Un tipo de TypeScript: no existe cuando el programa se ejecuta |
-| Lo que usa una prueba | Aquello de lo que solo están hechas las pruebas (`conftest.py`, una ayuda en `tests/` o `e2e/`) |
+| Una función, una clase o un valor que otro archivo toma, o lo que usa dentro de su archivo | Un comentario, lo que documenta el código, cómo está escrito y el aspecto de una página (`class`, `className`, `style`, un bloque `<style>`) |
+| Lo que hace un archivo al cargarse, para todos los que lo cargan. También lo que registra en otro sitio, y una importación que el archivo no usa | Algo nuevo que nadie usa todavía: una función, un valor, una clase, o un método de una clase que no extiende otra ni lleva decoradores. Salvo que se registre en algún sitio |
+| Lo que ya no está o tiene otro nombre, también si el trabajo cambió, movió o borró a quien lo usaba | Lo que ningún otro archivo usa |
+| Un archivo que se borró y que otros siguen nombrando | Un tipo de TypeScript, y los tipos de lo que una función recibe y devuelve: no existen cuando el programa se ejecuta |
+| Lo que usa una prueba | Aquello de lo que solo están hechas las pruebas (`conftest.py`, lo que hay en `tests/`, `__tests__/` o `e2e/`), mientras no compruebe menos que antes |
+| Las palabras de una página: un título, el texto de un botón | |
 
-En la duda cuenta como cambiado el archivo entero, y se pide una prueba si alguien lo usa: en un lenguaje que no se lee
-así (`.vue`, `.svelte`, `.astro`), cuando un archivo no se puede leer, cuando ni un commit ni el trabajo tienen lo
-que había, cuando un módulo se entrega a otra cosa como un valor, y cuando solo se sabe al ejecutarlo qué archivo se
-importa, o cuál de sus nombres.
+En la duda cuenta como cambiado el archivo entero, y se pide una prueba si alguien lo usa: cuando no se puede leer o pasa de
+1 MB, cuando lo que dice una página parece un comentario (`image/*`), cuando ni un commit ni el trabajo tienen lo que había,
+cuando un módulo se entrega a otra cosa como un valor, y cuando solo se sabe al ejecutarlo qué archivo se importa, o cuál de
+sus nombres. Si nada tiene lo que había, la línea lo dice: `it cannot be told what changed in …`.
 
-Python se lee con su propia gramática. JavaScript y TypeScript, por sus palabras y sus llaves, y lo que ahí no se entiende es
-de todo el archivo. Un cambio de más de 20 archivos necesita sus pruebas, cambie lo que cambie.
+Python se lee con su propia gramática, y los tipos que declara cuentan, porque hay programas que los leen. JavaScript y
+TypeScript, por sus palabras y sus llaves, y lo que ahí no se entiende es de todo el archivo. Una página de Vue, Svelte o Astro
+es una sola cosa, sin sus comentarios ni su aspecto. Un cambio de más de 20 archivos necesita sus pruebas, cambie lo que cambie.
 
 Lo que ninguna importación enseña no se ve: el código en cualquier otro lenguaje, una página o una ruta que un framework encuentra por
 su carpeta, una orden a la que se llama por su nombre y una llamada por la red. Tampoco se ve que un archivo dé sus valores en otro
-orden. El código que únicamente usa código nuevo no se pide por sí solo.
+orden, ni lo que documenta una función cuando una herramienta lo enseña, como hace `--help`. El código que únicamente usa código
+nuevo no se pide por sí solo.
 
 ### `atipspec graph`
 
