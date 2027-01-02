@@ -430,8 +430,9 @@ def mark_drafts(db, ws, nodes):
 
 def _in_force(ws, hits):
     """What is decided goes before what is proposed of it, each one as what it is: the index has the draft in the place of its page."""
+    drafted = waiting(ws)
     for hit in hits:
-        if hit["state"] == "proposed" and hit["kind"] == "decision" and (said := accepted(ws, hit["owner"])) is not None:
+        if hit["owner"] in drafted and hit["kind"] == "decision" and (said := accepted(ws, hit["owner"])) is not None:
             yield {**hit, "state": "observed", "title": hit["id"].rpartition(":")[2], "excerpt": said[:400]}
         yield hit
 

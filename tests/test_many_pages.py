@@ -283,7 +283,7 @@ class TheEndOfAWork(Pages):
             task = tracking.load_task(db, self.tasks()[0]["id"])
             some = specs._to_look_at(db, self.ws, task)
             self.assertEqual(some, {f"file:root:{place(n)}" for n in (1, 2, self.PAGES)})
-            own = specs._own(task)[0]
+            own = specs._own(self.ws, task)[0]
             every = specs.half(db, self.ws, {**task}, {*specs.every(db)} - own)
             self.assertEqual(specs.half(db, self.ws, {**task}, some - own).keys(), every.keys())
         self.agent("finish")
