@@ -498,10 +498,15 @@ class TwoCopies:
     def change(self):
         """One thing that changes what other files mean, or what this one says. Returns it, to be told if it goes wrong."""
         code, pick = (".py", ".ts", ".tsx", ".js"), self.random.choice
-        kind = pick(("delete", "delete", "restore", "restore", "restore", "move", "twin", "package", "import", "import", "settings", "settings"))
+        kind = pick(("delete", "delete", "folder", "restore", "restore", "restore", "restore", "move", "twin", "package", "import", "import", "settings", "settings"))
         names = self.names(*code)
         if kind == "delete" and len(names) > 4:
             self.delete(name := pick(names))
+        elif kind == "folder":  # all of it goes, and may come back one by one
+            name = Path(pick(names)).parent.as_posix()
+            for one in names if name != "." else ():
+                if one.startswith(name + "/"):
+                    self.delete(one)
         elif kind == "restore" and self.gone:
             self.write(name := pick(sorted(self.gone)), self.gone.pop(name))
         elif kind == "move":
@@ -532,7 +537,7 @@ class TwoCopies:
             else:
                 old, new = pick((("src", "lib"), ("lib", "src"), ("dist", "out"), ("backend", "tests"), ("@", "~"), ("~", "@"), ("dependencies", "others"), ("", "")))
                 self.write(name, said.replace(old, new) if old else pick((said + "\nmarkdown\n", "{", "")) if name.endswith(".txt") else said + "\n")
-        return f"{kind} {name}" if kind != "delete" or len(names) > 4 else kind
+        return f"{kind} {locals().get('name', '')}"
 
     def compare(self, case, rounds, every=1):
         """``every``: after how many changes the other reads everything."""
@@ -579,6 +584,16 @@ class ReadingWhatChanged(Fixture):
         self.write("requirements.txt", "")
         self.write("pyproject.toml", '[tool.pytest.ini_options]\npythonpath = ["scripts"]\n')
         self.assertEqual(self.meant("app.py"), ["file:root:scripts/tool.py"])
+
+    def test_the_first_file_of_a_folder_changes_what_its_name_means(self):
+        self.write("a.py", "from tools import paint\n")
+        self.assertEqual(self.meant("a.py"), ["external:py:tools"])
+        self.write("tools/other.py", "x = 1\n")
+        self.assertEqual(self.meant("a.py"), ["unresolved:root:tools"])
+        self.write("tools/paint.py", "x = 1\n")
+        self.assertEqual(self.meant("a.py"), ["file:root:tools/paint.py"])
+        shutil.rmtree(self.root / "tools")
+        self.assertEqual(self.meant("a.py"), ["external:py:tools"])
 
     def test_another_repository_that_comes_and_goes(self):
         self.write("api/main.py", "from shared.money import add\n")
