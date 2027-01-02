@@ -474,12 +474,12 @@ def impacted(data, start, notes):
     lines = [*head, f"Used by ({len(rows)} files, {guessed} only by name):" if rows else
              "Used by: only tests" if users else
              f"Used by: {data['not_looked_for'] or ('not known' if could else 'no mention in the indexed files')}"]
-    room = _room(LIMIT["impact"], lines, could, tail, [f"Tests ({len(checks)}):"])
+    title = f"Tests ({len(checks)}):" if checks else "Tests: none linked to it"
+    room = _room(LIMIT["impact"], lines, could, tail, [title])
     shared = room - min(room // 3, sum(len(row) + 1 for row in checks))
     used = _rows(rows, shared, lambda kept: f"  +{len(rows) - kept} more: {full}")
-    lines += [*used, *could]
-    lines.append(f"Tests ({len(checks)}):" if checks else "Tests: none linked to it")
-    lines += _rows(checks, _room(LIMIT["impact"], lines, tail), lambda kept: f"  +{len(checks) - kept} more: {full}")
+    lines += [*used, *could, title]
+    lines += _rows(checks, _room(LIMIT["impact"], lines, tail), lambda kept: f"  +{len(checks) - kept} more: {full}") if checks else []
     return "\n".join([*lines, *tail])
 
 

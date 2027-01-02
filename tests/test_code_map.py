@@ -14,7 +14,7 @@ from unittest.mock import Mock, patch
 
 from atipspec.cli import main
 from atipspec.errors import AtipSpecError
-from atipspec.harness import graph, mcp
+from atipspec.harness import graph, mcp, render
 from atipspec.harness.extract import openapi_document
 from atipspec.harness.hooks import handle_hook
 from atipspec.harness.store import connect, put, transaction
@@ -589,6 +589,16 @@ class EveryUse(Outside, Fixture):
         self.assertEqual(len(hits), 60)
         self.assertLessEqual(sum(len(h["used_by"]) for h in hits), mcp.MOST)
         self.assertEqual({len(h["used_by"]) + h.get("used_by_more", 0) for h in hits}, {1})
+
+
+class TheLengthOfAnAnswer(unittest.TestCase):
+    def test_it_is_never_over_its_limit(self):
+        """With no tests, and whatever the length of each path is."""
+        for length in range(8, 60):
+            users = [{"path": f"{'x' * length}{n:03}.py", "line": 1, "symbol": "", "uses": "it", "how": "calls", "by": "link"} for n in range(200)]
+            text = render.impacted({"start": "core", "path": "core.py", "nodes": [{"id": "core", "state": "observed"}], "symbols": [], "users": users, "could_use": [], "not_looked_for": None, "tests": []}, "core.py", [])
+            self.assertLessEqual(len(text) + 1, 1500)
+            self.assertTrue(text.endswith("\nTests: none linked to it"))
 
 
 class WhatOneAnswerReads(Outside, Fixture):
