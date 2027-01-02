@@ -58,7 +58,7 @@ the package (`atipspec/resources/`), so both editable and regular installs work.
 - `tests/examples/`: small projects as a person would have them, each one with what is true of it in a `.json` beside it. `tests/example_projects.py` says how to read it, and `python -m tests.example_projects` how much of it the index finds.
 - `scripts/smoke_test.py`: the installed CLI through a whole change. `scripts/save_project.py`: saves one of those projects.
 - `scripts/scale.py`: made-up projects of three sizes, up to 10,000 files and 2,000 specifications, and how long each event of a client takes in them.
-  `--limits` ends with 1 when one takes more than it may. Measure before and after a change that reads or writes more.
+  `--limits` ends with 1 when one takes more than it may or is no answer, and with 2 when it was done too few times to say so. Measure before and after a change that reads or writes more.
 
 ## Making changes
 

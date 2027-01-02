@@ -8,6 +8,9 @@
 Nothing here is a real project. AtipSpec runs as the clients run it, one process for each event, with a home of its own. Each
 part starts from a copy of the project as AtipSpec has read it, so parts may run at the same time. The seconds depend on what
 else the machine does; those of the processor, less.
+
+It ends with 1 when something that was to be measured fails or, with --limits, when one is not met. It ends with 2 when nothing is
+over them and it was done too few times to say so: then give it more --seconds, and --times 60 for eight sessions at once.
 """
 
 from __future__ import annotations
@@ -22,6 +25,7 @@ import platform
 import random
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -29,7 +33,7 @@ import threading
 import time
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager, suppress
+from contextlib import closing, contextmanager, suppress
 from functools import partial
 from pathlib import Path
 from unittest.mock import patch
@@ -46,6 +50,10 @@ LIMITS = {"small": 1, "medium": 1, "large": 2}  # seconds in which 95 of each 10
 NEVER = 5  # seconds that no event takes
 PATIENCE = 30  # seconds: then a client goes on without an answer
 THINKS = 3  # seconds, at most, until an assistant does the next thing, where there are several at once
+ENOUGH = 20  # times that each thing is done, to say how long 95 of 100 take
+# Events, where there are several sessions at once. What goes wrong there goes wrong now and then: with fewer, the same code passes one day
+# and not the next. With none wrong in 300, it is fewer than 1 in 100.
+ENOUGH_TOGETHER = 300
 # Files, specifications, decisions and yeses.
 SIZES = {"small": (500, 50, 50, 250), "medium": (2000, 200, 200, 1000), "large": (10_000, 2000, 2000, 10_000)}
 AREAS = ("billing orders stock shipping members payroll reports catalogue refunds support pricing suppliers returns loyalty "
@@ -264,6 +272,10 @@ def copy(size, keep, seed=7):
         yield project
 
 
+class Failed(Exception):
+    """A command did not do what was to be measured, so how long it took says nothing."""
+
+
 class Project:
     """A project in ``folder``, with a home beside it, and how long what runs in it takes."""
 
@@ -276,13 +288,14 @@ class Project:
     def git(self, *args, said=None):
         return subprocess.run(["git", *args], cwd=self.root, env=self.env, input=said, stdout=subprocess.PIPE, check=True).stdout
 
-    def run(self, what, *command, said="", patience=None):
-        """Start a program, wait for it and keep how long it took. Returns what it answers, and its sample."""
+    def run(self, what, *command, ends=(0,), said="", patience=None):
+        """Start a program, wait for it and keep how long it took. Returns what it says, and its sample. ``ends``: how it ends when it did what it
+        was asked; without them, who calls looks at it."""
         with tempfile.TemporaryFile() as asked, tempfile.TemporaryFile() as answer:
             asked.write(said.encode())
             asked.seek(0)
             start = time.perf_counter()
-            process = subprocess.Popen(command, cwd=self.root, env=self.env, stdin=asked, stdout=answer, stderr=subprocess.DEVNULL)
+            process = subprocess.Popen(command, cwd=self.root, env=self.env, stdin=asked, stdout=answer, stderr=subprocess.STDOUT)
             late = threading.Timer(patience or 3600, process.kill)
             late.start()
             used = None
@@ -294,21 +307,34 @@ class Project:
             sample["gave_up"] = bool(patience) and sample["seconds"] >= patience
             sample["processor"] = used and used.ru_utime + used.ru_stime
             sample["mib"] = used and used.ru_maxrss / (1024**2 if sys.platform == "darwin" else 1024)
-            self.samples[what, self.state].append(sample)
             answer.seek(0)
-            return answer.read().decode("utf-8", "replace"), sample
+            text = answer.read().decode("utf-8", "replace")
+            if ends and sample["ended"] not in ends:
+                raise Failed(f"`{' '.join(command[-3:])}` ended with {sample['ended']}: {text.strip()[-300:]}")
+            self.samples[what, self.state].append(sample)
+            return text, sample
+
+    def done(self, session):
+        """The last that AtipSpec has kept of a session. It keeps something more with each event that goes well, and only then. What it answers
+        does not tell: most of its errors are text for the assistant, and at the end of a response one of them is no text at all."""
+        with closing(sqlite3.connect(self.root / ".atipspec/state.db", timeout=PATIENCE)) as db:
+            return db.execute("SELECT max(seq) FROM events WHERE session=? AND topic LIKE 'agent.%'", (session,)).fetchone()[0]
 
     def event(self, what, name, session, **fields):
         """What a client sends. Returns whether what the assistant was about to do goes on: when it is asked, the person says yes."""
         said = {"hook_event_name": name, "session_id": session, "cwd": str(self.root), "permission_mode": "default", **fields}
-        time.sleep(random.uniform(0, self.thinks))
-        text, sample = self.run(what, *ATIPSPEC, "hook", "claude", said=json.dumps(said), patience=PATIENCE)
-        reply = json.loads(text or "{}")
+        time.sleep(random.Random(f"{session} {what}").uniform(0, self.thinks))
+        before = self.done(session)
+        text, sample = self.run(what, *ATIPSPEC, "hook", "claude", ends=None, said=json.dumps(said), patience=PATIENCE)
+        try:
+            reply = json.loads(text)
+        except ValueError:  # it could not even begin
+            reply = {}
         own = reply.get("hookSpecificOutput", {})
         told = own.get("additionalContext") or own.get("permissionDecisionReason") or reply.get("reason") or ""
         sample["characters"] = len(told)
-        if not sample["gave_up"] and (own.get("permissionDecision") == "deny" or sample["ended"] != 0):
-            sample["refused"] = told[:200] or f"it ended with {sample['ended']}"
+        if not sample["gave_up"] and (own.get("permissionDecision") == "deny" or sample["ended"] != 0 or self.done(session) == before):
+            sample["refused"] = (told or f"it ended with {sample['ended']}, said {text.strip() or 'nothing'} and kept nothing")[:200]
         return not sample["gave_up"] and not sample["refused"]
 
     def work(self, _=None):
@@ -337,7 +363,7 @@ def repeat(action, times, seconds, at_once=1):
             action(number)
 
     with ThreadPoolExecutor(at_once) as pool:
-        list(pool.map(one, range(times)))
+        list(pool.map(one, range(max(times, at_once))))
 
 
 # Each part: what it measures in a project, and what else it says of it.
@@ -356,7 +382,7 @@ def reading(project, times, seconds):
         project.run("first reading", *ATIPSPEC, "index")
 
     def again(number):
-        path = project.modules[number]
+        path = project.modules[number % len(project.modules)]
         path.write_bytes(path.read_bytes() + b"\n\nLAST = 1\n")
         project.run("reading again, a file changed", *ATIPSPEC, "index")
 
@@ -389,18 +415,13 @@ def drafts(number, project, times, seconds):
 
 def commands(project, times, seconds):
     """What the assistant runs."""
-    modules = project.modules
-    repeat(lambda n: project.run("search", *ATIPSPEC, "search", f"{VERBS[n % 6]}_{modules[n * 7].stem}"), times, seconds / 3)
-    repeat(lambda n: project.run("impact", *ATIPSPEC, "impact", modules[n * 7].relative_to(project.root).as_posix()), times, seconds / 3)
-    repeat(lambda _: project.run("verify", *ATIPSPEC, "verify"), times, seconds / 3)
+    def module(number):
+        return project.modules[number * 7 % len(project.modules)]
 
+    repeat(lambda n: project.run("search", *ATIPSPEC, "search", f"{VERBS[n % 6]}_{module(n).stem}"), times, seconds / 3)
+    repeat(lambda n: project.run("impact", *ATIPSPEC, "impact", module(n).relative_to(project.root).as_posix()), times, seconds / 3)
+    repeat(lambda _: project.run("verify", *ATIPSPEC, "verify", ends=(0, 2)), times, seconds / 3)  # 2: some criteria have no proof, as here
 
-def agreed(project, times, seconds):
-    """What Git and AtipSpec take before and after there is a file for each yes. What a client sends is the same as in ``events``: compare it with that."""
-    def now(yeses):
-        project.state = f"{yeses} yeses"
-        repeat(lambda _: project.run("git status", "git", "status", "--short"), times, seconds / 6)
-        repeat(lambda _: project.run("reading again, nothing changed", *ATIPSPEC, "index"), times, seconds / 6)
 
 def agreed(project, times, seconds):
     """What Git, AtipSpec and what a client sends take without and with a file for each yes: in two copies and in turns, so that what else the
@@ -484,15 +505,16 @@ def filler(number, seed=7):
 
 def rows_of(size, part, samples):
     def at(values, of_100):
-        return round(sorted(values)[math.ceil(of_100 * len(values) / 100) - 1], 3)
+        return round(sorted(values)[math.ceil(of_100 * len(values) / 100) - 1], 3) if values else None  # what is not known is no 0
 
     def known(its, field):
         return [sample[field] for sample in its if sample[field] is not None]
 
     return [{"size": size, "part": part, "what": what, "with": state, "event": bool(known(its, "characters")), "times": len(its),
              **{f"p{n}": at(known(its, "seconds"), n) for n in (50, 95)}, "worst": at(known(its, "seconds"), 100),
-             "processor": at(known(its, "processor") or [0], 50), "mib": round(max(known(its, "mib") or [0])),
-             "characters": at(known(its, "characters") or [0], 50), "gave_up": sum(known(its, "gave_up")), "refused": known(its, "refused")}
+             "late": sum(seconds > NEVER for seconds in known(its, "seconds")), "processor": at(known(its, "processor"), 50),
+             "mib": at([round(mib) for mib in known(its, "mib")], 100),
+             "characters": at(known(its, "characters"), 50), "gave_up": sum(known(its, "gave_up")), "refused": known(its, "refused")}
             for (what, state), its in samples.items()]
 
 
@@ -512,27 +534,49 @@ def measure(size="small", part="events", times=20, seconds=30, keep=None, seed=7
         return {"rows": rows_of(size, part, project.samples), "facts": facts or {}}
 
 
+def most(row):
+    """The seconds in which 95 of 100 of these are answered: only of what a client sends, in a project of the sizes of P6 and with one session.
+    With several, or with drafts that wait, only the longest one counts."""
+    return LIMITS.get(row["size"]) if row["event"] and row["part"] in ("events", "agreed") else None
+
+
 def over(rows):
-    """What is over the limits, said one by one. With several sessions, or drafts that wait, only the longest one counts. What is refused is no
-    answer, however soon it comes: nothing that is asked for here has a reason to be."""
-    said = [] if any(row["event"] for row in rows) else ["nothing that a client sends was measured"]
+    """What is over the limits, said one by one. What is refused is no answer, however soon it comes: nothing that is asked for here has a
+    reason to be."""
+    said = []
     for row in rows:
         name = f"{row['size']}, {row['what']}" + f", {row['with']}" * bool(row["with"])
-        most = LIMITS.get(row["size"])
-        if row["event"] and row["part"] == "events" and most and row["p95"] > most:
-            said.append(f"{name}: 95 of 100 take up to {row['p95']} s, and the limit is {most} s")
-        if row["event"] and row["worst"] > NEVER:
-            said.append(f"{name}: one took {row['worst']} s, and none may take more than {NEVER} s")
+        if most(row) and row["p95"] > most(row):
+            said.append(f"{name}: 95 of 100 take up to {row['p95']} s, and the limit is {most(row)} s")
+        if row["event"] and row["late"]:
+            said.append(f"{name}: {row['late']} of {row['times']} took more than {NEVER} s, up to {row['worst']} s, and none may")
         said += [f"{name}: {len(row['refused'])} of {row['times']} refused, such as: {row['refused'][0]}"] if row["refused"] else []
     return said
+
+
+def few(rows):
+    """What was done too few times to say that it is inside the limits, one by one."""
+    said = []
+    for size, part in dict.fromkeys((row["size"], row["part"]) for row in rows):
+        its = [row for row in rows if row["event"] and (row["size"], row["part"]) == (size, part)]
+        least, events = min((row["times"] for row in its if most(row)), default=ENOUGH), sum(row["times"] for row in its)
+        if least < ENOUGH:
+            said.append(f"{size}, {part}: something was done only {least} times, and it takes {ENOUGH} to say how long 95 of 100 take")
+        if part == "together" and events < ENOUGH_TOGETHER:
+            said.append(f"{size}, {part}: {events} events, and with fewer than {ENOUGH_TOGETHER} the next time may say another thing")
+    return said
+
+
+def shown(value):
+    return "-" if value is None else f"{value:.2f}" if isinstance(value, float) else str(value)
 
 
 def table(rows):
     lines = [("size", "what", "with", "times", "p50", "p95", "worst", "processor", "MiB", "characters", "")]
     for row in rows:
         notes = [f"{count} {said}" for count, said in ((row["gave_up"], "gave up"), (len(row["refused"]), "refused")) if count]
-        lines.append((row["size"], row["what"], row["with"], *(f"{row[name]:.2f}" if isinstance(row[name], float) else str(row[name]) for name in (
-            "times", "p50", "p95", "worst", "processor", "mib")), str(row["characters"]) if row["event"] else "", ", ".join(notes)))
+        lines.append((row["size"], row["what"], row["with"], *(shown(row[name]) for name in ("times", "p50", "p95", "worst", "processor", "mib")),
+                      shown(row["characters"]) if row["event"] else "", ", ".join(notes)))
     wide = [max(len(line[n]) for line in lines) for n in range(len(lines[0]))]
     return "\n".join("  ".join(cell.ljust(width) if n < 3 else cell.rjust(width) for n, (cell, width) in enumerate(zip(line, wide))).rstrip() for line in lines)
 
@@ -549,34 +593,40 @@ def main(argv=None):
     parser.add_argument("--seconds", type=float, default=30, help="for how long each part goes on repeating (30)")
     parser.add_argument("--keep", help="a folder for the made-up projects: the next time they are there")
     parser.add_argument("--json", action="store_true", help="the record, and not a table")
-    parser.add_argument("--limits", action="store_true", help="end with 1 when a limit is not met, and say which")
+    parser.add_argument("--limits", action="store_true", help="end with 1 when a limit is not met and with 2 when it was measured too few times, and say which")
     args = parser.parse_args(argv)
     if unknown := set(args.sizes) - set(SIZES):
         parser.error(f"there is no size {', '.join(unknown)}: {', '.join(SIZES)}")
-    rows, facts, began = [], [], load()
+    rows, facts, failed, without, began = [], [], [], [], load()
     with tempfile.TemporaryDirectory(prefix="scale-") as folder:
         for size in args.sizes or SIZES:
             for part in args.part or USUAL.get(size, PARTS):
                 start = time.monotonic()
-                found = measure(size, part, args.times, args.seconds, args.keep or folder)
+                try:
+                    found = measure(size, part, args.times, args.seconds, args.keep or folder)
+                except Failed as exc:  # what was measured before is not lost
+                    failed.append(f"{size}, {part}: {exc}")
+                    continue
                 print(f"{size}, {part}: {time.monotonic() - start:.0f} s", file=sys.stderr, flush=True)
                 rows += found["rows"]
+                without += [] if any(row["event"] for row in found["rows"]) else [f"{size}, {part}"]
                 facts += [{"size": size, "part": part, **found["facts"]}] if found["facts"] else []
     record = {"atipspec": atipspec.__version__, "system": platform.system(), "machine": platform.machine(), "python": platform.python_version(),
-              "processors": os.cpu_count(), "load": [began, load()], "rows": rows, "facts": facts}
+              "processors": os.cpu_count(), "load": [began, load()], "rows": rows, "facts": facts, "failed": failed}
     if args.json:
         print(json.dumps(record, indent=1))
     else:
-        print(f"AtipSpec {record['atipspec']}, {record['system']} {record['machine']}, {record['processors']} processors, load {began} to {load()}. Seconds.\n")
+        print(f"AtipSpec {record['atipspec']}, {record['system']} {record['machine']}, {record['processors']} processors, load {shown(began)} to {shown(load())}. Seconds.\n")
         print(table(rows))
         for fact in facts:
             print(f"\n{fact.pop('size')}, {fact.pop('part')}")
             for name, value in fact.items():
                 print(f"  {name}: " + (", ".join(f"{one} {its}" for one, its in value.items()) if isinstance(value, dict) else str(value)))
-    missed = over(rows) if args.limits else []
-    for line in missed:
-        print(f"Over the limit: {line}", file=sys.stderr)
-    return 1 if missed else 0
+    missed, short = (over(rows), few(rows)) if args.limits else ([], [])
+    for said, lines in (("Failed", failed), ("Over the limit", missed), ("Too few times", short), ("There is no limit for this", without if args.limits else [])):
+        for line in lines:
+            print(f"{said}: {line}", file=sys.stderr)
+    return 1 if failed or missed else 2 if short else 0
 
 
 if __name__ == "__main__":
