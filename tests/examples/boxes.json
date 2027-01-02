@@ -51,7 +51,8 @@
    "kind": "where",
    "asks": "Where is it that the boxes go out on Thursday, or the day after a holiday?",
    "about": "docs/how-it-is-built.md#the-day-of-the-boxes",
-   "code": ["packages/dates/src/week.ts"]
+   "code": ["packages/dates/src/week.ts"],
+   "cited_in": []
   },
   {
    "kind": "covers",
@@ -88,6 +89,8 @@
    "about": "packages/prices/src/vat.ts",
    "used_by": ["apps/shop/src/basket/total.ts", "packages/prices/src/box.test.ts", "packages/prices/src/box.ts"],
    "tests": ["packages/prices/src/box.test.ts"],
+   "tests_through": [],
+   "criteria": [],
    "named_by": []
   },
   {
@@ -102,7 +105,9 @@
     "packages/prices/src/box.ts",
     "packages/routes/src/plan.ts"
    ],
-   "tests": [],
+   "tests": ["packages/dates/src/week.test.ts"],
+   "tests_through": ["packages/prices/src/box.test.ts"],
+   "criteria": [],
    "named_by": ["docs/how-it-is-built.md"]
   },
   {
@@ -111,6 +116,8 @@
    "about": "apps/shop/src/messages/es.ts",
    "used_by": [],
    "tests": [],
+   "tests_through": [],
+   "criteria": [],
    "named_by": [],
    "unknown": "apps/shop/src/main.ts works out the name of the file while it runs"
   }

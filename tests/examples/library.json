@@ -137,7 +137,20 @@
   }
  ],
  "questions": [
-  {"kind": "where", "asks": "Where is it that nobody has more than five books at home?", "about": ".atipspec/specs/loans.md AC-003", "code": ["backend/loans/rules.py"]},
+  {
+   "kind": "where",
+   "asks": "Where is it that nobody has more than five books at home?",
+   "about": ".atipspec/specs/loans.md AC-003",
+   "code": ["backend/loans/rules.py"],
+   "cited_in": []
+  },
+  {
+   "kind": "where",
+   "asks": "Where is AD-22, the books that a reader can have at home?",
+   "about": "docs/architecture.md AD-22",
+   "code": [],
+   "cited_in": ["backend/loans/rules.py"]
+  },
   {
    "kind": "covers",
    "asks": "Which requirements does due_date cover?",
@@ -176,6 +189,8 @@
    "about": "backend/loans/rules.py",
    "used_by": ["backend/loans/__init__.py", "backend/loans/lending.py", "backend/notices/sender.py", "tests/test_rules.py"],
    "tests": ["tests/test_rules.py"],
+   "tests_through": ["tests/test_lending.py"],
+   "criteria": [".atipspec/specs/loans.md AC-001", ".atipspec/specs/loans.md AC-003", ".atipspec/specs/loans.md AC-007"],
    "named_by": [".atipspec/specs/loans.md"]
   },
   {
@@ -200,9 +215,20 @@
     "tools/import_books.py"
    ],
    "tests": ["tests/test_fines.py"],
+   "tests_through": ["tests/test_access.py", "tests/test_lending.py", "tests/test_search.py"],
+   "criteria": [],
    "named_by": [".atipspec/decisions/DEC-001-one-database.md"]
   },
-  {"kind": "impact", "asks": "Who uses the program of tools/ that is called markdown?", "about": "tools/markdown.py", "used_by": [], "tests": [], "named_by": []}
+  {
+   "kind": "impact",
+   "asks": "Who uses the program of tools/ that is called markdown?",
+   "about": "tools/markdown.py",
+   "used_by": [],
+   "tests": [],
+   "tests_through": [],
+   "criteria": [],
+   "named_by": []
+  }
  ],
  "requirements": {
   "documents": ["docs/requirements.md"],
