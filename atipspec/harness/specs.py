@@ -864,6 +864,7 @@ def _committed(db, ws, task, ref):
     return bool(head and then and head != then) and texts(root, head, home).get(path) != texts(root, then, home).get(path)
 
 
+@drafts.still
 def follow(db, ws, task, start, current):
     """Keep in the task what its specifications, its reviews and the last test reports say now."""
     if "specs" in start and (new := _own(ws, task)[0] - (task.get("_specs") or {}).keys()):
@@ -1352,6 +1353,7 @@ def _instead(ws, ref, other):
     return f". If it is that one, move this draft to {drafts.FOLDER}/{theirs.rpartition('/')[2]}"
 
 
+@drafts.still
 def question(db, ws, task, found, files=(), *, rest=False):
     """What a person agrees before the code: that these files are no part of a feature left half done or, if that is
     known, the difference in what the specification asks for, where it fits and who else uses the contracts it names; and what is

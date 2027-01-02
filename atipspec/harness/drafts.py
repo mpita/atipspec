@@ -19,6 +19,8 @@ import shutil
 import tempfile
 import time
 from contextlib import suppress
+from contextvars import ContextVar
+from functools import wraps
 from pathlib import Path
 
 from ..errors import AtipSpecError
@@ -104,9 +106,31 @@ def _every(root):
     return found
 
 
+_KNOWN = ContextVar("drafts", default=None)  # {repository: what held() says of it}, while something that writes none of them is worked out
+
+
+def still(work):
+    """For what asks many times which pages have a draft, and writes none: the folders are looked at once until it ends."""
+    @wraps(work)
+    def once(*args, **more):
+        if _KNOWN.get() is not None:
+            return work(*args, **more)
+        known = _KNOWN.set({})
+        try:
+            return work(*args, **more)
+        finally:
+            _KNOWN.reset(known)
+    return once
+
+
 def held(root):
     """The pages that have a draft in this repository: {its path: that of the draft}."""
-    return {} if (root / FOLDER).is_symlink() else {page: f"{DRAFTS[page.rpartition('/')[0]]}/{names[0]}" for page, names in sorted(_every(root).items())}
+    if (known := _KNOWN.get()) is not None and root in known:
+        return {**known[root]}
+    found = {} if (root / FOLDER).is_symlink() else {page: f"{DRAFTS[page.rpartition('/')[0]]}/{names[0]}" for page, names in sorted(_every(root).items())}
+    if known is not None:
+        known[root] = {**found}
+    return found
 
 
 def place(root, name):
@@ -574,12 +598,14 @@ def _unstage(root, name, said, was):
         git(root, "add", "--", name) if was is not None else git(root, "rm", "-q", "--cached", "--", name)
 
 
-def _back_in_force(ws, repo, root, named, before):
+def _back_in_force(ws, repo, root, named, before, let):
     """What was decided and an action took away is there again, and its draft proposes to take it out: it is in force until a person says
-    that it is not. Not what Git took away, nor one that has another name now."""
+    that it is not. Not what Git took away, nor one that has another name now, nor what they ``let`` go when they were asked about that."""
     folder, there, found = _copies(ws, repo, DECISIONS), _files(root / DECISIONS), []
     gone = {name: copy for name, copy in _files(folder).items() if name not in there and (named is None or f"file:{repo}:{DECISIONS}/{name}" in named)}
-    if not gone or before and [*before] != _heads(root):
+    for copy in gone.values() if let else ():
+        copy.unlink(missing_ok=True)  # nothing puts it back later
+    if let or not gone or before and [*before] != _heads(root):
         return found
     with suppress(OSError, ValueError, AtipSpecError):
         now = {read_regular(path) for path in there.values()}
@@ -605,8 +631,8 @@ def set_aside(ws, asks, named=None, edited=(), *, let=False):
     with suppress(OSError, ValueError, AtipSpecError):
         heads = json.loads(read_regular(local(ws.root, HEADS)))
     for repo, root, home in _homes(ws):
-        if home == DECISIONS and not let:
-            found += _back_in_force(ws, repo, root, named, heads.get(repo, ()))
+        if home == DECISIONS:
+            found += _back_in_force(ws, repo, root, named, heads.get(repo, ()), let)
         folder, there = _copies(ws, repo, home), root / home
         now = None
         for path in sorted(there.glob("*.md")) if there.is_dir() else ():
