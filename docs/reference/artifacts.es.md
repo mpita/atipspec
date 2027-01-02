@@ -399,7 +399,7 @@ vale para las dos. Cada sí es para lo que propuso esa sesión y tú leíste.
 
 - Lo que se decide por primera vez no detiene nada: el trabajo sigue y se te pregunta al final. Si no contestas, espera como propuesto y se
   pregunta con la siguiente propuesta de esa sesión. Si va solo, termina con tu sí, sin pruebas ni revisión.
-- Cambiar lo decidido, o retirarlo, se propone igual: lees qué se decide ahora y qué estaba decidido hasta entonces, y no se escribe código antes de tu sí. Con un no, lo decidido se queda.
+- Cambiar lo decidido, o retirarlo, se propone igual: lees qué se decide ahora y qué estaba decidido hasta entonces, y no se escribe código antes de tu sí. Con un no, lo decidido se queda. Su archivo no se borra: el borrador dice `status: retired`, y queda como lo que se decidió en su día.
 - Lo que el asistente escribe en `.atipspec/decisions/` pasa al borrador, y la página vuelve a decir lo que habías aceptado. Lo que escribes tú ahí a mano se queda, y lo que trae Git también.
 - Mientras espera, a los asistentes se les dice que está propuesto y que nadie lo ha aceptado, con lo que está vigente al lado.
 

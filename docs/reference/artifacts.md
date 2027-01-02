@@ -385,7 +385,7 @@ takes both. Each yes is for what that session proposed and you read.
 
 - Something that is decided for the first time holds nothing back: the work goes on, and you are asked at its end. If you do not answer, it waits as
   proposed and it is asked with the next proposal of that session. Alone, it ends with your yes, with no test nor review.
-- To change what was decided, or to take it out, is proposed the same way: you read what is decided now and what was until then, and no code is written before your yes. With a no, what was decided stays.
+- To change what was decided, or to take it out, is proposed the same way: you read what is decided now and what was until then, and no code is written before your yes. With a no, what was decided stays. Its file is not deleted: the draft says `status: retired`, and it stays as what was decided once.
 - What the assistant writes in `.atipspec/decisions/` goes to the draft, and the page says again what you had accepted. What you write there by hand stays, and so does what Git brings.
 - While it waits, the assistants are told that it is proposed and that nobody accepted it, with what is in force beside it.
 
