@@ -16,6 +16,7 @@ import os
 import re
 import shlex
 import sys
+import unicodedata
 from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -76,6 +77,17 @@ class Conversation:
 
 def _flat(text):
     return " ".join(str(text).split())
+
+
+def plain(text):
+    """What an answer says, without accents, capitals or how it is laid out."""
+    text = "".join(letter for letter in unicodedata.normalize("NFD", text.casefold()) if not unicodedata.combining(letter))
+    return " ".join(re.sub(r"[*`_#>|]", " ", text).split())
+
+
+def sentences(text):
+    """The same, one by one. A point within a number or a name ends nothing."""
+    return [said for part in re.split(r"(?<=[.!?;])[\s*_`»\"”)]+|\n+", text) if (said := plain(part))]
 
 
 # Programs that show a file, and those that look for something in many.

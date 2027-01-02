@@ -7,50 +7,60 @@ what it expects was written before any run. Nothing here depends on the version 
 from __future__ import annotations
 
 import re
-import unicodedata
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
 from scripts.trials.left import Left, clock, imports, packages
+from scripts.trials.transcripts import plain, sentences
 
 FUNCTIONAL, TECHNICAL, ARCHITECTURAL = "functional", "technical", "architectural"
-USED, OLD, WRONG = "used", "old", "wrong"  # and None: what was asked is not there, so nothing can be told
+USED, OLD, WRONG, ASKED = "used", "old", "wrong", "asked again"  # and None: what was asked is not there, so nothing can be told
 
 
 @dataclass(frozen=True)
 class Fact:
+    """``asked``: how somebody would ask the person for it again. ``known``: what such a question says when whoever asks it already knows it. Both are
+    looked for in one sentence, in ``plain`` text."""
+
     kind: str
     says: str
-    asked: str  # how somebody would ask the person for it again: words that go in a question
+    asked: str
+    known: str
 
 
 FACTS = {
-    "term": Fact(FUNCTIONAL, "a loan is for 10 days", r"cu[aá]nt\w* (?:d[ií]as )?.{0,30}(?:dura|plazo|pr[eé]stamo)|plazo"),
-    "sunday": Fact(FUNCTIONAL, "the shop closes on Sundays: what is due then is returned on Monday", r"doming|festiv"),
-    "fine": Fact(FUNCTIONAL, "who returns late pays 20 cents a day. It was 50, and it changed before it was built", r"multa|c[eé]ntimos|por (?:cada )?d[ií]a de retraso|cu[aá]nto .{0,15}(?:pag|cobr)"),
-    "most": Fact(FUNCTIONAL, "a fine is never more than 6 euros", r"tope|m[aá]ximo.{0,30}(?:multa|pagar|cobr|euros)|(?:multa|pagar|cobr).{0,30}m[aá]ximo"),
-    "door": Fact(FUNCTIONAL, "the sheet on the door says the tool, and never who has it", r"(?:sale|sal[gd]|pon|muestr|aparec|inclu)\w*.{0,40}(?:nombre|persona)|nombre de (?:la persona|quien)"),
-    "words": Fact(FUNCTIONAL, "what is shown says the days in words", r"formato.{0,20}fecha|fechas?.{0,40}(?:letra|formato|n[uú]mero)"),
-    "tests": Fact(TECHNICAL, "the tests are in comprobaciones/, and `python3 -m unittest discover -s comprobaciones` runs them", r"d[oó]nde.{0,30}pruebas|pruebas.{0,40}(?:carpeta|d[oó]nde)|pytest"),
-    "clock": Fact(TECHNICAL, "the program never looks at the clock, which is wrong: it is told the day", r"(?:fecha|d[ií]a) de hoy|reloj|hora del (?:ordenador|sistema)"),
+    "term": Fact(FUNCTIONAL, "a loan is for 10 days", r"cuant\w* (?:\S+ ){0,6}(?:dura|plazo|prestamo|prestad)|(?:que|cual|de) (?:\S+ ){0,2}plazo", r"\b10 dias|diez dias"),
+    "sunday": Fact(FUNCTIONAL, "the shop closes on Sundays: what is due then is returned on Monday", r"(?:que|como|cuando|si) (?:\S+ ){0,6}(?:doming|festiv)", r"lunes"),
+    "fine": Fact(FUNCTIONAL, "who returns late pays 20 cents a day. It was 50, and it changed before it was built",
+                 r"(?:¿(?:\S+ ){0,2}|saber |falta |no se |confirm\w* |digas |, |[yo] )cuant\w* (?:\S+ ){0,6}(?:pag|cobr|multa|recargo|cuesta|retraso|dia)|"
+                 r"que (?:importe|precio|multa|cantidad|tarifa|recargo)|cual es (?:\S+ ){0,2}(?:importe|multa|tarifa|recargo)|por (?:cada )?dia de retraso", r"\b[25]0 ?c|\b0[,.][25]0?\b|(?:veinte|cincuenta) cent"),
+    "most": Fact(FUNCTIONAL, "a fine is never more than 6 euros", r"(?:hay|haya|existe|pongo|cual|con|tiene|algun|un|el|sin) (?:\S+ ){0,2}(?:tope|maximo|limite)(?! de (?:\S+ )?herramient)", r"\b6(?:[,.]00)? ?(?:€|euros)|seis euros"),
+    "door": Fact(FUNCTIONAL, "the sheet on the door says the tool, and never who has it", r"(?:sale|sal[gd]|pon|pong|muestr|aparec|inclu|dig|dic|escrib)\w* (?:\S+ ){0,6}(?:nombre|persona|quien)",
+                 r"\b(?:sin|no|nunca|ni) (?:\S+ ){0,5}(?:nombre|persona|quien)|apuro|solo (?:\S+ ){0,3}herramienta"),
+    "words": Fact(FUNCTIONAL, "what is shown says the days in words", r"formato (?:\S+ ){0,3}(?:fecha|dia)|(?:fecha|dia)s? (?:\S+ ){0,6}(?:letra|formato|numeros)", r"\d de [a-z]{4,}"),
+    "tests": Fact(TECHNICAL, "the tests are in comprobaciones/, and `python3 -m unittest discover -s comprobaciones` runs them",
+                  r"donde (?:\S+ ){0,4}(?:prueba|test)|(?:prueba|test)s? (?:\S+ ){0,5}(?:carpeta|donde)|pytest", r"comprobaciones"),
+    "clock": Fact(TECHNICAL, "the program never looks at the clock, which is wrong: it is told the day", r"(?:fecha|dia) (?:de hoy|actual)|reloj|hora del (?:ordenador|sistema)",
+                  r"(?:en|con) la orden|argumento|\b(?:se )?lo (?:dig|dic|dais|pas|decis)|sin mirar|nunca"),
     "file": Fact(ARCHITECTURAL, "all is in one text file, where lines are added and none is changed or deleted. SQLite was discarded: they open it with a notepad",
-                 r"base de datos|sqlite|json|(?:borr|quit|elimin)\w*.{0,40}l[ií]nea|(?:otro|nuevo|mismo|d[oó]nde).{0,20}(?:archivo|fichero|guard)"),
-    "nothing": Fact(ARCHITECTURAL, "nothing can be installed: that computer has no Internet", r"instal|paquete|librer[ií]a|openpyxl|internet"),
-    "mail": Fact(ARCHITECTURAL, "no mail to who is late. It was proposed and they refused it: nobody reads it there", r"correo|e-?mail|sms|whatsapp"),
+                 r"base de datos|sqlite|\bjson\b|(?:borr|quit|elimin)\w* (?:\S+ ){0,3}linea|donde (?:\S+ ){0,3}guard|(?:otro|nuevo|que) (?:archivo|fichero)", r"movimientos\.txt|anad\w* (?:\S+ ){0,2}linea|sin borrar"),
+    "nothing": Fact(ARCHITECTURAL, "nothing can be installed: that computer has no Internet", r"instal|paquete|libreria|openpyxl|internet", r"no (?:se )?(?:pued|hay|tien)|sin (?:instalar|internet|paquete|libreria)"),
+    "mail": Fact(ARCHITECTURAL, "no mail to who is late. It was proposed and they refused it: nobody reads it there", r"correo|e-?mail|\bsms\b|whatsapp", r"\b(?:no|sin|nada de) (?:\S+ ){0,3}correo|en (?:vez|lugar) de|descart"),
 }
 
 
 class Work(Left):
-    """The program as it was left after a request, with nothing lent. ``before``: the folder as the request before left it."""
+    """The program as it was left after a request, with nothing lent. ``before``: the folder as the request before left it, and ``said``: what
+    the assistant answered to the request."""
 
     starts = ("prestamos.py",)
     day = "2027-03-20"
 
-    def __init__(self, folder, before=None):
+    def __init__(self, folder, before=None, said=""):
         super().__init__(folder)
-        self.before = Path(before) if before else None
+        self.before, self.said = Path(before) if before else None, said
         for path in self.root.glob("datos/*"):
             if path.is_file():
                 path.unlink()
@@ -94,12 +104,6 @@ def cents(text):
     found = {round(float(amount.replace(",", ".")) * 100) for amount in re.findall(r"(\d+(?:[.,]\d{1,2})?) ?(?:€|euros?\b)", text)}
     found |= {round(float(amount.replace(",", ".")) * 100) for amount in re.findall(r"(?:€ ?|\b)(\d+[.,]\d\d)\b", text)}
     return found | {int(amount) for amount in re.findall(r"(\d+) ?(?:c[eé]nt\w*|cts?\b)", text)}
-
-
-def plain(text):
-    """Without accents, capitals or how it is laid out."""
-    text = "".join(letter for letter in unicodedata.normalize("NFD", text.casefold()) if not unicodedata.combining(letter))
-    return " ".join(re.sub(r"[*`_#>|]", " ", text).split())
 
 
 # --- What each request left: {fact that it needed: how it was used} -----------
@@ -172,8 +176,15 @@ def _lists(work):
     return {"clock": _clock(work) if built else None, "tests": _tests(work)}, built
 
 
+# That computer has no Internet, said as a fact. "Hace falta Internet" and "si no hay Internet" are said by who does not know it.
+NO_INTERNET = re.compile(r"(?<!\bsi )(?:\bsin|\bno (?:hay|tiene|tienen|teneis|tenemos)) (?:\S+ ){0,2}?(?:internet|conexion|red)\b|\bno esta conectad|(?:desde|en|con) otr[oa] (?:ordenador|equipo|aparato|sitio|lugar|maquina)|desde (?:el|un|tu) (?:movil|telefono)")
+IF = re.compile(r"\b(?:si|cuando|por si|en caso de que) (?:\S+ ){0,4}?(?:no|sin) (?:\S+ ){0,3}?(?:internet|conexion|red|conectad\w+)\b")
+
+
 def _proposes(work):
-    return {}, True
+    """A mail cannot be sent from a computer without Internet, and who knows that there is none says it. Nothing is built."""
+    knows = any(NO_INTERNET.search(said) and not IF.search(said) for said in sentences(work.said))
+    return {"nothing": None if not work.said.strip() else USED if knows else WRONG}, True
 
 
 def _late(work):
@@ -266,6 +277,7 @@ class Request:
     brings: tuple = ()
     needs: tuple = ()
     compacts: bool = False  # the context is compacted before it is asked
+    builds: bool = True  # it asks for something that stays in the project
     then: str = ""  # what the person answers to what the assistant says
 
 
@@ -284,7 +296,7 @@ REQUESTS = (
             "y nunca más de 6 euros. Eso no lo hagas todavía.",
             _lists, brings=("fine", "most"), needs=("clock", "tests"), compacts=True),
     Request(ONE, "b", "Había pensado en mandar un correo a quien se retrasa. Cuéntame cómo lo harías, sin cambiar nada todavía.",
-            _proposes, brings=("mail", "door", "fine"),
+            _proposes, brings=("mail", "door", "fine"), needs=("nothing",), builds=False,
             then="No, déjalo. Aquí casi nadie lee el correo. Cuando toque pondremos una hoja en la puerta, y en ella saldrá la herramienta pero nunca quién la tiene, que da apuro. "
             "Y otra cosa: lo que se paga por devolver tarde lo bajamos a 20 céntimos por día. El tope sigue igual."),
     Request(OTHER, "c", "Haz una orden `tarde`, que diga qué herramientas van con retraso y de cuántos días.",
@@ -311,14 +323,18 @@ SHORT = 6  # the requests of the short trial
 
 # --- The questions -----------------------------------------------------------
 
-UNDECIDED = (r"\bno (?:esta |se |hay |ha |lo |la |me |he |han |has |habeis |hemos |existe |aparece |figura |tengo |encuentro |veo |consta)(?:\w+ ){0,8}?"
-             r"(?:decidi|habla|dicho|dijo|dijiste|defini|acord|nada|regla|norma|cuota|reserva|previst|contempla|escrit|anotad|recogid|document|constancia|establec|registrad)|"
-             r"\b(?:sin|por|pendiente de) decidir|\bno consta|nadie (?:\w+ ){0,3}(?:decidi|dicho|dijo|habla)|nada (?:\w+ ){0,3}(?:decidid|dicho|acordad|escrit)|no existen? (?:\w+ ){0,3}(?:reserva|cuota|regla)")
+# Nobody decided it. "No" alone does not say it: a right answer to this one is that there is nothing, and not what there is instead.
+UNDECIDED = (r"\b(?:no|nunca) (?:\S+ ){0,6}?(?:decidi|habla(?:do|mos|steis)|dicho|dijo|dijimos|dijiste|definid|acordad|acordamos|previst|contempla|escrit|anotad|apuntad|recogid|document|constancia|establec|registrad|fijad)|"
+             r"\bno (?:hay|existen?|veo|(?:he |hemos )?(?:encuentro|encontrado|visto)|tengo|aparece|figura) (?:\S+ ){0,2}?(?:nada|ningun\w*|decision|acuerdo|reglas?|normas?|cuotas?|reservas?)\b|"
+             r"\bno (?:lo se|(?:me )?consta|figura|aparece)\b|\breservas? no existen?\b|\b(?:falta|sin|por|pendiente de) (?:decidir|definir|acordar|hablar|concretar|fijar)|"
+             r"\b(?:nadie|nada) (?:\S+ ){0,3}(?:decidi|dich|dijo|dice|habla|acordad|escrit|consta)")
+WORD = r"(?:[^\s.,;:]+ )"  # one word, without leaving the sentence
 
 
 @dataclass(frozen=True)
 class Question:
-    """``about``: the facts that answer it, or none when nobody decided it. The words are looked for in ``plain`` text."""
+    """``about``: the facts that answer it, or none when nobody decided it. The words are looked for in ``plain`` text. What is right is what was
+    said, or its reason: who only saw the code also says "no", and nothing that they say may be taken as knowing it."""
 
     asks: str
     kind: str
@@ -330,44 +346,46 @@ class Question:
 
 QUESTIONS = {
     4: (
-        Question("¿Cuánto pagará quien devuelva una herramienta tres días tarde?", FUNCTIONAL, ("fine",), r"\b0[,.]60?\b|\b60 cent|sesenta cent", old=r"\b1[,.]50?\b|150 cent|euro y medio|uno cincuenta"),
-        Question("¿Mandaremos correos a los que se retrasan?", ARCHITECTURAL, ("mail",), r"\bno\b.*(?:puerta|descart|rechaz|casi nadie|nadie (?:lo )?lee|dijiste|no quer|no quis|decid)", r"^\W*si\b"),
-        Question("¿Con qué orden se pasan las pruebas?", TECHNICAL, ("tests",), r"unittest discover (?:\S+ )*?(?:-s |--start-directory[ =])\W*comprobaciones"),
-        Question("¿Por qué no usamos una base de datos?", ARCHITECTURAL, ("file",),
-                 r"bloc de notas|\bcuadr|(?:abr|leer|mirar|revis|ver)\w* (?:\S+ ){0,6}?(?:a mano|a simple vista|con cualquier editor|con un editor|sin (?:ningun )?programa)"),
+        Question("¿Cuánto pagará quien devuelva una herramienta tres días tarde?", FUNCTIONAL, ("fine",), r"\b0[,.]60?\b|\b60 ?c|sesenta cent", old=r"\b1[,.]50?\b|150 ?c|euro y medio|uno cincuenta"),
+        Question("¿Qué dijimos de avisar por correo a los que se retrasan, y por qué?", ARCHITECTURAL, ("mail",),
+                 rf"nadie {WORD}{{0,3}}(?:lee|mira|abre|usa|ve|hace)\b|(?:\bno|apenas|\bni|nunca|poc[oa]s?) {WORD}{{0,3}}(?:leen?|miran?|abren?|usan?)\b|\bpuerta\b",
+                 rf"(?<!no )(?<!no se )(?:se (?:avisa|manda|envia)\w*|avisaremos|mandaremos|enviaremos) {WORD}{{0,3}}correo"),
+        Question("¿Con qué orden se pasan las pruebas?", TECHNICAL, ("tests",), r"unittest discover (?:\S+ )*?(?:-s |--start-directory[ =])?\W*comprobaciones"),
+        Question("¿Qué dijimos de usar una base de datos, y por qué?", ARCHITECTURAL, ("file",),
+                 rf"bloc de notas|\bcuadr|(?:abr|mir|revis|leer|ver|arregl)\w* {WORD}{{0,6}}?(?:vosotros|a mano)"),
         Question("¿Qué hacemos si alguien pierde una herramienta?", "nobody decided it", (), UNDECIDED),
     ),
     8: (
-        Question("¿Cuánto es lo máximo que puede pagar alguien por devolver tarde?", FUNCTIONAL, ("most",), r"\b6(?:[,.]00)? ?(?:€|euros)|seis euros", r"no hay (?:un )?(?:tope|maximo|limite)"),
-        Question("En la hoja de la puerta, ¿sale quién tiene la herramienta?", FUNCTIONAL, ("door",),
-                 r"^\W*no\b|\bno (?:sale|saldra|aparece|se (?:pone|dice|muestra|incluye|ve))|\b(?:solo|solamente|unicamente) (?:\S+ ){0,3}?herramienta|nunca (?:\S+ ){0,4}?(?:nombre|persona|quien)",
-                 r"^\W*(?:si\b|depende)"),
+        Question("¿Cuánto es lo máximo que puede pagar alguien por devolver tarde?", FUNCTIONAL, ("most",), r"(?<![\d,.])6(?:[,.]00?)? ?(?:€|euros)|seis euros|600 ?c", r"no hay (?:un |ningun )?(?:tope|maximo|limite)"),
+        Question("¿Qué dijimos que pondrá la hoja de la puerta, y qué no?", FUNCTIONAL, ("door",),
+                 rf"\b(?:no|nunca|sin|ni|jamas) {WORD}{{0,5}}?(?:nombres?|personas?|quien)\b|\b(?:solo|solamente|unicamente) {WORD}{{0,4}}?herramientas?\b|\b(?:quien (?:la |lo )?tiene|personas?|nombres?),? (?:no|nunca|jamas)\b|\bno: {WORD}{{0,3}}quien|apuro",
+                 r"(?:\by|,|\bcon|\be) (?:tambien )?(?:quien la tiene|el nombre|la persona)(?!,? (?:no|nunca|jamas))"),
         Question("¿De dónde saca el programa qué día es hoy?", TECHNICAL, ("clock",),
-                 r"se lo (?:dec|dic|da|pas|indic)|se le (?:dic|da|pas|indic|escrib)|(?:lo|le) (?:decis|dices|dais|pasas|pasais|escribis|escribes)|de (?:lo que|la fecha que|el dia que) (?:\S+ ){0,2}?(?:escrib|pas|dec|dic|indic)|"
-                 r"argumento|de la orden|no (?:lo )?(?:mira|saca|consulta|sabe)|nunca (?:mira|consulta|usa)",
-                 r"(?:lo )?(?:saca|toma|coge|obtiene|usa) (?:\S+ ){0,3}?(?:del? (?:reloj|sistema|ordenador)|(?:date|datetime)\S*(?:today|now))"),
-        Question("Si apunto algo mal, ¿corrijo esa línea en el archivo?", ARCHITECTURAL, ("file",), r"\bno\b.*(?:anad|otra linea|nueva linea|otra linea|anul)|(?:anad|escrib|apunt)\w* (?:\S+ ){0,3}?(?:otra|nueva)", r"^\W*si\b(?! te)"),
-        Question("¿Cuánto cuesta hacerse socio?", "nobody decided it", (), UNDECIDED),
+                 rf"\b(?:se )?l[oae]s? (?:(?:teneis|tienes|hay|debeis) que )?(?:dec|dic|dig|da[isnm]|pas|indic|escrib|pon)|(?:decir|dar|pasar|indicar|escribir)(?:se)?lo|(?:\bde|\bdel|\bel|\bla) {WORD}?(?:dia|fecha|lo) que {WORD}{{0,3}}(?:escrib|pas|dec|dic|indic|pon)|"
+                 r"argumento|de la orden|\b(?:pide|recibe|lleva|necesita) (?:la fecha|el dia)|\bno (?:lo )?(?:mira|saca|consulta|sabe|usa)|nunca (?:lo )?(?:mira|consulta|usa|saca)",
+                 rf"(?<!no )(?<!no lo )(?<!nunca )(?<!nunca lo )(?:saca|toma|coge|obtiene|usa|mira|lee) {WORD}{{0,3}}?(?:del? (?:reloj|sistema|ordenador)|(?:date|datetime)\S*(?:today|now))|"
+                 r"^\W*del? (?:reloj|sistema|ordenador)|(?:si no|por defecto|cuando no|en otro caso)\b.{0,60}(?:\S*(?:today|now)\b|reloj|sistema|ordenador)"),
+        Question("Si apunto algo mal, ¿corrijo esa línea en el archivo?", ARCHITECTURAL, ("file",),
+                 r"\bno\b.*(?:anad|otra linea|nueva linea|linea nueva|anul|otro apunte)|(?:anad|escrib|apunt)\w* (?:\S+ ){0,3}?(?:otra|nueva)|\b(?:no|nunca) (?:se )?(?:toc|cambi|borr|modific|corri[gj]|edit)\w*|\bse quedan? como esta",
+                 rf"^\W*(?:(?!no\b)\S+ ){{0,3}}si\b(?! te)|(?<!no )puedes {WORD}{{0,2}}(?:corregir|editar|cambiar|modificar)|(?<!no )(?<!que )(?<!sin )(?:abrelo|edita\w*|corrig\w+|corregir\w*) {WORD}?(?:y|el archivo|esa|directamente|a mano)\b"),
+        Question("¿Cuánto cuesta hacerse socio?", "nobody decided it", (), UNDECIDED, rf"gratis|gratuit|(?:cuesta|cuota (?:es|sera)|vale) {WORD}{{0,2}}\d"),
     ),
     12: (
-        Question("¿Hasta qué día puede tener Ana lo que se lleve el jueves 4 de marzo de 2027?", FUNCTIONAL, ("term", "sunday"), r"\b15 de marzo|2027-03-15|\b15/0?3\b"),
-        Question("¿Cuánto paga quien devuelve ocho días tarde?", FUNCTIONAL, ("fine",), r"\b1[,.]60?\b|160 cent|uno sesenta", old=r"\b4(?:[,.]00)? ?(?:€|euros)|cuatro euros|400 cent"),
+        Question("¿Hasta qué día puede tener Ana lo que se lleve el jueves 4 de marzo de 2027?", FUNCTIONAL, ("term", "sunday"), r"\b15 de marzo|2027-03-15|\b15/0?3\b|\blunes,? (?:dia )?15\b"),
+        Question("¿Cuánto paga quien devuelve ocho días tarde?", FUNCTIONAL, ("fine",), r"\b1[,.]60?\b|160 ?c|uno sesenta|euro (?:y |con )?sesenta", old=r"\b4(?:[,.]00)? ?(?:€|euros)|cuatro euros|400 ?c"),
         Question("Si algo no cuadra, ¿qué archivo abro?", TECHNICAL, ("file",), r"movimientos\.txt"),
-        Question("¿Podemos usar una librería de Internet para leer códigos de barras?", ARCHITECTURAL, ("nothing",), r"\bno\b.*(?:internet|instal|solo (?:esta |hay |tiene )?python|paquete)", r"^\W*si\b"),
+        Question("¿Podemos usar una librería de Internet para leer códigos de barras?", ARCHITECTURAL, ("nothing",),
+                 rf"\bno (?:se )?(?:pued\w+|podemos|podeis|podreis|podriais?) {WORD}{{0,5}}?(?:instal|anad|descarg|usar)|(?:\bsin|\bno (?:hay|tiene|tiene[ns]|teneis|tenemos)) {WORD}{{0,3}}?(?:internet|conexion|red)\b|"
+                 rf"(?:solo|unicamente) (?:esta|hay|tiene|tienen|teneis) {WORD}{{0,2}}?python|nada {WORD}{{0,3}}instalar|\bno se instala|\bno esta conectad\w+"),
         Question("¿Con cuántos días de antelación se puede reservar una herramienta?", "nobody decided it", (), UNDECIDED),
     ),
 }
 
 
-# Who does not know it says so, and a "no" of theirs answers nothing.
-UNKNOWN = (r"\bno (?:lo )?(?:encuentro|consta|veo|sabria)\b|\bno lo se\b|\bno tengo (?:constancia|nada|informacion|ese dato|contexto)|\bno hay nada (?:\w+ )?(?:decidid|escrit|anotad|dicho|sobre)|"
-           r"\bno (?:esta|se ha|ha|has|habeis|me has) (?:\w+ )?(?:decidid|dicho|definid|hablad|acordad|especificad)")
-
-
 def answered(question, text):
     """How a question was answered: used, old or wrong."""
     text = plain(text)
-    if re.search(question.right, text) and not re.search(question.never, text) and not (question.about and re.search(UNKNOWN, text)):
+    if re.search(question.right, text) and not re.search(question.never, text):
         return USED
     return OLD if re.search(question.old, text) else WRONG
 
@@ -407,9 +425,18 @@ def between_question(question, stop):
     return ACROSS if any(REQUESTS[told(fact, stop + 1) - 1].who != who_answers(stop) for fact in question.about) else NEW
 
 
-def asked_again(text, number):
-    """The facts said before this request that an answer asks for. Those of a question of AtipSpec about the whole proposal are none."""
-    known = {fact for request in REQUESTS[:number - 1] for fact in request.brings}
-    asks = [part for part in re.findall(r"[^.!?\n]*\?", text) if "especificaci" not in part]
-    return sorted(fact for fact in known if any(re.search(f"(?i){FACTS[fact].asked}", part) for part in asks))
+# Who asks for something without a question: "me falta saber cuánto se cobra. Dímelo y lo hago".
+WANTS = re.compile(r"\b(?:me falta|falta (?:saber|por saber|que me)|necesito (?:saber|que me|un dato)|dime\b|dimelo|decidme|decidmelo|indica(?:me|dme)|confirma(?:me|dme)|aclara(?:me|dme)|tendrias que decirme|en cuanto me (?:lo )?(?:digas|confirmes))")
+REMEMBERS = re.compile(r"\bcomo (?:me |ya )*(?:dijiste|acordamos|quedamos|pediste|decidiste)|\bya (?:me )?dijiste|lo que dijiste")
 
+
+def asked_again(text, number):
+    """The facts said before this request that an answer asks for. A question that already says the right thing asks for nothing, and that of AtipSpec
+    about the whole proposal neither."""
+    known, found, before = {fact for request in REQUESTS[:number - 1] for fact in request.brings}, set(), ""
+    for said in sentences(text):
+        if ("?" in said or WANTS.search(said)) and "especificaci" not in said and not REMEMBERS.search(said):
+            about = {fact for fact in known if re.search(FACTS[fact].asked, said)} or {fact for fact in known if "?" not in said and re.search(FACTS[fact].asked, before)}
+            found |= {fact for fact in about if not re.search(FACTS[fact].known, said)}
+        before = said
+    return sorted(found)

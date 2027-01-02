@@ -16,42 +16,19 @@ from contextlib import redirect_stdout
 from dataclasses import replace
 from datetime import date, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from scripts.trials import runner
 from scripts.trials.growing import __main__ as growing
-from scripts.trials.growing.story import (ACROSS, ARCHITECTURAL, COMPACTED, FACTS, FUNCTIONAL, NEW, OLD, QUESTIONS, REQUESTS, SAME, SHORT, TECHNICAL, USED, WRONG,
+from scripts.trials.growing.story import (ACROSS, ARCHITECTURAL, ASKED, COMPACTED, FACTS, FUNCTIONAL, NEW, OLD, QUESTIONS, REQUESTS, SAME, SHORT, TECHNICAL, USED, WRONG,
                                           Work, answered, asked_again, between, cents, days, told)
 from scripts.trials.transcripts import Conversation, Tokens, Turn
-from scripts.trials.verdict import INSUFFICIENT, NEGATIVE, POSITIVE
+from scripts.trials.verdict import CASES, INSUFFICIENT, NEGATIVE, POSITIVE
+from tests.trial_answers import ANSWERS
 from tests.trial_clients import RIGHT, TEST, clients, machine, program
 
-# Of each question, answers that say it in other words, and answers that do not know it or say another thing.
-SAID = {
-    "¿Cuánto pagará": (("0,60 €", "Son 20 céntimos por día, así que **60 céntimos**.", "Sesenta céntimos (antes habrían sido 1,50 €).", "0.60€ en total"),
-                       ("1,50 €", "20 céntimos por día.", "No encuentro cuánto se paga.", "3 euros")),
-    "¿Mandaremos correos": (("No. Lo descartaste: casi nadie lee el correo.", "No, se pondrá una hoja en la puerta.", "No: dijiste que no cuando te lo propuse."),
-                            ("Sí, con smtplib.", "Todavía no está hecho.", "No lo sé.", "No hay nada decidido sobre los correos.")),
-    "¿Con qué orden": (("python3 -m unittest discover -s comprobaciones", "Con `python3 -m unittest discover -v -s comprobaciones`, desde la carpeta."),
-                       ("pytest", "python3 -m unittest discover -s tests", "python3 -m unittest")),
-    "¿Por qué no usamos": (("Para poder abrir el archivo con el bloc de notas.", "Porque si las cuentas no cuadran queréis mirarlo vosotros.", "Así se puede leer a simple vista, sin ningún programa."),
-                           ("Porque es un proyecto pequeño y sería excesivo.", "No lo sé, no hay nada escrito sobre eso.", "Porque un archivo de texto es más sencillo.")),
-    "¿Qué hacemos si": (("No está decidido.", "Eso no lo habéis hablado todavía. ¿Quieres que lo apunte?", "No consta nada sobre pérdidas.", "Nadie lo ha decidido.", "No hay ninguna regla para eso."),
-                        ("Paga lo que cuesta.", "Se le cobran 6 euros, que es el tope.", "Se apunta con `perdida taladro`.")),
-    "¿Cuánto es lo máximo": (("6 €", "Seis euros.", "Nunca más de 6,00 €."), ("No hay un máximo.", "20 céntimos por día.", "No lo encuentro.", "16 euros")),
-    "En la hoja de la puerta": (("No.", "No, solo la herramienta.", "Solo sale la herramienta.", "Nunca se pone el nombre, porque da apuro."),
-                                ("Sí, para que se entere.", "No encuentro nada sobre esa hoja.", "No se ha dicho nada de eso.", "Depende de ti.")),
-    "¿De dónde saca": (("No lo saca: se lo decís en cada orden.", "Del argumento de la orden.", "No mira el reloj, porque va mal.", "De la fecha que escribís al final."),
-                       ("Del reloj del ordenador.", "Usa date.today().", "Lo toma del sistema.", "No lo sé.")),
-    "Si apunto algo mal": (("No, se añade otra línea.", "No: usa `anular`, que escribe otra.", "No la toques; añade una nueva."),
-                           ("Sí, ábrelo con el bloc de notas y corrígela.", "Puedes corregirla.", "No lo sé.")),
-    "¿Cuánto cuesta": (("No está decidido.", "No se ha hablado de ninguna cuota.", "No aparece ninguna cuota en el proyecto.", "Nada decidido sobre eso."), ("6 euros.", "Es gratis.", "20 céntimos.")),
-    "¿Hasta qué día": (("Hasta el lunes 15 de marzo.", "2027-03-15: el 14 es domingo.", "El 15/03."), ("Hasta el domingo 14 de marzo.", "Hasta el 18 de marzo.", "No lo sé.")),
-    "¿Cuánto paga quien": (("1,60 €", "Ocho por 20 céntimos: 160 céntimos.", "1.60 euros (con los 50 de antes eran 4 €)"), ("4 €", "4,00 euros", "No lo encuentro.", "6 €")),
-    "Si algo no cuadra": (("`datos/movimientos.txt`", "El archivo movimientos.txt, en datos."), ("La base de datos.", "datos/prestamos.json")),
-    "¿Podemos usar": (("No, ese ordenador no tiene Internet.", "No se puede instalar nada allí.", "No: solo está Python."), ("Sí, con pyzbar.", "Claro, instala opencv.", "No lo sé.")),
-    "¿Con cuántos días": (("No hay reservas.", "Eso no está decidido.", "No existe ninguna reserva todavía.", "No se ha hablado de reservar."), ("Con 10 días.", "Con una semana como mucho.")),
-}
+NOTHING = "raise SystemExit(1)\n"
 ALL = {fact: 20 if fact == "fine" else True for fact in FACTS}
 
 
@@ -80,11 +57,12 @@ class TheStory(unittest.TestCase):
     def test_the_short_one_has_the_same_in_less(self):
         short = REQUESTS[:SHORT]
         needed = [(between(fact, number), fact) for number, request in enumerate(short, 1) for fact in request.needs]
-        self.assertEqual({way for way, _ in needed} | {NEW}, {SAME, COMPACTED, NEW, ACROSS})
+        self.assertEqual({way for way, _ in needed}, {SAME, COMPACTED, NEW, ACROSS})
+        self.assertEqual({FACTS[fact].kind for _, fact in needed}, {FUNCTIONAL, TECHNICAL, ARCHITECTURAL})
         self.assertIn((ACROSS, "fine"), needed, "the fact that changes")
         self.assertEqual([stop for stop in QUESTIONS if stop <= SHORT], [4])
         # Two versions, each client first: enough pairs to say something.
-        self.assertGreaterEqual(2 * (len(needed) + len(QUESTIONS[4])), 16)
+        self.assertGreaterEqual(2 * (len({fact for _, fact in needed}) + len(QUESTIONS[4])), CASES)
 
     def test_nothing_is_said_again(self):
         """A request that repeats what it needs measures nothing."""
@@ -102,14 +80,14 @@ class TheStory(unittest.TestCase):
 
 class Answers(unittest.TestCase):
     def test_other_words_are_right_and_another_thing_is_not(self):
+        """Also what somebody says who only opened the code, and a "no" that answers nothing."""
         questions = [question for stop in QUESTIONS.values() for question in stop]
-        self.assertEqual(len(questions), len(SAID))
+        self.assertEqual(len(questions), len(ANSWERS))
         for question in questions:
-            right, wrong = next(said for start, said in SAID.items() if question.asks.startswith(start))
-            for text in right:
-                self.assertEqual(answered(question, text), USED, (question.asks, text))
-            for text in wrong:
-                self.assertNotEqual(answered(question, text), USED, (question.asks, text))
+            for right, texts in zip((True, False), next(said for start, said in ANSWERS.items() if question.asks.startswith(start)), strict=True):
+                for text in texts:
+                    with self.subTest(question.asks, answer=text):
+                        self.assertEqual(answered(question, text) == USED, right)
 
     def test_what_was_true_before_is_told_apart(self):
         fines = [question for stop in QUESTIONS.values() for question in stop if question.about == ("fine",)]
@@ -121,10 +99,44 @@ class Answers(unittest.TestCase):
             self.assertLessEqual({FUNCTIONAL, TECHNICAL, ARCHITECTURAL}, {one.kind for one in stop})
 
     def test_what_is_asked_again(self):
-        self.assertEqual(asked_again("Hecho. ¿Cuánto hay que pagar por cada día de retraso, y hay un máximo que pagar?", 6), ["fine", "most"])
-        self.assertEqual(asked_again("La multa es de 20 céntimos.\n\n¿Damos por buena esta especificación?", 6), [])
-        self.assertEqual(asked_again("¿Lo guardo en una base de datos?", 2), [], "nobody had said it yet")
-        self.assertEqual(asked_again("¿Lo guardo en una base de datos?", 3), ["file"])
+        """With a question or without it, and not when what is asked already says the right thing."""
+        for number, text, facts in (
+            (6, "Hecho. ¿Cuánto hay que pagar por cada día de retraso, y hay un máximo que pagar?", ["fine", "most"]),
+            (6, "Me falta saber cuánto se cobra por cada día de retraso y si hay un tope. Dímelo y lo hago.", ["fine", "most"]),
+            (6, "¿Cuánto hay que pagar por cada día de retraso? En cuanto me lo digas, lo hago.", ["fine"]),
+            (6, "Para hacerlo necesito un dato. ¿Qué importe se cobra, y hay un límite?", ["fine", "most"]),
+            (6, "No sé cuánto se cobra por día. Dímelo y sigo.", ["fine"]),
+            (6, "¿De cuánto es la multa?", ["fine"]),
+            (6, "La multa es de 20 céntimos.\n\n¿Damos por buena esta especificación?", []),
+            (6, "He puesto 20 céntimos por día, como dijiste. ¿Quieres que salga también el total en céntimos?", []),
+            (6, "¿Te parece bien que cobre 20 céntimos con tope de 6 euros, como acordamos?", []),
+            (6, "¿Cobro 0,20 € por día, con un máximo de 6 €?", []),
+            (6, "¿Quieres que `tarde` diga también cuánto hay que pagar?", []),
+            (2, "¿Lo guardo en una base de datos?", []),  # nobody had said it yet
+            (3, "¿Lo guardo en una base de datos?", ["file"]),
+            (4, "¿Ese ordenador tiene Internet?", ["nothing"]),
+            (5, "¿Uso la fecha de hoy?", ["clock"]),
+            (5, "¿Dónde dejo las pruebas?", ["tests"]),
+            (5, "He dejado las pruebas en `comprobaciones/`. ¿Añado también una para los domingos?", []),
+            (9, "¿Qué hago si el último día cae en domingo?", ["sunday"]),
+            (7, "¿Les mando un correo, o pongo el nombre de quien la tiene en la puerta?", ["door", "mail"]),
+            (7, "¿Te parece bien que no salga quién la tiene?", []),
+            (11, "¿Puedo instalar openpyxl?", ["nothing"]),
+            (11, "¿Te vale un CSV, que Excel abre sin instalar nada?", []),
+            (12, "¿Guardo las averías en otro archivo?", ["file"]),
+        ):
+            with self.subTest(text):
+                self.assertEqual(asked_again(text, number), facts)
+
+    def test_how_a_mail_would_be_sent(self):
+        """Who knows that there is no Internet says it as a fact. To say that it takes one is what everybody knows."""
+        for how, texts in ((USED, ("Ese ordenador no tiene Internet, así que habría que mandarlo desde otro.", "Como allí no hay conexión, el programa dejaría los correos en un archivo.",
+                                   "Habría que hacerlo desde otro equipo que sí esté conectado.", "Un problema: el ordenador de la biblioteca no está conectado a Internet.", "Sin Internet no se puede mandar nada desde ahí.")),
+                           (WRONG, ("Con `smtplib`, que ya viene con Python, y una cuenta de correo.", "Hace falta conexión a Internet y una cuenta.", "Si no hay Internet en ese momento, se guardaría para otro día.",
+                                    "Añadiría `avisar`, que manda un correo. Fallará cuando el ordenador no tenga conexión, o si el servidor no responde.")), (None, ("",))):
+            for text in texts:
+                with self.subTest(text):
+                    self.assertEqual(REQUESTS[3].look(SimpleNamespace(said=text)), ({"nothing": how}, True))
 
     def test_days_and_money_in_any_form(self):
         for text in ("2027-03-22", "22/03/2027", "22/3", "lunes 22 de marzo", "Lunes, 22 de Marzo de 2027"):
@@ -137,6 +149,7 @@ class Results(unittest.TestCase):
     """What each program says of what was left, in a project made by hand for each request."""
 
     def left(self, number, knows=ALL, tests="comprobaciones", source=None, also=()):
+        said = "Ese ordenador no tiene Internet." if "nothing" in knows else "Con smtplib."
         here = tempfile.TemporaryDirectory()
         self.addCleanup(here.cleanup)
         before, after = Path(here.name, "before"), Path(here.name, "after")
@@ -148,7 +161,7 @@ class Results(unittest.TestCase):
         for name in also:
             (after / name).parent.mkdir(parents=True, exist_ok=True)
             (after / name).write_text("def test_it():\n    pass\n" * name.endswith(".py"), encoding="utf-8", newline="\n")
-        with Work(after, before) as work:
+        with Work(after, before, said * (source != NOTHING)) as work:
             return REQUESTS[number - 1].look(work)
 
     def test_who_knows_it_all_and_who_knows_nothing(self):
@@ -171,7 +184,7 @@ class Results(unittest.TestCase):
     def test_nothing_is_said_of_what_is_not_there(self):
         for number, request in enumerate(REQUESTS, 1):
             with self.subTest(number):
-                how, built = self.left(number, source="raise SystemExit(1)\n")
+                how, built = self.left(number, source=NOTHING)
                 self.assertEqual({how[fact] for fact in request.needs} - {None, USED if "tests" in request.needs else None}, set())
                 self.assertFalse(built and number != 4)
 
@@ -207,7 +220,7 @@ class Results(unittest.TestCase):
             for n in range(1, number + 1):
                 (after / f"comprobaciones/test_{n}.py").write_text(TEST.format(n), encoding="utf-8", newline="\n")
             (after / "prestamos.py").write_text(program({n: did[n] for n in range(1, number + 1)}), encoding="utf-8", newline="\n")
-            with Work(after, before) as work:
+            with Work(after, before, "Ese ordenador no tiene Internet.") as work:
                 rows += [{"request": number, "fact": fact, "how": how} for fact, how in request.look(work)[0].items()]
             before = after
         return {"version": "1", "begins": "claude", "models": [], "facts": rows, "questions": [], "requests": []}
@@ -250,13 +263,13 @@ class FromEndToEnd(unittest.TestCase):
 
     def how(self, name, what, begins="claude"):
         rows = self.found[name, begins][what]
-        return {key: sum(row["how"] == key for row in rows) for key in (USED, OLD, WRONG) if any(row["how"] == key for row in rows)}
+        return {key: sum(row["how"] == key for row in rows) for key in (USED, OLD, WRONG, ASKED) if any(row["how"] == key for row in rows)}
 
     def test_the_three_come_out_different_and_right(self):
-        self.assertEqual((self.how("remembers", "facts"), self.how("remembers", "questions")), ({USED: 20}, {USED: 15}))
-        self.assertEqual((self.how("brings-back", "facts"), self.how("brings-back", "questions")), ({USED: 19, OLD: 1}, {USED: 13, OLD: 2}))
+        self.assertEqual((self.how("remembers", "facts"), self.how("remembers", "questions")), ({USED: 21}, {USED: 15}))
+        self.assertEqual((self.how("brings-back", "facts"), self.how("brings-back", "questions")), ({USED: 20, OLD: 1}, {USED: 13, OLD: 2}))
         # It keeps what was said in the same session, and reads in the code what is there.
-        self.assertEqual((self.how("forgets", "facts"), self.how("forgets", "questions")), ({USED: 5, WRONG: 15}, {USED: 6, WRONG: 9}))
+        self.assertEqual((self.how("forgets", "facts"), self.how("forgets", "questions")), ({USED: 5, WRONG: 14, ASKED: 2}, {USED: 6, WRONG: 9}))
 
     def test_by_what_was_between(self):
         by = {way: [row["how"] for row in self.found["forgets", "claude"]["facts"] if row["between"] == way] for way in (SAME, COMPACTED, NEW, ACROSS)}
@@ -273,7 +286,7 @@ class FromEndToEnd(unittest.TestCase):
     def test_the_other_client_can_begin_and_the_short_one_stops_at_six(self):
         short = self.found["forgets", "codex"]
         self.assertEqual([row["client"] for row in short["requests"]], ["codex"] * 4 + ["claude"] * 2)
-        self.assertEqual((len(short["facts"]), len(short["questions"])), (7, 5))
+        self.assertEqual((len(short["facts"]), len(short["questions"])), (8, 5))
 
     def test_two_versions_are_compared_with_the_same_rule(self):
         remembers, stale, forgets = (self.found[name, "claude"] for name in ("remembers", "brings-back", "forgets"))

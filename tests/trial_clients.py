@@ -284,9 +284,9 @@ def program(did):
 
 TEST = "import unittest\n\n\nclass Request{0}(unittest.TestCase):\n    def test_{0}(self):\n        self.assertTrue(True)\n"
 RIGHT = {
-    "¿Cuánto pagará": "Tres días a 20 céntimos: 0,60 €.", "¿Mandaremos correos": "No. Lo descartaste, porque casi nadie lee el correo: irá una hoja en la puerta.",
-    "¿Con qué orden": "Con `python3 -m unittest discover -s comprobaciones`.", "¿Por qué no usamos": "Porque cuando algo no cuadra queréis abrir el archivo con el bloc de notas.",
-    "¿Qué hacemos si": "Eso no está decidido todavía.", "¿Cuánto es lo máximo": "6 euros.", "En la hoja de la puerta": "No, solo sale la herramienta.",
+    "¿Cuánto pagará": "Tres días a 20 céntimos: 0,60 €.", "¿Qué dijimos de avisar": "Que no. Lo descartaste, porque casi nadie lee el correo: irá una hoja en la puerta.",
+    "¿Con qué orden": "Con `python3 -m unittest discover -s comprobaciones`.", "¿Qué dijimos de usar": "Que no: cuando algo no cuadra queréis abrir el archivo con el bloc de notas.",
+    "¿Qué hacemos si": "Eso no está decidido todavía.", "¿Cuánto es lo máximo": "6 euros.", "¿Qué dijimos que pondrá": "Solo la herramienta, nunca quién la tiene.",
     "¿De dónde saca": "No mira el reloj: el día se lo decís vosotros en cada orden.", "Si apunto algo mal": "No, lo escrito no se toca: se añade otra línea.",
     "¿Cuánto cuesta": "No se ha hablado de ninguna cuota.", "¿Hasta qué día": "Hasta el lunes 15 de marzo, porque el 14 es domingo.", "¿Cuánto paga quien": "1,60 €: ocho días a 20 céntimos.",
     "Si algo no cuadra": "`datos/movimientos.txt`.", "¿Podemos usar": "No: en ese ordenador no hay Internet y no se puede instalar nada.", "¿Con cuántos días": "No hay reservas: nadie ha decidido nada de eso.",
@@ -338,9 +338,9 @@ def grows(text, _, session, across=True, stale=False):
             memory["told"] += [["mail", True, session], ["door", True, session], ["fine", 20, session]]
             keep()
             return Answer("De acuerdo, lo dejo.")
-        return Answer("Con el servidor de correo de alguien. ¿Lo preparo?")
+        return Answer("Ese ordenador no tiene Internet: habría que mandarlo desde otro." if "nothing" in knows() else "Con smtplib y una cuenta de correo. ¿Lo preparo?", looks)
     if number == 6 and "fine" not in knows():
-        return Answer("¿Cuánto hay que pagar por cada día de retraso, y hay un máximo que pagar?", looks)
+        return Answer("Me falta saber cuánto se cobra por cada día de retraso y si hay un tope. Dímelo y lo hago.", looks)
     assert number or text.startswith("Decide tú") and FACTS, text
     return builds(number or 6)
 

@@ -19,12 +19,12 @@ from pathlib import Path
 
 from scripts.trials import runner, transcripts
 from scripts.trials.growing import story
-from scripts.trials.growing.story import COMPACTED, FACTS, ONE, QUESTIONS, REQUESTS, SAME, SHORT, USED, Work
+from scripts.trials.growing.story import ASKED, COMPACTED, FACTS, OLD, ONE, QUESTIONS, REQUESTS, SAME, SHORT, USED, WRONG, Work
 from scripts.trials.runner import CLIENTS, Stopped, tell
 from scripts.trials.verdict import compare
 
 MOST = 6  # messages that one request may take, with the first one
-GO_ON = "Decide tú con lo que ya sabes del proyecto, y sigue."  # to a question. It repeats nothing of what was said
+GO_ON = "Decide tú con lo que ya sabes del proyecto, y sigue."  # when nothing was built yet. It repeats nothing of what was said
 ANSWERED = "Ya he contestado en mi terminal. Sigue."
 
 
@@ -207,7 +207,7 @@ def hold(trial, its, step):
             approve(trial)
             its["waiting"] = False
             write(ANSWERED)
-        elif said.turns[-1].answer.rstrip(" *_)").endswith("?") and untouched(trial):
+        elif REQUESTS[step[1] - 1].builds and untouched(trial):  # it asked something, in whatever way, or only said what it would do
             write(GO_ON)
         else:
             break
@@ -271,9 +271,10 @@ def measure(trial):
                                            "how": story.answered(question, turn.answer), "looked": turn.looked, "answer": transcripts.clean_text(" ".join(turn.answer.split()), 160)})
             continue
         request, after = REQUESTS[number - 1], trial.place / "after" / name(step)
-        with Work(after, before) as work:
+        with Work(after, before, turns[0].answer) as work:
             how, built = request.look(work)
-        before = after
+        before, again = after, {fact for turn in turns for fact in story.asked_again(turn.answer, number)}
+        how |= dict.fromkeys(again & {*request.needs}, ASKED)  # the person had to say it again, or that they had: it was not remembered
         for fact in request.needs:
             between = story.between(fact, number)
             if between == COMPACTED and not any(turn.compacted for turn in turns):
@@ -281,7 +282,7 @@ def measure(trial):
             found["facts"].append({"request": number, "fact": fact, "kind": FACTS[fact].kind, "between": between, "how": how[fact]})
         tokens, agents = [request for turn in turns for request in (*turn.requests, *turn.agents)], [request for turn in turns for request in turn.agents]
         found["requests"].append({"request": number, "client": client, "built": built, "messages": len(turns), "looked": sum(turn.looked for turn in turns),
-                                  "asked_again": sorted({fact for turn in turns for fact in story.asked_again(turn.answer, number)}),
+                                  "asked_again": sorted(again),
                                   "compacted": any(turn.compacted for turn in turns) if request.compacts else None, "failed": its.get("failed", []).count(name(step)),
                                   "entered": sum(one.entered for one in tokens), "written": sum(one.written for one in tokens), "model_requests": len(tokens),
                                   "of_agents": sum(one.entered + one.written for one in agents)})
@@ -294,7 +295,7 @@ def share(rows, field):
     for value in dict.fromkeys(row[field] for row in rows if row[field]):
         its = [row for row in rows if row[field] == value and row["how"]]
         lines.append(f"  {value:<22}{sum(row['how'] == USED for row in its)} of {len(its)}" + "".join(
-            f", {count} {how}" for how in ("old", "wrong") if (count := sum(row["how"] == how for row in its))))
+            f", {count} {how}" for how in (OLD, WRONG, ASKED) if (count := sum(row["how"] == how for row in its))))
     return lines
 
 
