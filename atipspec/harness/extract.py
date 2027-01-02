@@ -15,6 +15,7 @@ from . import openapi
 from .graph import CODE, Graph
 from .modules import OUTSIDE
 from .reader import SCRIPT
+from .takes import of_python, of_script
 from .memory import validate
 from .workspace import Workspace, decode, require
 
@@ -73,18 +74,22 @@ def python(graph: Graph, owner: str, path: Path, text: str, revision: str):
         return None if target.startswith(OUTSIDE) else target
 
     imports = _own(meant, tree)
-    found, shared = {}, set()
+    found, shared, written = {}, set(), []
     # An import anywhere uses a file.
     for node in ast.walk(tree):
         if isinstance(node, (ast.Global, ast.Nonlocal)):
             shared.update(node.names)  # rebound from another scope
         specs = ()
         if isinstance(node, (ast.Import, ast.ImportFrom)):
-            specs = [spec for _, spec in _written(node)]
+            written += (its := _written(node))
+            specs = [spec for _, spec in its]
         elif isinstance(node, ast.Call) and node.args and getattr(node.func, "attr", getattr(node.func, "id", "")) in ("import_module", "__import__"):
             specs = [_running(node)]
+            written += [("", spec) for spec in specs]
         for spec in specs:
             graph.imports(owner, spec, f"ast:{node.lineno}", revision, 0.8)
+    for spec, its in of_python(text, tree, written, lambda spec: graph.modules.meant(owner, spec)).items():
+        graph.takes(spec, its)
 
     imports.update(dict.fromkeys(shared))
 
@@ -200,6 +205,8 @@ def script_imports(graph: Graph, owner: str, path: Path, text: str, revision: st
         line, at = line + code.count("\n", at, start), start
         if spec and "\n" not in spec and (spec[0] == "." or spec.split() == [spec]):  # with a space it is a text of the page
             graph.imports(owner, spec, f"js-pattern:{line}", revision, 0.65)
+            if not graph.modules.meant(owner, spec)[0].startswith(OUTSIDE):
+                graph.takes(spec, "*" if called else of_script(code, found[0][:found.start("said") - found.start()]))
     return code
 
 
