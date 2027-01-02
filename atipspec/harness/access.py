@@ -22,7 +22,7 @@ from collections import Counter
 from functools import lru_cache
 
 from .extract import EXTRACTORS
-from .modules import gone
+from .modules import gone, unsure
 from .quality import TEST_PATH
 from .reader import PYTHON, SCRIPT, hash_of, spell, spelled, statements
 
@@ -592,7 +592,7 @@ def owners(name, raw):
 
 def _used(db, ref):
     """Whether a file that is not a test refers to this one, or could: in doubt a person is asked."""
-    rows = [row for target in (ref, gone(ref)) for row in db.execute(
+    rows = [row for target in (ref, gone(ref), *unsure(db, ref)) for row in db.execute(
         "SELECT DISTINCT owner FROM edges WHERE type!='contains' AND owner!=? AND owner GLOB 'file:*' "
         "AND (target=? OR (target>=? AND target<?))", (ref, target, target + "#", target + "$"))]
     return any(not TEST_PATH.search(path) and not path.startswith(".atipspec/") for path in (owner.split(":", 2)[2] for (owner,) in rows))

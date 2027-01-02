@@ -135,7 +135,7 @@ class WhenItIsReadAgain(Reading):
             "what a rule can say": patch.dict(policy.FACTORS, {"new": "HIGH"}),
             "how it is written": patch.object(graph.Graph, "node", other),
             "what an import can name": patch.object(modules, "SUFFIXES", (".ts",)),
-            "where it is looked for": patch.object(modules.Files, "_ways", other),
+            "where it is looked for": patch.object(modules.Files, "_first", other),
         }.items():
             with self.subTest(name):
                 before = self.mark()
