@@ -373,6 +373,22 @@ class WithASmallChange(Decisions):
         self.assertEqual((self.there(PRICES), set(self.status())), (VAT, {"completed"}))
 
     @in_both
+    def test_what_they_say_of_it_says_nothing_of_the_rest(self, at):
+        for answer, page in (("sí", VAT), ("no, déjalo", None)):
+            self.begin(at)
+            self.small()
+            self.assertIn("aún no está comprobado", self.ends(shown(SAID)))
+            self.assertEqual(self.ends(shown(SAID), again=True), "")  # it ends all the same: they are asked
+            said = self.says(answer)
+            self.assertIn("atipspec finish" if page else "the rest of that work stays as it is", said)
+            self.assertEqual((self.there(PRICES), self.there(DRAFT_P), self.there("web/index.html")), (page, None, "<p>A\n"))
+            self.assertNotIn("completed", self.status())
+            code, text = self.agent("finish", session=at[0], name=at[1])
+            self.assertEqual(code, 0, text)
+            self.assertNotIn("Proposed", text)
+            self.assertEqual(self.status(), ["completed"])
+
+    @in_both
     def test_a_work_that_ends_while_the_session_has_another_one(self, at):
         self.small()
         self.assertIn("aún no está comprobado", self.ends("El título está en mayúscula."))
@@ -562,7 +578,8 @@ class WhatIsInForce(Decisions):
             self.assertEqual(self.there(PRICES), f"---\naffects: [notes]\n---\n{VAT}")
             self.assertEqual(self.ends(shown(["Deja de estar decidido: Los precios se guardan sin IVA", self.WAS[1]])), "")
             self.says(answer)
-            self.assertEqual(self.there(PRICES), f"---\n{'status: retired\n' * (answer == 'sí')}affects: [notes]\n---\n{VAT}")
+            out = "status: retired\n" * (answer == "sí")
+            self.assertEqual(self.there(PRICES), f"---\n{out}affects: [notes]\n---\n{VAT}")
 
     def test_what_git_takes_away_is_not_put_back(self):
         self.begin()
