@@ -304,6 +304,21 @@ class WhatAFileImports(Outside, Fixture):
             "db.from('./c'); Array.from('./c'); load.import('./c')", "const page = <p>taken from 'the stock'</p>"))),
             {(1, "a.ts"), (3, "b.ts"), (7, "d.ts"), (8, "e.ts"), (8, "f.ts"), (9, "g.ts")})
 
+    def test_scripts_written_in_other_ways(self):
+        for name in ("a.ts", "b.ts", "c.ts", "my page.ts", "Group 12.svg"):
+            self.write(name, "")
+        for said, wanted in (
+            ("module.exports = { ...require('./a'), ...require( './b') }", {"a.ts", "b.ts"}), ("const all = [...(await import('./a')).list, ...await import('./b')]", {"a.ts", "b.ts"}), ("x.require('./a'); x?.import('./b')", set()),
+            ("import{a}from'./a';export*from\"./b\";export{c as d}from'./c'", {"a.ts", "b.ts", "c.ts"}), ("export default './a'; export const x = './b'; import type { C } from './c'", {"c.ts"}),
+            # A regular expression is no comment and no text.
+            ("const cut = (u) => u.replace(/\\/*$/, ''); const b = require('./b')", {"b.ts"}), ("const q = /['\"]/; import './b'", {"b.ts"}), ("if (/[/*]/.test(x)) import('./b') /* import('./a') */", {"b.ts"}),
+            ("return /`/.test(x) ? import('./b') : 4 / 2 / 1", {"b.ts"}), ("/* it never ends; import './b'", {"b.ts"}), ("import './my page'; import logo from './Group 12.svg'", {"my page.ts", "Group 12.svg"}),
+            # The words of a page.
+            ("const page = <p>Translated from \"Spanish\" and 'a b'</p>; import './a'", {"a.ts"}),
+        ):
+            with self.subTest(said):
+                self.assertEqual(self.imported("main.tsx", said), {(1, one) for one in wanted})
+
     def test_scripts_that_put_a_name_together(self):
         for name in ("words/en.ts", "words/es.ts", "words/index.ts"):
             self.write(name, "")
@@ -340,7 +355,7 @@ class WhatAFileImports(Outside, Fixture):
             self.command("index")
             return time.process_time() - start
 
-        for unit in ("'", '"', "`", "/*", "import(", "import x ", "from '", "`${", "/* * ", "\\"):
+        for unit in ("'", '"', "`", "/*", "import(", "import x ", "from '", "`${", "/* * ", "\\", "(/", "(/[", "return /x", "import {", "import.meta.glob<", "...require("):
             with self.subTest(unit):
                 self.assertLess(seconds(unit * (200_000 // len(unit))), 6)
 
