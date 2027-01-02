@@ -7,12 +7,14 @@ import json
 import re
 import subprocess
 import sys
+import tempfile
 import tomllib
 import unittest
 from collections import defaultdict
 from functools import cache
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from posixpath import dirname, join, normpath
+from unittest.mock import patch
 
 from atipspec.delivery import parse_spec
 from tests.example_projects import ENOUGH, EXAMPLES, NAMES, SCRIPTS, measure, pairs, python_imports, script_imports, texts, truth
@@ -140,6 +142,13 @@ class TheTruth(unittest.TestCase):
                 self.assertEqual([path for path, text in one.files.items() if "\r" in text or not text.endswith("\n") and text], [])
                 self.assertEqual([path for path in one.files if path.endswith((".db", "workspace.json")) or "/dist/" in path], [])
                 self.assertEqual(any(path.endswith(CODE) for path in one.files), one.name != "pool")
+
+    def test_what_a_computer_leaves_in_a_folder_is_not_read(self):
+        with tempfile.TemporaryDirectory() as folder, patch("tests.example_projects.EXAMPLES", Path(folder)):
+            (Path(folder) / "pool/__pycache__").mkdir(parents=True)
+            for file, said in {"__pycache__/prices.pyc": b"\xff", ".DS_Store": b"\xff", "prices.md": b"# Prices\n"}.items():
+                (Path(folder) / "pool" / file).write_bytes(said)
+            self.assertEqual(texts("pool"), {"prices.md": "# Prices\n"})
 
     def test_every_import_is_there_and_reaches_what_it_says(self):
         for one in examples():
