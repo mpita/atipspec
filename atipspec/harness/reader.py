@@ -127,11 +127,21 @@ def _template(text, at):
 _EMPTY = re.compile(r"\{(?:\s*+(?:/\*(?:[^*]++|\*(?!/))*+\*/|//[^\n]*+\n))++\s*+\}")
 
 
+# What is at the left of a script or a page, and the end of an element: no comment has them, but one that hides code or says how it is.
+_CODE = re.compile(r"</|\n(?:(?:export|import|const|let|var|function|class|async|type|interface|enum)\b|<)")
+
+
+def _of_a_page(text, at, end):
+    """Whether what looks like a comment can be what a page says, as in `image/*` or `Price // {total}`."""
+    before = text[text.rfind("\n", 0, at) + 1:at].strip()
+    return before != "" and before[-1] not in "{;,(" and (_CODE.search(text, at, end) is not None or "{" in text[at:end] and re.fullmatch(r"[\w\s]+", before) is not None)
+
+
 def tokens(name, text, *, exact=False):
     """(kind, text) of everything a program reads: "word", "text" for a string, "op", and "line" with the
     indentation of the line that follows. Comments and the look of a page are left out. ``exact``: to know whether a script is another
-    one. Then the look counts, a template that takes something from the program is told from a string with the same letters, and //
-    inside what a page says, as in an address, is no comment."""
+    one. Then a template that takes something from the program is told from a string with the same letters, // inside what a page says, as in
+    an address, is no comment, and it is a ValueError when nobody can tell whether something is one."""
     style, found, at, size = _style(suffix_of(name)), [], 0, len(text)
     absent: dict[str, int] = {}
     scan = style.scan.match
@@ -165,7 +175,7 @@ def tokens(name, text, *, exact=False):
             found += [("op", "/")] * 2
             at += 2
             continue
-        if style.markup and not exact and char in "cs" and (match := _ATTRIBUTE.match(text, at)):
+        if style.markup and char in "cs" and (match := _ATTRIBUTE.match(text, at)):
             end = _look(style, text, match.end(), absent)
             if end:
                 at = end
@@ -179,6 +189,8 @@ def tokens(name, text, *, exact=False):
             closer = style.blocks[match[0]]
             end = text.find(closer, match.end()) if at >= absent.get(closer, 0) else -1
             if end >= 0:
+                if exact and match[0] == "/*" and _of_a_page(text, at, end):
+                    raise ValueError("a comment, or what a page says")
                 at = end + len(closer)
                 continue
             absent[closer] = size
@@ -188,6 +200,8 @@ def tokens(name, text, *, exact=False):
             found.append(("line", len(blank[0].expandtabs()) if blank else 0))
         elif kind in ("word", "op"):
             found.append((kind, match[0]))
+        elif exact and kind == "note" and _of_a_page(text, at, match.end()):
+            raise ValueError("a comment, or what a page says")
         at = match.end()
     return _unformatted(found) if style.script else found
 

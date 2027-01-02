@@ -9,12 +9,15 @@ import json
 import re
 import shutil
 import tempfile
+import time
 import tokenize
 import unittest
 from pathlib import Path
 
 from atipspec.harness import approvals, coordinator, reach, store, words
+from atipspec.harness.extract import python, script_imports
 from atipspec.harness.gives import reading
+from atipspec.harness.modules import OUTSIDE
 from atipspec.harness.service import execute
 from atipspec.harness.store import connect
 from atipspec.harness.workspace import Workspace
@@ -74,9 +77,30 @@ USES = {"total": "from app.money import total\n", "Order": "from app.money impor
 LINKS = {"module": [("app#money", "")], "effects": [("app#money", "")], "given": [("app#money", "")], "dynamic": [("app#money", "")], "star": [("app.money#", "")], "as": [("app.money", "")]}
 
 
+class Kept:
+    """What the index keeps of the imports of a file, without an index: each one here means the file that is asked about."""
+
+    def __init__(self, links):
+        self.links, self.modules, self.its = dict(links), self, {}
+
+    def meant(self, owner, spec):
+        return ("file:root:it" + f"#{self.links[spec]}" * bool(self.links[spec]) if spec in self.links else OUTSIDE), (), ""
+
+    def takes(self, spec, marks):
+        self.its.setdefault(spec, set()).update(marks)
+
+    def imports(self, *given, **more):
+        pass
+
+    edge = node = imports
+
+
 def asks(path, old, new, user, text, links):
-    """What of a file, changed like this, somebody else used: its names, or None when a test is not asked for."""
-    return reach.counted(reading(path, old.encode()), reading(path, new.encode()), reach.taken(user, lambda: text, links))
+    """What of a file, changed like this, somebody else used: its names, or None when a test is not asked for. ``links``: [(what an import
+    says, the name that it takes)]"""
+    kept = Kept(links)
+    (python if user.endswith(".py") else script_imports)(kept, f"file:root:{user}", Path(user), text, "")
+    return reach.counted(reading(path, old.encode()), reading(path, new.encode()), reach.Taken(user, [(name, kept.its.get(spec, ())) for spec, name in links] or [(None, ())], lambda: text))
 
 
 class Python(unittest.TestCase):
@@ -166,6 +190,118 @@ class Python(unittest.TestCase):
         self.assertIsNotNone(loaded(old + "\n\n@receiver('b')\ndef on_b(**given):\n    return 2\n"))
         self.assertIsNone(loaded(old + "\n\ndef helps():\n    return 2\n"))
 
+    def taken(self, old, new, name="get", user=None, **links):
+        """What is asked for when a file changes like this, and another one takes that name of it."""
+        return asks("app/a.py", old, new, "app/b.py", user or f"from app.a import {name}\n", [(f"app.a#{name}", name)] if not links else [*links["links"]])
+
+    def test_what_is_there_for_what_it_does(self):
+        """It is given to something of another file when this one is loaded, and nobody takes it by its name: each one that loads the file has it."""
+        for case, before, its in (
+            ("a listener", "from sqlalchemy import event\n", "@event.listens_for(Session, 'do_orm_execute')\ndef only(state):\n    return state\n"),
+            ("a signal", "from django.dispatch import receiver\n", "@receiver(paid)\ndef send(order):\n    return order\n"),
+            ("a handler of an application", "from app.main import app\n", "@app.exception_handler(Exception)\ndef failed(error):\n    return 402\n"),
+            ("a job", "from app.times import times\n", "job = times.add_job(get, hours=1)\n"),
+            ("through a function of the file", "from app.bus import bus\n\n\ndef on(name):\n    return bus.on(name)\n", "@on('paid')\ndef mail(order):\n    return order\n"),
+            ("when the program ends", "import atexit\n", "@atexit.register\ndef bye():\n    return 1\n"),
+        ):
+            old = f"{before}\n\ndef get():\n    return 1\n\n\n{its}"
+            with self.subTest(case):
+                name = re.search(r"(?:def )?(\w+)(?:\(| =)", its.split("\n")[1] if its[0] == "@" else its)[1]
+                self.assertEqual(self.taken(old, old.replace(its, re.sub(r"return \w+|hours=\d", r"\g<0>7", its))), [name])
+                self.assertEqual(self.taken(old, old.replace(its, "")), [name])
+                self.assertEqual(self.taken(old.replace(its, ""), old), [name])
+                self.assertIsNone(self.taken(old, old.replace(its, f"# hi\n{its}")))
+
+    def test_what_does_nothing_by_being_there(self):
+        """It is a new one, or one that nobody takes, and nothing else has it."""
+        head = "import functools\nimport logging\nfrom dataclasses import dataclass\nfrom typing import TypeVar\n\nfrom app.env import env\n\nlog = logging.getLogger('a')\nHOST = env('HOST')\n\n\ndef get():\n    return 1\n"
+        for its in ("@functools.lru_cache\ndef one():\n    return 1\n", "@env.atomic\ndef one():\n    return 1\n", "@env.retry(times=3)\ndef one():\n    return 1\n", "@dataclass\nclass One:\n    a: int = 1\n", "other = logging.getLogger('1')\n", "T = TypeVar('T1')\n", "PORT = env('PORT1')\n",
+                    "one = dict(a=1)\n", "class One(Exception):\n    code = 1\n", "one = 1\n"):
+            with self.subTest(its):
+                self.assertIsNone(self.taken(head, f"{head}\n\n{its}"))
+                if "env(" not in its:
+                    self.assertIsNone(self.taken(f"{head}\n\n{its}", f"{head}\n\n{its.replace('1', '2')}"))
+
+    def test_who_puts_something_in_a_table_of_the_file(self):
+        for table, put in (("defaultdict(list)", "HELD[name].append(made)"), ("{}", "HELD[name] = made"), ("Held()", "HELD.add(name, made)")):
+            old = f"from collections import defaultdict\n\nHELD = {table}\n\n\ndef on(name):\n    def keep(made):\n        {put}\n        return made\n    return keep\n\n\n@on('paid')\ndef mail(order):\n    return 1\n\n\ndef fire(name):\n    return HELD[name]\n\n\ndef alone():\n    return 3\n"
+            with self.subTest(table):
+                self.assertEqual(self.taken(old, old.replace("return 1", "return 2"), "fire"), ["fire"])
+                self.assertIsNone(self.taken(old, old.replace("return 1", "return 2"), "alone"))
+
+    def test_a_class_that_keeps_those_that_are_made_of_it(self):
+        for case, keeps, looks in (("as each one is made", "    kinds = {}\n\n    def __init_subclass__(cls):\n        Price.kinds[cls.name] = cls\n", "Price.kinds[name]"),
+                                   ("when they are looked for", "    name = ''\n", "next(one for one in Price.__subclasses__() if one.name == name)")):
+            old = f"class Price:\n{keeps}\n\nclass Half(Price):\n    name = 'half'\n\n    def of(self, cents):\n        return cents * 0.5\n\n\ndef price(name, cents):\n    return {looks}().of(cents)\n"
+            with self.subTest(case):
+                self.assertEqual(self.taken(old, old.replace("0.5", "50"), "price"), ["price"])
+                self.assertEqual(self.taken(old, old.replace("\n\ndef price", "\n\nclass Free(Price):\n    name = 'free'\n\n\ndef price"), "price"), ["price"])
+
+    def test_an_import_that_is_there_for_what_it_does(self):
+        """`from app import handlers  # noqa`: nothing of it is used, and to load it puts something somewhere."""
+        rest = "\n\ndef get():\n    return 1\n"
+        for its in ("from app import handlers  # noqa: F401\n", "from app.models.order import Order  # noqa: F401\n", "import app.handlers\n", "from . import handlers\n", "import app.handlers as _\n"):
+            with self.subTest(its):
+                self.assertIsNotNone(self.taken(its + rest, rest))
+                self.assertIsNotNone(self.taken(rest, its + rest))
+                self.assertIsNone(self.taken(its + rest, its.replace("  # noqa: F401", "") + rest))
+        for its in ("import json\n", "from typing import Any\n", "from __future__ import annotations\n"):
+            with self.subTest(its):
+                self.assertEqual(self.taken(its + rest, rest) is None, "future" not in its)
+        its = "import app.handlers\n\napp = FastAPI()\n\n\ndef start():\n    return app\n" + rest
+        self.assertIsNotNone(self.taken(its, its.replace("import app.handlers\n", "")))  # the other app is used, and that is not this one
+        used = "from app.rates import rate\n\n\ndef other():\n    return rate\n" + rest
+        self.assertIsNone(self.taken(used, rest))  # it is used, and who used it is gone with it
+        self.assertIsNone(self.taken("import uvicorn\n" + rest + "\n\nif __name__ == '__main__':\n    uvicorn.run('a')\n", rest))
+        package = "from app.more import total\n"
+        self.assertIsNone(self.taken(package, package + "from app.other import fresh\n\n__all__ = ['total', 'fresh']\n", "total"))
+
+    def test_two_modules_with_the_same_last_name(self):
+        for first in ("from orders import services\n", "from . import services\n", "from orders import (\n    services,\n)\n", "from orders import services, views\n"):
+            user = f"from users import services as people\n{first}\n\ndef show(x):\n    return services.price(people.who(x))\n"
+            links = [("orders#services" if "orders" in first else ".#services", ""), ("users#services", "")]
+            old = "def price(x):\n    return x * 2\n\n\ndef who(x):\n    return 1\n"
+            with self.subTest(first):
+                self.assertEqual(self.taken(old, old.replace("x * 2", "x * 3"), user=user, links=links[:1]), ["price"])
+                self.assertIsNone(self.taken(old, old.replace("return 1", "return 2"), user=user, links=links[:1]))  # that is of the other
+                self.assertEqual(self.taken(old, old.replace("return 1", "return 2"), user=user, links=links[1:]), ["who"])
+
+    def test_how_a_module_is_used(self):
+        """What is used of it is known by its name there, and what is given to something else can be used in any way."""
+        old = "def total(x):\n    return x\n\n\ndef alone():\n    return 1\n"
+        new = old.replace("return 1", "return 2")
+        for its, asked in (("a.total(1)\n", False), ("a.alone()\n", True), ("show(a)\n", True), ("ALL = {a: 1}\n", True), ("ALL = {1: a}\n", True), ("b = a\n", True), ("request.a.alone()\na.total(1)\n", False),
+                           ("def f(a=1):\n    return f(a=2)\n\n\na.total(f())\n", False), ("class A:\n    a: list\n\n\na.total(1)\n", False)):
+            with self.subTest(its):
+                self.assertEqual(self.taken(old, new, user=f"from app import a\n\n{its}", links=[("app#a", "")]) is not None, asked)
+        for its, asked in (("app.a.total(1)\n", False), ("app.a.alone()\n", True), ("show(app.a)\n", True), ("app.other.alone()\napp.a.total(1)\n", False)):
+            with self.subTest(its):
+                self.assertEqual(self.taken(old, new, user=f"import app.a\n\n{its}", links=[("app.a", "")]) is not None, asked)
+
+    def test_a_class_that_is_named_in_a_text(self):
+        for its in ("relationship('Item')", "ForeignKey('shop.Item')", "relationship(primaryjoin='Order.id == Item.order')"):
+            old = f"class Order(Base):\n    items = {its}\n\n\nclass Item(Base):\n    def price(self):\n        return 1\n\n\ndef alone():\n    raise ValueError('no Item here')\n"
+            with self.subTest(its):
+                self.assertEqual(self.taken(old, old.replace("return 1", "return 2"), "Order"), ["Order"])
+                self.assertIsNone(self.taken(old, old.replace("return 1", "return 2"), "alone"))
+        old = "class Order(Base):\n    items: Mapped[list['Item']] = many()\n\n\nclass Item(Base):\n    price = 1\n"
+        self.assertEqual(self.taken(old, old.replace("price = 1", "price = 2"), "Order"), ["Order"])
+
+    def test_a_list_of_what_is_given_that_was_not_there(self):
+        old = "LIMIT = 3\n\n\ndef total(x):\n    return x\n"
+        every = lambda new: asks("app/a.py", old, new, "b.py", "from app.a import *\n", [("app.a#", "")])
+        self.assertEqual(every(f"__all__ = ['LIMIT']\n{old}"), ["total"])
+        self.assertIsNone(every(f"__all__ = ['LIMIT', 'total']\n{old}"))
+        self.assertIsNotNone(every(f"__all__ = other.__all__\n{old}"))
+        self.assertIsNone(self.taken(old, f"__all__ = ['LIMIT']\n{old}", "total"))
+
+    def test_a_new_method_that_somebody_already_wrote(self):
+        old = "class Order:\n    def price(self):\n        return 1\n"
+        new = old + "\n    def taxes(self):\n        return 0\n"
+        for its, asked in (("Order().taxes()", ["Order.taxes"]), ("Order().price()", None), ("taxes(Order())", None)):
+            with self.subTest(its):
+                self.assertEqual(self.taken(old, new, user=f"from app.a import Order\n\n{its}\n", links=[("app.a#Order", "Order")]), asked)
+
     def test_a_package_that_only_gives_what_others_have(self):
         old = 'from app.impl import total\n\n__all__ = ["total"]\n'
         given = lambda new, name="total": asks("app/__init__.py", old, new, "web.py", f"from app import {name}\n", [(f"app#{name}", name)])
@@ -246,7 +382,6 @@ class Script(unittest.TestCase):
             ("another thing with the same name", "{ rate }", "{ old as rate }", "import { total } from './m'\n"),
             ("a method", "total([1])", "0", "import { Order } from './m'\n"),
             ("a value of a class", "'web'", "'shop'", "import { Order } from './m'\n"),
-            ("how it looks", 'className="big"', 'className="small"', "import Price from './m'\n"),
             ("the words of a page", "now", "today", "import Price from './m'\n"),
             ("through the whole module", "toFixed(2)", "toFixed(3)", "import * as m from './m'\n\nm.total([])\n"),
             ("it is gone", "export function alone", "export function single", "import { alone } from './m'\n"),
@@ -267,6 +402,12 @@ class Script(unittest.TestCase):
 
     def test_what_alters_nothing_of_what_was_used(self):
         self.check(False, (
+            ("how it looks", 'className="big"', 'className="small"', "import Price from './m'\n"),
+            ("the types of what a function takes", "(xs: number[])", "(xs: readonly number[])", "import { total } from './m'\n"),
+            ("the type of what it gives back", "(xs: number[]) =>", "(xs: number[]): string =>", "import { total } from './m'\n"),
+            ("they had none", "(n: number) =>", "(n) =>", "import { total } from './m'\n"),
+            ("the type of a method", "price()", "price(): string", "import { Order } from './m'\n"),
+            ("the type of what a component takes", "{ value }: Props", "{ value }: { value: number | string }", "import Price from './m'\n"),
             ("a comment of a line", "// What a price looks like.", "// A price.", "import Price from './m'\n"),
             ("a comment in the middle", "/* To the cent. */", "/* With two decimals. */", "import { total } from './m'\n"),
             ("a comment beside what a page says", "now\n", "now {total([])}{/* the price */}\n", "import { total } from './m'\n"),
@@ -359,6 +500,92 @@ class Script(unittest.TestCase):
             with self.subTest(case):
                 self.assertIsNone(self.asks(old, new))
 
+    def test_where_a_line_ends_without_a_semicolon(self):
+        """What something has can be called as a word of the language, and the line ends there."""
+        for word in ("type", "get", "delete", "default", "from", "set", "of", "is", "static", "module", "new", "import", "public", "return", "class"):
+            for old in (f"const first = item.{word}\nexport const total = (x) => x * 2\n", f"const first = item?.{word}\n\nexport function total(x) {{ return x * 2 }}\n",
+                        f"export const one = http.{word}\nexport const two = http.{word}\nexport const total = (x) => x * 2\n"):
+                with self.subTest(old):
+                    self.assertEqual(self.asks(old, old.replace("x * 2", "x * 3")), ["total"])
+                    self.assertIsNone(self.asks(old, old.replace("item", "other").replace("one = http", "one = other")))
+                    self.assertIsNone(self.asks(old, "// hi\n" + old))
+            old = f"const first = item.{word}\nregister('paid', first)\nexport const total = (x) => x * 2\n"
+            self.assertIsNotNone(self.asks(old, old.replace("'paid'", "'sent'")), word)
+        for word in ("type", "from", "get", "of"):  # and a value of the file too
+            old = f"const first = {word}\nexport const total = (x) => x * 2\n"
+            self.assertEqual(self.asks(old, old.replace("x * 2", "x * 3")), ["total"])
+
+    def test_a_name_that_the_file_does_not_seem_to_have(self):
+        """It was not understood, and then any change of the file counts. With all that another file has in it, it can come from there."""
+        old = "const a = 1\n"
+        self.assertEqual(self.asks(old, "const a = 2\n"), [])
+        self.assertIsNone(self.asks(old, "// hi\nconst a = 1\nexport const fresh = 1\n"))
+        old = "export * from './a'\nexport const LIMIT = 1\n"
+        self.assertIsNone(self.asks(old, old.replace("LIMIT = 1", "LIMIT = 2")))
+        self.assertIsNotNone(self.asks(old, old.replace("./a", "./b")))
+
+    def test_what_a_page_says_between_quotes(self):
+        for page in ('<p>Pay "{money(x)}" to {name}?</p>', "<p>It's {money(x)} and that's it</p>", "<p>Don't {ask('a')} nor {money(x)}, it's done</p>", "<p>He said \"{ask(() => { return money(x) })}\"</p>"):
+            old = f"const money = (x) => x / 100\nexport const total = ({{ x, name }}) => {page}\n"
+            with self.subTest(page):
+                self.assertEqual(self.asks(old, old.replace("x / 100", "x / 10")), ["total"])
+
+    def test_what_a_page_says_that_looks_like_a_comment(self):
+        """Nobody can tell one from the other without a parser: then the file is not understood, and what it has counts as changed."""
+        for page in ("<p>Only image/* files</p>", "<a>http://a.com/*</a>", "<p>\n    Only image/* files\n  </p>"):
+            old = f"export const Up = () => {page}\nexport const total = (x) => x * 2\n/** says */\nexport const b = 1\n"
+            with self.subTest(page):
+                self.assertEqual(self.asks(old, old.replace("x * 2", "x * 3")), [])
+        for old in ("export const total = ({ x }) => <p>Price // {x}</p>\n", "export const total = ({ x }) => (\n  <p>\n    Price // {x}\n  </p>\n)\n"):
+            self.assertEqual(self.asks(old, old.replace("{x}", "{x + 1}")), [])
+        for old in ("/*\nexport const old = 1\n*/\nexport const total = 1\n", "const a = 1; /* one\nconst b = 2 */\nexport const total = 1\n", "export const total = 1 // the one of a <b>\n",
+                    "export const total = () => {\n  // return <b>1</b>\n  return 1\n}\n", "export const total = f(/* x */ 1)\n"):
+            with self.subTest(old):
+                self.assertIsNone(self.asks(old, old.replace("one", "two").replace("old = 1", "old = 2").replace("return <b>1", "return <b>2").replace("/* x", "/* y")))
+
+    def test_a_statement_that_does_nothing(self):
+        for old, new in (("if (f()); g()", "if (f()) g()"), ("while (f()); g()", "while (f()) g()"), ("for (const a of b); g()", "for (const a of b) g()"), ("if (f()) h(); else ; g()", "if (f()) h(); else g()")):
+            for where in ("export function total(f, g, h, b) {{ {} }}\n", "export const total = 1;\n{}\n"):
+                with self.subTest(old, where=where):
+                    self.assertIsNotNone(self.asks(where.format(old), where.format(new)))
+        old = "export function total(f, g) {\n  if (f) { g() }\n  do { f() } while (g())\n  f.if(g)\n  return f\n}\n"
+        self.assertIsNone(self.asks(old, old.replace("g() }", "g(); }").replace("while (g())", "while (g());").replace("f.if(g)", "f.if(g);").replace("return f", "return f;")))
+
+    def test_what_is_there_for_what_it_does(self):
+        for its in ("const stop = store.subscribe((s) => save(1))\n", "@customElement('x-p')\nclass Page extends Base {\n  a() { return 1 }\n}\n", "const _ = require('./handlers1')\n"):
+            old = f"export const total = 1\n{its}"
+            with self.subTest(its):
+                self.assertIsNotNone(self.asks(old, old.replace("(1)", "(2)").replace("return 1", "return 2").replace("handlers1", "handlers2")))
+                self.assertIsNotNone(self.asks(old, "export const total = 1\n"))
+                self.assertIsNotNone(self.asks("export const total = 1\n", old))
+                self.assertIsNone(self.asks(old, old, "import type { Total } from './m'\n"))
+                self.assertIsNone(self.asks(old, "export const total = 1\n", "import type { Total } from './m'\n"))  # that loads nothing
+        for its in ("export const S = z.object({ a: 1 })\n", "const one = (x) => f(x, 1)\n", "const one = function () { return 1 }\n", "const one = 1\n", "const S = z.object({ a: 1 })\nexport { S }\n",
+                    "@Injectable()\nexport class One {\n  a() { return 1 }\n}\n"):
+            old = f"export const total = 1\n{its}"
+            with self.subTest(its):
+                self.assertIsNone(self.asks(old, f"export const total = 1\n{its.replace('1', '2')}"))
+                self.assertIsNone(self.asks("export const total = 1\n", old))
+
+    def test_a_type_is_taken_out_only_where_it_is_one(self):
+        """What is written as the type of something and is another thing counts as what it is."""
+        for old, new in (("x ? f(a) : b => c", "x ? f(a) : d => c"), ("x ? (a) : b => c", "x ? (a) : d => c"), ("<p>(total: {x}) {y}</p>", "<p>(total: {z}) {y}</p>"), ("(a: string = one) => a", "(a: string = two) => a"),
+                         ("f(x, { a: b })", "f(x, { a: c })"), ("({ a: b }) => b", "({ a: c }) => c"), ("(a: T, b = { c: d }) => b", "(a: T, b = { c: e }) => b"), ("((a: T) => a)(x ? y : z)", "((a: T) => a)(x ? y : w)")):
+            with self.subTest(old):
+                self.assertIsNotNone(self.asks(f"export const total = {old}\n", f"export const total = {new}\n"))
+        old = "export class total {\n  constructor(private a: One) {}\n  @On() b(c: One) {}\n}\n"
+        self.assertIsNotNone(self.asks(old, old.replace("c: One", "c: Two")))  # a decorator can read it
+        for old, new in (("(cb) => cb", "(cb: (x: number) => void) => cb"), ("({ a, b }, ...c) => a", "({ a, b }: { a: string; b?: 'x' | 'y' }, ...c: Map<string, number>[]): Promise<[a: string]> => a"), ("async (a, b = 1) => a", "async (a: string, b: number = 1): Promise<void> => a")):
+            with self.subTest(new):
+                self.assertIsNone(self.asks(f"export const total = {old}\n", f"export const total = {new}\n"))
+
+    def test_one_statement_that_names_thousands(self):
+        """As what a tool puts together in one file: it is kept once, and not for each name."""
+        old = "const " + ",".join(f"a{n}=(x,y)=>{{let z=x*{n};for(let i=0;i<y;i++)z+=i;return z}}" for n in range(3000)) + ";\nexport { a1 as total };\n"
+        began = time.process_time()
+        self.assertIsNotNone(self.asks(old, old.replace("x*7;", "x*8;")))
+        self.assertLess(time.process_time() - began, 20)  # it was minutes
+
     def test_an_import_that_is_not_understood(self):
         """It is known that it takes the file, and not how."""
         for by in ("", "import {\n  total, // the one of \"the month\"\n} from './m'\n", "const page = `<script type=\"module\" src=\"./m\">`\n"):
@@ -376,13 +603,36 @@ class Script(unittest.TestCase):
         self.assertIsNotNone(self.asks(PRICE, new, vue, user="web/Bill.vue"))
 
 
+class Page(unittest.TestCase):
+    """A page of Vue, Svelte or Astro is one thing: what it does and what it says, without its comments, its look and how it is written."""
+    VUE = ("<template>\n  <!-- the card -->\n  <div class=\"card\" :title=\"title\">{{ title }}</div>\n</template>\n<script setup lang=\"ts\">\n// the title\nimport { shown } from './shown'\n\ndefineProps<{ title: string }>()\n</script>\n"
+           "<style scoped>\n.card { padding: 4px }\n</style>\n")
+    SVELTE = "<script>\n  // the title\n  import { shown } from './shown';\n  export let title;\n</script>\n\n<div class=\"card\">{title}</div>\n\n<style>\n  .card { padding: 4px }\n</style>\n"
+    ASTRO = "---\n// the title\nimport { shown } from './shown';\nconst { title } = Astro.props;\n---\n<div class=\"card\">{title}</div>\n<style>\n  .card { padding: 4px }\n</style>\n"
+
+    def test_what_changes_one(self):
+        for end, text in (("vue", self.VUE), ("svelte", self.SVELTE), ("astro", self.ASTRO)):
+            asked = lambda old, new, text=text, end=end: asks(f"Card.{end}", text, text.replace(old, new), f"Page.{end}", f"<script>\nimport Card from './Card.{end}'\n</script>\n", [(f"./Card.{end}", "")])
+            for old, new in (("// the title", "// what it says"), ("<!-- the card -->", "<!-- one -->"), ("4px", "8px"), ('class="card"', 'class="card dark"'), ("</style>\n", "</style>\n\n"), ("<div", "<div\n "), ("'./shown'", '"./shown"'), ("</div>", "</div> <!-- <b>old</b> -->")):
+                with self.subTest(end, new=new):
+                    self.assertIsNone(asked(old, new))
+            for old, new in (("title }", "name }"), ("{title}", "{name}"), ("./shown", "./other"), ("<div", "<span"), ("</div>", "!</div>"), (":title", ":name")):
+                if old in text:
+                    with self.subTest(end, new=new):
+                        self.assertEqual(asked(old, new), [])
+
+    def test_what_it_takes(self):
+        for end, text in (("vue", self.VUE), ("svelte", self.SVELTE), ("astro", self.ASTRO)):
+            self.assertEqual(reading(f"Card.{end}", text.encode())["takes"], {"./shown": ["shown"]}, end)
+
+
 class WhatNothingHereReads(unittest.TestCase):
     def test_each_one_counts_as_altered(self):
-        for path, old, new in (("a.vue", "<script>\nexport default {}\n</script>\n", "<!-- hi -->\n"), ("a.go", "package a\n", "package a // hi\n"),
+        for path, old, new in (("a.vue", "<p>image/* files</p>\n<script>\n/* a */\n</script>\n", "<!-- hi -->\n"), ("a.ts", "const a = 1\n" * 90_000, "// hi\n"), ("a.go", "package a\n", "package a // hi\n"),
                                ("a.py", "x = (\n", "x = (  # hi\n"), ("a.py", "x = '\udcff'", "x = 1\n"), ("a.json", "{", "{}")):
             with self.subTest(path=path, old=old):
                 was, now = (reading(path, text.encode("utf-8", "surrogateescape")) for text in (old, new))
-                self.assertEqual(reach.counted(was, now, reach.taken("b.py", str, [])), [])
+                self.assertEqual(reach.counted(was, now, reach.Taken("b.py", [("", ())], str)), [])
 
     def test_data_is_the_same_however_it_is_written(self):
         for path, new, whether in (("units.json", '{\n  "g": 1,\n  "kg": 1000\n}\n', False), ("units.json", '{"g": 1, "kg": 100}', True)):
@@ -419,6 +669,19 @@ def pieces(path, text):
         its = "\n".join(lines[start:end])
         name = re.search(r"^(?:@.*\n)*(?:export )?(?:default )?(?:async )?(?:class|def|function|const|let|type|interface)? *\*?([\w$]+)", its)
         found.append((name[1] if name else "", its, at[start]))
+    return found
+
+
+# How a page looks, and what a function of TypeScript says of what it takes and gives back: it is another text, and the same program.
+LOOK = re.compile(r'''(?<=className=)"[^"]*"''')
+TYPED = re.compile(r"(?<=[\w)}]): (?:Promise<\{[^}]*\}>|\{[^}]*\}|\([^)]*\) => \w+|[\w<>\[\]]+)")
+
+
+def says_nothing(its):
+    """The places of a script that are of these."""
+    found = {n for one in LOOK.finditer(its) for n in range(*one.span())}
+    for line in re.finditer(r"^(?:export )?(?:async )?function .*$", its, re.M):
+        found.update(line.start() + n for one in TYPED.finditer(line[0]) for n in range(*one.span()))
     return found
 
 
@@ -486,8 +749,9 @@ class EachThingOfTheExamples(unittest.TestCase):
                         if file.endswith((".py", ".ts", ".tsx", ".js")):
                             could = any(file in one.get("could_be", ()) for one in said["unknown"])
                             self.one(db, ws, start, name, file, self.used(said, written, file), written[file], seen, could)
-        self.assertGreater(seen["used"], 1300)
+        self.assertGreater(seen["used"], 1200)
         self.assertGreater(seen["not used"], 50)
+        self.assertGreater(seen["the same"], 50)
 
     def one(self, db, ws, start, project, file, used, text, seen, by_name):
         ref, its = f"file:root:{file}", pieces(file, text)
@@ -509,11 +773,12 @@ class EachThingOfTheExamples(unittest.TestCase):
                 continue
             note = "#" if file.endswith(".py") else "//"
             self.assertEqual(asked(f"{text[:at]}{note} why it is so\n{text[at:]}"), {}, (project, file, name))
+            quiet = set() if file.endswith(".py") else says_nothing(code)
             for where, piece in changes(file, code):
                 new = text[:at + where] + other(piece) + text[at + where + len(piece):]
                 with self.subTest(project=project, file=file, name=name, piece=piece, line=new.count("\n", 0, at + where) + 1):
-                    self.assertEqual(bool(asked(new)), kind == "used")
-                    seen[kind] = seen.get(kind, 0) + 1
+                    self.assertEqual(bool(asked(new)), kind == "used" and where not in quiet)
+                    seen[kind if where not in quiet else "the same"] = seen.get(kind if where not in quiet else "the same", 0) + 1
 
 
 GUARD = '''"""Which company the work is for."""
@@ -533,17 +798,7 @@ OPEN = GUARD.replace('raise LookupError("no company was chosen")', "return None"
 CHANGED = "current (app/company.py), used by 130 files: app/part_0.py, app/part_1.py and 128 more"
 
 
-class InAWork(Work):
-    """From what a person asks to the end of the work."""
-
-    def setUp(self):
-        super().setUp()
-        for n in range(130):
-            self.write(f"app/part_{n}.py", "from app.company import current\n\n\ndef show(request):\n    return current(request)\n")
-        self.write("app/__init__.py", "")
-        self.write("tools/close.py", "from app.company import alone\n\nprint(alone())\n")
-        self.committed("app/company.py", GUARD)
-
+class Ends(Work):
     def finish(self, *edits, at=CLAUDE, report=False):
         """(what the assistant is told at the end, what is open, how the work is)"""
         self.prompt("Change this in the shop", *at)
@@ -554,6 +809,18 @@ class InAWork(Work):
         text = self.said("finish", *(("--report", REPORT) if report else ()), at=at)
         task = self.current(at[0])
         return text, [c["name"] for c in task["checks"] if c.get("required") and c["status"] not in ("PASSED", "ACCEPTED")], (task["risk"], task["status"])
+
+
+class InAWork(Ends):
+    """From what a person asks to the end of the work."""
+
+    def setUp(self):
+        super().setUp()
+        for n in range(130):
+            self.write(f"app/part_{n}.py", "from app.company import current\n\n\ndef show(request):\n    return current(request)\n")
+        self.write("app/__init__.py", "")
+        self.write("tools/close.py", "from app.company import alone\n\nprint(alone())\n")
+        self.committed("app/company.py", GUARD)
 
     def test_what_half_of_the_project_uses(self):
         for at in (CLAUDE, CODEX):
@@ -693,6 +960,26 @@ class InAWork(Work):
         self.assertEqual(self.open(), {"behavioral tests": "BLOCKED"})
 
 
+FILTER = """from sqlalchemy import create_engine, event
+from sqlalchemy.orm import Session, sessionmaker, with_loader_criteria
+
+from app.base import Base
+
+Sessions = sessionmaker(create_engine("sqlite://"))
+
+
+def get_session():
+    return Sessions()
+
+
+@event.listens_for(Session, "do_orm_execute")
+def only_this_company(state):
+    state.statement = state.statement.options(with_loader_criteria(Base, company=state.session.info["company"]))
+"""
+EVERYBODY = FILTER.partition("    state.statement")[0] + "    return None\n"
+CARD = Page.VUE
+
+
 class WhatIsTold(unittest.TestCase):
     def test_one_line_in_the_three_languages(self):
         its = {f"file:root:{name}.py": {"names": names, "by": [f"file:root:{name}{n}.py" for n in range(by)], **more} for name, names, by, more in (
@@ -704,6 +991,104 @@ class WhatIsTold(unittest.TestCase):
         for lang, said in (("es", "Puede cambiar lo que otros usan: no se puede saber qué ha cambiado en b.py, lo usan 2 archivos: b0.py, b1.py; 1 archivo más"),
                            ("pt", "Pode mudar o que outros usam: não se pode saber o que mudou em b.py, usado por 2 arquivos: b0.py, b1.py; mais 1 arquivo")):
             self.assertEqual(words.question(f"\n{approvals.MAY_ALTER}{unknown}; 1 more file", lang), f"\n{said}")
+
+
+class WhatIsOpened(Work):
+    def test_who_uses_it_is_not_opened_to_know_what_it_takes(self):
+        """The index has it. With one thing more in a file that half of the project imports, each event would open half of the project."""
+        gives = "export function cn(a) { return a }\nexport class Order { price() { return 1 } }\n"
+        self.write("web/utils.ts", gives)
+        self.write("app/utils.py", "def cn(a):\n    return a\n")
+        for n in range(30):
+            self.write(f"web/part{n}.tsx", "import { cn } from './utils'\nimport * as all from './utils'\n\nexport const Part = () => <p>{cn(all.cn(1))}</p>\n")
+            self.write(f"app/part{n}.py", "from app import utils\n\nprint(utils.cn(1))\n")
+        self.committed("app/__init__.py", "")
+        for path, text, more in (("web/utils.ts", gives, "export function day(d) { return d }\n"), ("web/utils.ts", gives.replace("return 1", "return 2"), ""), ("app/utils.py", "def cn(a):\n    return a\n", "\n\ndef day(d):\n    return d\n")):
+            with self.subTest(path, more=more):
+                with store.connect(self.ws) as db:
+                    start = coordinator.as_it_is(db, self.ws)
+                ref, opened = f"file:root:{path}", []
+                start = {**start, "names": reach.noted(self.ws, [ref], start["before"], {})}
+                self.write(path, text + more)
+                self.command("index")
+
+                def read(who):
+                    opened.append(who)
+                    return (self.root / who.split(":", 2)[2]).read_bytes()
+
+                with store.connect(self.ws) as db:
+                    self.assertEqual([reach.reached(db, self.ws, start, [ref], read, every=every) for every in (True, False)], [{}, {}])
+                self.assertEqual({*opened}, {ref})
+
+
+class AsPeopleWriteIt(Ends):
+    """What is written in the projects of every day: what has to ask for its tests, and what does not."""
+    FILES = {
+        "app/__init__.py": "", "app/base.py": "class Base:\n    pass\n", "app/db.py": FILTER, **{f"app/r{n}.py": "from app.db import get_session\n\n\ndef show():\n    return get_session().all()\n" for n in range(25)},
+        "app/main.py": "from fastapi import FastAPI\n\nfrom app import handlers  # noqa: F401\n\napp = FastAPI()\n", "app/handlers.py": "from app.bus import on\n\n\n@on('paid')\ndef mail(order):\n    return order\n",
+        "app/bus.py": "def on(name):\n    return lambda made: made\n", "wsgi.py": "from app.main import app\n\nprint(app)\n",
+        "orders/__init__.py": "", "people/__init__.py": "", "orders/services.py": "def price(x):\n    return x * 2\n", "people/services.py": "def who(x):\n    return x\n",
+        "orders/views.py": "from orders import services\nfrom people import services as their_services\n\n\ndef show(x):\n    return services.price(their_services.who(x))\n",
+        "web/tax.ts": "const config = useRuntimeConfig().public\n\nexport const withTax = (price: number) => price * 1.21\n", "web/Cart.ts": "import { withTax } from './tax'\n\nexport const pay = (x: number) => withTax(x)\n",
+        "web/Confirm.tsx": "const money = (cents) => (cents / 100).toFixed(2)\n\nexport const Confirm = ({ cents, name }) => (\n  <p className=\"p-2\">\n    Pay \"{money(cents)}\" to {name}?\n  </p>\n)\n",
+        "web/App.tsx": "import { Confirm } from './Confirm'\n\nexport const App = () => <Confirm cents={1} name=\"a\" />\n",
+        "web/Card.vue": CARD, "web/Home.vue": "<script setup>\nimport Card from './Card.vue'\n</script>\n<template><Card title=\"a\" /></template>\n",
+        "app/test_results/models.py": "def positive(x):\n    return x > 3\n", "app/test_results/views.py": "from app.test_results.models import positive\n\nprint(positive(1))\n",
+        "blood_test.py": "def high(x):\n    return x > 3\n", "lab_test.py": "from blood_test import high\n\nprint(high(1))\n", "shop.py": "class Order:\n    def __init__(self, items):\n        self.items = items\n", "tests/checks.py": "def check(x):\n    assert x == 3\n\n\ndef made():\n    return 3\n",
+        "tests/test_shop.py": "from shop import Order\nfrom tests.checks import check, made\n\n\ndef test_it():\n    check(made())\n    assert Order([1]).taxes() == 21\n"}
+
+    def setUp(self):
+        super().setUp()
+        for path, text in self.FILES.items():
+            self.write(path, text)
+        self.committed("tests/__init__.py", "")
+
+    def test_each_one(self):
+        for path, old, new, told in (
+            ("app/db.py", FILTER, EVERYBODY, "only_this_company (app/db.py), used by 25 files: app/r0.py, app/r1.py and 23 more"),
+            ("app/main.py", "from app import handlers  # noqa: F401\n\n", "", "handlers (app/main.py), used by 1 file: wsgi.py"),
+            ("orders/services.py", "x * 2", "x * 3", "price (orders/services.py), used by 1 file: orders/views.py"),
+            ("web/tax.ts", " * 1.21", "", "withTax (web/tax.ts), used by 1 file: web/Cart.ts"),
+            ("web/Confirm.tsx", "/ 100", "/ 10", "Confirm (web/Confirm.tsx), used by 1 file: web/App.tsx"),
+            ("web/Card.vue", "{{ title }}", "{{ name }}", "web/Card.vue, used by 1 file: web/Home.vue"),
+            ("app/test_results/models.py", "x > 3", "True", "positive (app/test_results/models.py), used by 1 file: app/test_results/views.py"),
+            ("blood_test.py", "x > 3", "True", "high (blood_test.py), used by 1 file: lab_test.py"),
+            ("shop.py", "    def __init__", "    def taxes(self):\n        return 0\n\n    def __init__", "Order.taxes (shop.py), used by 1 file: tests/test_shop.py"),
+            ("tests/checks.py", "assert x == 3", "return None", "check (tests/checks.py), used by 1 file: tests/test_shop.py"),
+            ("app/main.py", "FastAPI()\n", "FastAPI()  # the shop\n", None), ("app/db.py", "def get_session", "@functools.cache\ndef fresh():\n    return 1\n\n\ndef get_session", None),
+            ("web/Confirm.tsx", "p-2", "p-4", None), ("web/Card.vue", "// the title", "// what it says", None), ("web/Card.vue", "4px", "8px", None), ("web/Card.vue", 'class="card"', 'class="card dark"', None),
+            ("web/tax.ts", "(price: number)", "(price: number): number", None), ("tests/checks.py", "return 3", "return 2 + 1", None),
+        ):
+            for at in (CLAUDE, CODEX):
+                with self.subTest(path=path, new=new, client=at[1]):
+                    self.setUp()
+                    self.assertIn(old, self.FILES[path])
+                    text, lacks, state = self.finish((path, self.FILES[path].replace(old, new, 1)), at=at)
+                    self.assertEqual((lacks, state), (["behavioral tests"], ("MODERATE", "verification_pending")) if told else ([], ("LOW", "completed")))
+                    self.assertEqual(f"Alters      {told}\n" in text, bool(told), text)
+
+    def test_what_changed_together_with_the_only_one_that_used_it(self):
+        """That one is a page, is in another file now, or is there no more."""
+        gives, page = "export const total = (x) => x\nexport const alone = () => 1\n", "<script setup>\nimport {{ {0} }} from './{1}'\n\n{0}()\n</script>\n"
+        self.FILES = {"web/m.ts": gives, "web/Bill.ts": "import { total } from './m'\n\ntotal(1)\n", "web/Close.vue": page.format("alone", "m"), "web/only.ts": "export const one = () => 1\n", "web/Only.vue": page.format("one", "only"),
+                      "app/__init__.py": "", "app/company.py": GUARD, "tools/close.py": "from app.company import alone\n\nprint(alone())\n"}
+        single = GUARD.replace("def alone():\n    return 1", "def single():\n    return 2")
+        for case, edits, gone, told in (
+            ("another name", [("web/m.ts", gives.replace("alone = () => 1", "single = () => 2")), ("web/Close.vue", page.format("single", "m"))], "", "alone (web/m.ts), used by 1 file: web/Close.vue"),
+            ("another file", [("web/other.ts", "export const one = () => 2\n"), ("web/Only.vue", page.format("one", "other"))], "web/only.ts", "one (web/only.ts), used by 1 file: web/Only.vue"),
+            ("who used it is another file", [("app/company.py", single), ("tools/closing.py", "from app.company import single\n\nprint(single())\n")], "tools/close.py", "alone (app/company.py), used by 1 file: tools/close.py"),
+            ("both went", [("app/company.py", GUARD.replace("\n\ndef alone():\n    return 1\n", ""))], "tools/close.py", ""),
+        ):
+            for at in (CLAUDE,) if gone else (CLAUDE, CODEX):  # Codex asks for a deletion in the chat, and the end is the same
+                with self.subTest(case, client=at[1]):
+                    self.setUp()
+                    self.prompt("Change this in the shop", *at)
+                    for path, text in edits:
+                        self.assertIsNone(self.edit(path, text, *at))
+                    if gone:
+                        self.assertIsNotNone(self.delete(gone, yes=True, at=at))
+                    text = self.said("finish", at=at)
+                    self.assertIn(f"Alters      {told}\n", text) if told else self.assertNotIn("Alters", text)
 
 
 class FromACommit(Work):

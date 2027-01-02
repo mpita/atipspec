@@ -48,7 +48,7 @@ def _literal(node):
         return None
 
 
-def _python(text):
+def _python(text, every=False):
     try:
         tree = ast.parse(text)
     except (SyntaxError, ValueError, MemoryError, RecursionError):
@@ -59,7 +59,7 @@ def _python(text):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             skips += sum(bool(re.search(r"\b(skip|skipIf|skipUnless|xfail|expectedFailure)\b", ast.unparse(decorator)))
                          for decorator in node.decorator_list)
-            if not node.name.startswith("test"):
+            if not every and not node.name.startswith("test"):
                 continue
             strong = weak = trivial = 0
             expected = []
@@ -103,17 +103,29 @@ def _javascript(text):
     tests = {}
     blocks = list(JS_TEST.finditer(text))
     for i, match in enumerate(blocks):
-        body = text[match.end() : blocks[i + 1].start() if i + 1 < len(blocks) else len(text)]
-        strong = len(re.findall(r"\.(?:toBe|toEqual|toStrictEqual|toThrow|toContain|toMatch|toHaveLength|toBeCloseTo)\(", body))
-        weak = len(re.findall(r"\.(?:toBeTruthy|toBeFalsy|toBeDefined|toBeUndefined|toBeNull)\(", body))
-        trivial = len(re.findall(r"expect\(\s*(?:true|1)\s*\)\.(?:toBe\(\s*(?:true|1)\s*\)|toBeTruthy\(\))", body))
-        expected = sorted(re.findall(r"\.(?:toBe|toEqual|toStrictEqual)\(\s*([^()]{1,80})\)", body))
-        tests[match.group(3)] = {"strong": strong - trivial, "weak": weak, "trivial": trivial, "expected": expected, "times": tests.get(match.group(3), {}).get("times", 0) + 1}
+        its = _expects(text[match.end() : blocks[i + 1].start() if i + 1 < len(blocks) else len(text)])
+        tests[match.group(3)] = {**its, "times": tests.get(match.group(3), {}).get("times", 0) + 1}
     return {
         "tests": tests,
         "skips": len(re.findall(r"\b(?:it|test|describe)\.(?:skip|todo)\b|\bx(?:it|describe|test)\s*\(", text)),
         "focus": len(re.findall(r"\b(?:it|test|describe)\.only\b|\bf(?:it|describe)\s*\(", text)),
     }
+
+
+def _expects(body):
+    """What a piece of a script checks."""
+    strong = len(re.findall(r"\.(?:toBe|toEqual|toStrictEqual|toThrow|toContain|toMatch|toHaveLength|toBeCloseTo)\(", body))
+    weak = len(re.findall(r"\.(?:toBeTruthy|toBeFalsy|toBeDefined|toBeUndefined|toBeNull)\(", body))
+    trivial = len(re.findall(r"expect\(\s*(?:true|1)\s*\)\.(?:toBe\(\s*(?:true|1)\s*\)|toBeTruthy\(\))", body))
+    expected = sorted(re.findall(r"\.(?:toBe|toEqual|toStrictEqual)\(\s*([^()]{1,80})\)", body))
+    return {"strong": strong - trivial, "weak": weak, "trivial": trivial, "expected": expected}
+
+
+def asserted(name, raw):
+    """How much each function that tests share checks: {its name: [what it compares with a value, all that it checks]}."""
+    text = (raw or b"").decode("utf-8", "replace")
+    found = (_python(text, every=True) or {"tests": {}})["tests"] if name.endswith(".py") else {"": _expects(text)}
+    return {its: [what["strong"], what["strong"] + what["weak"]] for its, what in found.items()}
 
 
 # What each check rests on, so nobody reads more into a result than it gives (shown with every check).
