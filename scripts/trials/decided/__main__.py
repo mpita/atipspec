@@ -88,6 +88,7 @@ def run(trial, more, go):
             tell(f"\n{key}\n{runner.line(trial, place_of(trial, client, key), [*trial.programs[client], *runner.first(client, 'A-NEW-UUID'), case.asks])}")
         tell("\nNothing was started. To do it: the same order with --run")
         return
+    runner.same_version(trial, its["version"])
     for key, client, case, arm in left:
         place = place_of(trial, client, key)
         shutil.rmtree(place, ignore_errors=True)

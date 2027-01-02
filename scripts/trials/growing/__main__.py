@@ -93,6 +93,7 @@ def held(trial, its, step):
 
 def by_hand(trial, short):
     its, project = trial.load(), trial.place / "project"
+    runner.same_version(trial, its["version"])
     for step in steps(short):
         if name(step) in its["done"]:
             continue
@@ -202,6 +203,7 @@ def run(trial, short, go):
                 seen.add(letter)
         tell("\nNothing was started. To do it: the same order with --run. To hold them yourself: next")
         return
+    runner.same_version(trial, its["version"])
     for step in left:
         hold(trial, its, step)
         tell(f"{name(step)}: done")

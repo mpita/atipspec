@@ -15,6 +15,7 @@ import subprocess
 import sys
 from contextlib import suppress
 from dataclasses import dataclass, field
+from itertools import product
 from pathlib import Path
 from uuid import uuid4
 
@@ -26,6 +27,7 @@ MINUTES = 30  # the longest that one message may take
 # What tells a program that an assistant started it. A client that is started from here is started by a person.
 MARKS = ("CLAUDE", "CODEX", "AI_AGENT", "CURSOR", "GEMINI_CLI", "COPILOT", "GIT_")
 KEPT = ("CLAUDE_CONFIG_DIR", "CODEX_HOME", "CLAUDE_CODE_OAUTH_TOKEN")
+NOT_HERE = "The trials run on macOS and Linux, and not on Windows."
 
 
 class Stopped(Exception):
@@ -59,7 +61,12 @@ class Trial:
         """That of a person at their terminal, where `atipspec` is the version of this trial."""
         env = {key: value for key, value in os.environ.items() if not key.startswith(MARKS) or key in KEPT}
         env |= self.more
-        return {**env, "PATH": os.pathsep.join([str(self.place / "bin"), env.get("PATH", "")])}
+        return {**env, **self.own(), "PATH": os.pathsep.join([str(self.place / "bin"), env.get("PATH", "")])}
+
+    def own(self):
+        """What makes each conversation of this trial the same but for what is tried: where zsh and bash look first (see _shells), and the
+        order in which Python goes through a set, that else changes in each process. AtipSpec 1.0.1 shows one: the folders of the map."""
+        return {"ZDOTDIR": str(self.place / "shell"), "BASH_ENV": str(self.place / "shell/bash"), "PYTHONHASHSEED": "0"}
 
     def atipspec(self, folder, *args):
         return subprocess.run([str(self.place / "bin/atipspec"), *args], cwd=folder, env=self.environment(), stdin=subprocess.DEVNULL, capture_output=True,
@@ -74,19 +81,50 @@ def git(folder, *args):
     return done.stdout
 
 
+def _shells(trial, theirs):
+    """What a shell reads, in place of the files of the person and with them inside. Both clients run the commands of the assistant in a login
+    shell, and those files may put another `atipspec` first. A function is found before any folder, whatever comes after."""
+    place, tried = trial.place / "shell", shlex.quote(str(trial.place / "bin/atipspec"))
+    first = f'export PATH={shlex.quote(str(trial.place / "bin"))}:"$PATH"\natipspec() {{ {tried} "$@"; }}\n'
+    place.mkdir()
+    (place / "bash").write_text(first, encoding="utf-8", newline="\n")
+    for name in (".zshenv", ".zprofile", ".zshrc", ".zlogin"):
+        (place / name).write_text(f'ZDOTDIR="${{THEIR_ZDOTDIR:-{theirs}}}"\n[ -f "$ZDOTDIR/{name}" ] && . "$ZDOTDIR/{name}"\nTHEIR_ZDOTDIR="$ZDOTDIR"\n'
+                                  f"export ZDOTDIR={shlex.quote(str(place))}\n{first}", encoding="utf-8", newline="\n")
+
+
+def same_version(trial, version):
+    """Stops when what an assistant runs as `atipspec` is not the one of this trial, or is no longer of this version."""
+    env = trial.environment()
+    shells = {path for path in (env.get("SHELL"), *(shutil.which(name, path=env["PATH"]) for name in ("zsh", "bash"))) if path and Path(path).name in ("zsh", "bash")}
+    for shell, how in product(sorted(shells), ("-c", "-lc")):
+        said = subprocess.run([shell, how, "command -v atipspec; atipspec --version"], cwd=trial.place, env=env, stdin=subprocess.DEVNULL, capture_output=True,
+                              text=True, encoding="utf-8", errors="replace", check=False).stdout.splitlines()[-2:]
+        if len(said) < 2 or said[0] not in ("atipspec", str(trial.place / "bin/atipspec")) or said[1].split()[-1:] not in ([version], [f"v{version}"]):
+            raise Stopped(f"In `{shell} {how}`, where an assistant runs its commands, `atipspec` is not the {version} of this trial: {' '.join(said) or 'there is none'}")
+
+
 def start(trial, program):
     """A new folder for a trial of one version of AtipSpec, the one of ``program``. Returns what is known of it."""
+    if os.name == "nt":
+        raise Stopped(NOT_HERE)
     if trial.place.exists() and any(trial.place.iterdir()):
         raise Stopped(f"{trial.place} is not empty. It is not touched: say another folder")
     found = shutil.which(program or "atipspec", path=trial.environment()["PATH"])
     if not found:
         raise Stopped(f"There is no {program or 'atipspec'} to try")
     (trial.place / "bin").mkdir(parents=True)
-    (trial.place / "bin/atipspec").symlink_to(Path(found).resolve())
+    try:
+        (trial.place / "bin/atipspec").symlink_to(Path(found).resolve())
+    except OSError as error:
+        raise Stopped(f"{NOT_HERE} No link could be made: {error}") from None
+    _shells(trial, trial.more.get("HOME") or os.environ.get("ZDOTDIR") or Path.home())
     said = trial.atipspec(trial.place, "--version")
     if said.returncode:
         raise Stopped(f"{found} does not start: {said.stderr.strip()[:300]}")
-    return {"version": said.stdout.split()[-1].removeprefix("v"), "conversations": {}}
+    version = said.stdout.split()[-1].removeprefix("v")
+    same_version(trial, version)
+    return {"version": version, "conversations": {}}
 
 
 def prepare(trial, source, folder):
@@ -117,7 +155,8 @@ def then(client, session, compact_at=None):
 
 def line(trial, folder, argv):
     """The same, to copy into a terminal."""
-    return f"cd {shlex.quote(str(folder))} && PATH={shlex.quote(str(trial.place / 'bin'))}:\"$PATH\" {shlex.join(argv)}"
+    own = " ".join(f"{name}={shlex.quote(value)}" for name, value in trial.own().items())
+    return f"cd {shlex.quote(str(folder))} && PATH={shlex.quote(str(trial.place / 'bin'))}:\"$PATH\" {own} {shlex.join(argv)}"
 
 
 def say(trial, client, folder, text, session=None, compact_at=None):

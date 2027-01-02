@@ -11,6 +11,8 @@ python -m scripts.trials.decided run ~/Sandbox/horno --run
 python -m scripts.trials.decided result ~/Sandbox/horno
 ```
 
+The trials run on macOS and Linux.
+
 **What it costs:** 32 conversations of one message, 16 in each client. If the result is insufficient, `--more` adds 16. Nobody has to be there: each one ends when the
 assistant answers, also when it proposes something and waits. If one fails, the same order goes on from there.
 

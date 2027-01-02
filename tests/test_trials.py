@@ -5,6 +5,9 @@ from __future__ import annotations
 import io
 import json
 import os
+import shlex
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -213,6 +216,55 @@ class Running(unittest.TestCase):
             env = trial.environment()
         self.assertEqual([name in env for name in ("CLAUDECODE", "CODEX_THREAD_ID", "CLAUDE_CONFIG_DIR", "GIT_DIR", "LANG")], [False, False, True, False, True])
         self.assertEqual(env["PATH"].split(os.pathsep)[0], str(Path("/trial/bin")))
+        for name, value in (("ZDOTDIR", "/trial/shell"), ("BASH_ENV", "/trial/shell/bash"), ("PYTHONHASHSEED", "0")):
+            self.assertEqual(env[name], str(Path(value)))
+            self.assertIn(f"{name}=", runner.line(trial, Path("/trial"), ["claude"]), "who starts it by hand has the same")
+
+    def version(self, place, name, says):
+        """An `atipspec` that only says its version."""
+        path = place / name / "atipspec"
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(f"#!/bin/sh\necho 'atipspec v{says}'\n", encoding="utf-8", newline="\n")
+        path.chmod(0o755)
+        return path
+
+    @unittest.skipIf(os.name == "nt", "the trials run on Linux and macOS")
+    def test_what_an_assistant_runs_is_the_version_that_is_tried(self):
+        """Each client runs the commands in a login shell, where the files of the person put their own `atipspec` first."""
+        place = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        theirs, tried = self.version(place, "installed", "1.0.0"), self.version(place, "tried", "1.0.1")
+        for name in (".zshenv", ".zprofile", ".zshrc", ".zlogin", ".bash_profile", ".bashrc", ".profile"):
+            (place / name).write_text(f'export PATH="{theirs.parent}:$PATH" THEIR_OWN=yes\n', encoding="utf-8", newline="\n")
+        for trial in (runner.Trial(place / name, more={"HOME": str(place)}) for name in ("one", "two")):
+            its = runner.start(trial, str(tried))
+            self.assertEqual(its["version"], "1.0.1")
+            for shell, how in product(filter(None, map(shutil.which, ("sh", "zsh", "bash"))), ("-c", "-lc", "-lic")):
+                if (Path(shell).name, how) in (("sh", "-lc"), ("sh", "-lic"), ("bash", "-lic")):
+                    continue  # no client uses them
+                for line in ("atipspec --version", f"{shlex.quote(shell)} -lc 'atipspec --version'" if "zsh" in shell or "bash" in shell else "atipspec --version"):
+                    done = subprocess.run([shell, how, line], env=trial.environment(), stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", check=True)
+                    self.assertIn("v1.0.1", done.stdout, (shell, how, line))
+            if shutil.which("zsh"):
+                done = subprocess.run(["zsh", "-lc", "echo $THEIR_OWN"], env=trial.environment(), capture_output=True, text=True, encoding="utf-8", check=True)
+                self.assertEqual(done.stdout, "yes\n", "what else they have there is kept")
+        self.version(place, "tried", "1.0.2")
+        with self.assertRaisesRegex(runner.Stopped, "is not the 1.0.1 of this trial"):
+            runner.same_version(trial, its["version"])
+        self.version(place, "tried", "1.0.1")
+        shutil.rmtree(trial.place / "shell")
+        with self.assertRaisesRegex(runner.Stopped, "-lc`.*v1.0.0"):
+            runner.same_version(trial, its["version"])
+
+    def test_where_they_do_not_run_it_is_said(self):
+        place = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        with patch.object(Path, "symlink_to", side_effect=OSError(1314, "a required privilege is not held")), redirect_stderr(io.StringIO()) as said:
+            self.assertEqual(runner.main(growing.command, ["prepare", str(place / "one"), "--atipspec", sys.executable]), 1)
+        self.assertIn("Stopped: The trials run on macOS and Linux", said.getvalue())
+        trial = runner.Trial(place / "two")
+        with patch.object(runner.os, "name", "nt"), self.assertRaisesRegex(runner.Stopped, "not on Windows"):
+            runner.start(trial, None)
+        for what in ("decided", "growing"):
+            self.assertIn("macOS and Linux", (Path(runner.__file__).parent / what / "README.md").read_text(encoding="utf-8"))
 
     def test_nothing_is_started_without_run(self):
         """Neither client is started, whatever is asked, when `--run` is not there."""

@@ -31,6 +31,8 @@ python -m scripts.trials.growing result ~/Sandbox/prestamos
 python -m scripts.trials.growing compare BEFORE... --with AFTER...        # folders with their result
 ```
 
+The trials run on macOS and Linux.
+
 `--short` are the first six requests. `--begins codex` changes one client for the other. `PROGRAM` is the `atipspec` to try, so two versions are compared with a folder for
 each, and nothing is installed.
 
