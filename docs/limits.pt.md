@@ -80,6 +80,8 @@ O AtipSpec pede uma vez ao assistente que confira o que mudou, e só avisa você
 
 A detecção de acesso, segredos e entrada externa usa listas curtas de sinais. Detecta links quebrados entre especificação e código; não um texto errado. A linha que diz o que falta a uma funcionalidade procura arquivos novos e nomes novos de funções ou classes: não nota uma escrita dentro de uma função que já existia.
 
+Quem usa um arquivo vem do que os outros importam, em Python, JavaScript e TypeScript. Quando lendo não se pode saber, porque parte do nome é composta enquanto o programa roda ou porque há dois arquivos que poderiam ser, é contado como algo que poderia usá-lo. O que só uma ferramenta de build, a reflexão ou uma chamada pela rede une não é visto. A [referência](reference/cli.md#what-an-import-names) diz o que é seguido.
+
 ## Entre clones e máquinas
 
 Uma funcionalidade deixada pela metade aqui e terminada por outra pessoa no clone dela pode ainda parecer pela metade aqui. A coordenação é por máquina; a equipe compartilha pelo Git. Um commit é de um colega quando está em uma branch de um remoto do Git e não foi feito aqui. O seu próprio pull request, integrado lá com squash ou rebase, volta como um dos deles. Os que chegam de outro jeito (`git cherry-pick`, `git merge --squash`, um pull de uma pasta ou de um endereço solto, `gh pr checkout`) contam como seus, e ele pergunta. Também pergunta quando um merge junta a sua alteração e a deles no mesmo teste ou verificação. Esse histórico é local: um script ou um processo em segundo plano que o falsifique pode fazer um teste enfraquecido parecer a alteração de um colega, ou pular o acordo de uma especificação. A integração em branches protegidas depende das regras do repositório.

@@ -16,7 +16,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from atipspec import __version__
-from atipspec.harness import access, extract, graph, index, openapi, policy, reading, render, service, store
+from atipspec.harness import access, extract, graph, index, modules, openapi, policy, reading, render, service, store
 from atipspec.harness.service import execute
 from atipspec.harness.store import connect, get, transaction
 from atipspec.harness.workspace import Workspace
@@ -112,7 +112,7 @@ class WhenItIsReadAgain(Reading):
         self.assertEqual(of([("__init__.py", __version__, "99.0.0"), ("harness/render.py", "left to verify", "to do"),
                              ("harness/approvals.py", "Do you allow it?", "May it?"), ("harness/index.py", '"""Incremental,', '"""New,'),
                              ("harness/extract.py", '"""Static extraction only.', '"""Only static.')]), now)
-        self.assertNotEqual(of([("harness/extract.py", '".mjs", ', "")]), now)
+        self.assertNotEqual(of([("harness/graph.py", '".mjs", ', "")]), now)
 
     def test_what_says_the_index_is_worked_out_again_by_another_version(self):
         with patch.object(index, "__version__", "99.0"), patch.object(index, "diagnostics", return_value=["something new"]):
@@ -134,6 +134,8 @@ class WhenItIsReadAgain(Reading):
             "how large a file can be": patch.object(index, "MAX_PARSE", 3_000_000),
             "what a rule can say": patch.dict(policy.FACTORS, {"new": "HIGH"}),
             "how it is written": patch.object(graph.Graph, "node", other),
+            "what an import can name": patch.object(modules, "SUFFIXES", (".ts",)),
+            "where it is looked for": patch.object(modules.Files, "_first", other),
         }.items():
             with self.subTest(name):
                 before = self.mark()

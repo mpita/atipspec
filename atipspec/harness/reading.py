@@ -50,7 +50,7 @@ class _Used:
         if isinstance(thing, MANY):
             items = [self.add(item) for item in thing]
             return "(" + ",".join(items if isinstance(thing, (tuple, list)) else sorted(items)) + ")"
-        thing = getattr(thing, "__wrapped__", getattr(thing, "__func__", getattr(thing, "fget", None) or thing))
+        thing = getattr(thing, "__wrapped__", getattr(thing, "__func__", getattr(thing, "fget", None) or getattr(thing, "func", None) or thing))
         name = f"{getattr(thing, '__module__', '')}:{getattr(thing, '__qualname__', type(thing).__qualname__)}"
         if isinstance(thing, (FunctionType, type)) and _of_this_package(thing.__module__) and name not in self.said:
             self.said[name] = ""

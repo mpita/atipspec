@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import ast
-import posixpath
 import re
 from bisect import bisect_left, insort
 from collections import ChainMap, Counter, defaultdict
@@ -13,7 +12,9 @@ from .. import frontmatter
 from ..delivery import parse_spec
 from ..trust import digest
 from . import openapi
-from .graph import Graph
+from .graph import CODE, Graph
+from .modules import OUTSIDE
+from .reader import SCRIPT
 from .memory import validate
 from .workspace import Workspace, decode, require
 
@@ -21,26 +22,33 @@ from .workspace import Workspace, decode, require
 DEFINITIONS = (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
 
 
-def _bound(prefix, path, node):
-    """(name, node ID it stands for) for each name an import statement binds."""
-    for alias in node.names:
-        parts, symbol = alias.name.split("."), ""
-        if isinstance(node, ast.ImportFrom):
-            base = list(path.parent.parts) if node.level else []
-            if node.level > 1:
-                base = base[: 1 - node.level]
-            parts = base + (node.module or alias.name).split(".")
-            symbol = "#" + alias.name if node.module else ""
-        yield alias.asname or alias.name, f"file:{prefix}:" + "/".join(parts) + ".py" + symbol
+def _written(node):
+    """(name, what it is: `module` or `module#name`) for each name an import statement binds."""
+    module = "." * node.level + (node.module or "") + "#" if isinstance(node, ast.ImportFrom) else ""
+    return [(alias.asname or alias.name, module + alias.name.replace("*", "")) for alias in node.names]
 
 
-def _own(prefix, path, scope):
+def _running(call):
+    """What a call to import_module() imports, with * in the place of what is only known while it runs."""
+    def said(node):
+        if isinstance(node, ast.JoinedStr):
+            return "".join(map(said, node.values))
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+            return said(node.left) + said(node.right)
+        return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) and "\n" not in node.value else "*"
+
+    text, package = said(call.args[0]), [ast.unparse(node) for node in (*call.args[1:2], *(k.value for k in call.keywords if k.arg == "package"))]
+    return text if text and (text[0] != "." or package in (["__package__"], ["__name__"])) else "*"
+
+
+def _own(meant, scope):
     """The names a scope imports for itself, not those of the functions and classes inside it. A name it also binds
     some other way, or imports from two places, is None: nothing sure. A module's own definitions stay sure."""
     names, bound, pending = {}, set(), list(ast.iter_child_nodes(scope))
     for node in pending:
         if isinstance(node, (ast.Import, ast.ImportFrom)):
-            for name, target in _bound(prefix, path, node):
+            for name, spec in _written(node):
+                target = meant(spec)
                 names[name] = target if names.get(name, target) == target else None
         elif isinstance(node, DEFINITIONS):
             bound.add(node.name)
@@ -59,15 +67,24 @@ def python(graph: Graph, owner: str, path: Path, text: str, revision: str):
     tree = ast.parse(text, filename=str(path))
     prefix = owner.split(":", 2)[1]
     declared = {n.name for n in tree.body if isinstance(n, DEFINITIONS)}
-    imports = _own(prefix, path, tree)
+
+    def meant(spec):
+        target = graph.modules.meant(owner, spec)[0]
+        return None if target.startswith(OUTSIDE) else target
+
+    imports = _own(meant, tree)
     found, shared = {}, set()
     # An import anywhere uses a file.
     for node in ast.walk(tree):
         if isinstance(node, (ast.Global, ast.Nonlocal)):
             shared.update(node.names)  # rebound from another scope
+        specs = ()
         if isinstance(node, (ast.Import, ast.ImportFrom)):
-            for _, target in _bound(prefix, path, node):
-                graph.edge(owner, owner, target.partition("#")[0], "imports", f"ast:{node.lineno}", revision, 0.8)
+            specs = [spec for _, spec in _written(node)]
+        elif isinstance(node, ast.Call) and node.args and getattr(node.func, "attr", getattr(node.func, "id", "")) in ("import_module", "__import__"):
+            specs = [_running(node)]
+        for spec in specs:
+            graph.imports(owner, spec, f"ast:{node.lineno}", revision, 0.8)
 
     imports.update(dict.fromkeys(shared))
 
@@ -86,7 +103,7 @@ def python(graph: Graph, owner: str, path: Path, text: str, revision: str):
             found.setdefault(key, (".".join(self.names), []))[1].append(node)
             graph.edge(owner, parent, key, "defines", f"ast:{node.lineno}", revision)
             # What a function binds holds only there; a class body is left in doubt.
-            own, klass = _own(prefix, path, node), isinstance(node, ast.ClassDef)
+            own, klass = _own(meant, node), isinstance(node, ast.ClassDef)
             body = free.new_child(dict.fromkeys(own) if klass else own)
             self.free = free if klass else body
             for child in ast.iter_child_nodes(node):  # decorators and defaults are read outside the body
@@ -100,7 +117,7 @@ def python(graph: Graph, owner: str, path: Path, text: str, revision: str):
         def visit_Lambda(self, node):
             """Its parameters, or the loop variables of a comprehension, hold only inside it."""
             here, parts = self.local, getattr(node, "generators", None) or [node]
-            self.local = here.new_child({name: None for part in parts for name in _own(prefix, path, part)})
+            self.local = here.new_child({name: None for part in parts for name in _own(meant, part)})
             self.generic_visit(node)
             self.local = here
 
@@ -145,11 +162,52 @@ JS_KEYWORDS = {"if", "for", "while", "switch", "catch", "function", "return", "t
                "import", "require", "super", "constructor", "class", "with", "do", "else", "in", "of", "void"}
 
 
+# What is between quotes or is a regular expression: what looks like a comment or an import inside of it is none.
+TEXT = r""""(?:[^"\\\n]++|\\.)*+"|'(?:[^'\\\n]++|\\.)*+'|`(?:[^`\\]++|\\.)*+`"""
+PATTERN = r"/(?:(?<=[(,=:\[!&|?{;]/)|(?<=[(,=:\[!&|?{;] /)|(?<=return /))(?![*/])(?:[^\\/\[\n]|\\.|\[(?:[^\]\\\n]|\\.){0,200}+\]){1,1000}+/"
+COMMENT = re.compile(rf"{TEXT}|{PATTERN}|//[^\n]*+|/\*(?:[^*]++|\*(?!/))*+(?:\*/)?", re.DOTALL)
+# `import ... from`, `export ... from` and `import`, or a call, and then what it imports. Three dots before it are no member of anything.
+IMPORT = re.compile(
+    r"""(?<![\w$])(?<!(?<!\.\.)\.)(?:(?:import|export)\b(?P<clause>(?:[\s{},*]++|(?!(?:import|export)\b)[\w$]++)*+)(?=["'])"""
+    r"""|(?:import|require|(?P<glob>import\.meta\.glob(?:Eager)?)(?:<[^'"`;]{0,200}?>(?=\s*+\())?)\s*+(?P<call>\()\s*+)"""
+    rf"(?P<said>{TEXT})?+|{TEXT}", re.DOTALL)
+
+
+def script_imports(graph: Graph, owner: str, path: Path, text: str, revision: str):
+    """Link a script, or the page that has one, to what it imports. Returns its text without comments and regular expressions, with every
+    line where it was."""
+    def bare(found):
+        said = found[0]
+        open_ = said[:2] == "/*" and (len(said) < 4 or said[-2:] != "*/")  # one that never ends is no comment
+        return said if said[0] != "/" or open_ else re.sub(r"[^\n]", " ", said)
+
+    code = COMMENT.sub(bare, text)
+    line, at = 1, 0
+    for found in IMPORT.finditer(code):
+        clause, glob, called, said = found.group("clause", "glob", "call", "said")
+        if said and not called and (clause := clause.rstrip()) and not (clause.endswith("from") and re.match(r"[^\w$]", clause[-5:])):
+            continue  # a text of an export, or of a page
+        if said:  # with something else after it, as in "./a/" + name, that is only how it starts
+            whole = not called or re.compile(r"\s*+[,)]").match(code, found.end())
+            spec = re.sub(r"\$\{[^}]*+\}", "*", said[1:-1]) + "*" * (not whole)
+        elif not called or not glob and re.compile(r"[^()]*+\)\s*+[:{]").match(code, found.end()):
+            continue  # a text that is not what an import says, or a method with that name
+        else:
+            spec = "*"
+        if glob and spec[:1] != ".":  # from the root of the project, or several at once
+            spec = "*"
+        start = found.start("said") if said else found.start()
+        line, at = line + code.count("\n", at, start), start
+        if spec and "\n" not in spec and (spec[0] == "." or spec.split() == [spec]):  # with a space it is a text of the page
+            graph.imports(owner, spec, f"js-pattern:{line}", revision, 0.65)
+    return code
+
+
 def javascript(graph: Graph, owner: str, path: Path, text: str, revision: str):
-    """Approximate JS/TS declarations, relative imports and the calls they make possible.
+    """Approximate JS/TS declarations, imports and the calls they make possible.
 
     Patterns, not a parser: TypeScript overloads can repeat a name, and a call is recorded only when
-    its name is declared in the file or bound by a relative import. Calls are inferred relations
+    its name is declared in the file or bound by an import. Calls are inferred relations
     (confidence 0.6): never presented as proven dependencies."""
     lines, breaks = text.split("\n"), [found.start() for found in re.finditer("\n", text)]
 
@@ -172,19 +230,12 @@ def javascript(graph: Graph, owner: str, path: Path, text: str, revision: str):
         graph.edge(owner, owner, owner + "#" + name, "defines", "js-pattern", revision, 0.65)
 
     def module(spec):
-        target = posixpath.normpath(posixpath.join(path.parent.as_posix(), spec))
-        if target.startswith(".."):
-            return None
-        if not Path(target).suffix:
-            target += path.suffix
-        return owner.rsplit(":", 1)[0] + ":" + target
+        target = graph.modules.meant(owner, spec)[0]
+        return None if target.startswith(OUTSIDE) else target
 
-    for found in re.finditer(r"""(?:from\s+|require\(\s*|import\s*)['"](\.[^'"]+)['"]""", text):
-        if target := module(found.group(1)):
-            graph.edge(owner, owner, target, "imports", f"js-pattern:{line_of(found.start())}", revision, 0.65)
-    named, namespaces = {}, {}
+    code, named, namespaces = script_imports(graph, owner, path, text, revision), {}, {}
     for clause, spec in re.findall(
-        r"""import\s((?:[^;'"\s]++|\s++(?!from\b\s*+['"]))*+)(?:\s++from\s++['"](\.[^'"]+)['"])?+""", text):
+        r"""import\s((?:[^;'"\s]++|\s++(?!from\b\s*+['"]))*+)(?:\s++from\s++['"](\.[^'"\n]+|[^'"\s]+)['"])?+""", code):
         target = spec and module(spec)
         if not target:
             continue
@@ -199,7 +250,7 @@ def javascript(graph: Graph, owner: str, path: Path, text: str, revision: str):
             original, _, alias = item.strip().partition(" as ")
             if original.strip():
                 named[(alias or original).strip()] = target + "#" + original.strip()
-    for name, spec in re.findall(r"""(?:const|let|var)\s+([\w$]+)\s*=\s*require\(\s*['"](\.[^'"]+)['"]""", text):
+    for name, spec in re.findall(r"""(?:const|let|var)\s+([\w$]+)\s*=\s*require\(\s*['"](\.[^'"\n]+|[^'"\s]+)['"]""", code):
         if target := module(spec):
             namespaces[name] = target
     # A name that is imported, from anywhere, is not the file's own: a local of that name is another thing.
@@ -272,7 +323,8 @@ def openapi_document(graph: Graph, owner: str, path: Path, text: str, revision: 
 
 EXTRACTORS = {
     ".py": python,
-    **{s: javascript for s in (".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts")},
+    **{s: script_imports for s in SCRIPT},  # of a page, only what its script imports
+    **{s: javascript for s in CODE if s != ".py"},
     **{s: openapi_document for s in (".json", ".yaml", ".yml")},
 }
 

@@ -110,7 +110,7 @@ def _bounded(result, args):
         for hit in defined:  # one budget for all of them
             _cut(hit, "used_by", MOST // len(defined), _whole("search", args["query"], args))
     else:
-        for key in ("users", "tests", "symbols"):
+        for key in ("users", "could_use", "tests", "symbols"):
             _cut(result, key, MOST, _whole("impact", args["start"], args))
     return result
 

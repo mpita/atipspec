@@ -15,15 +15,14 @@ The signs are explainable, the same for every language, and never proof that a c
 from __future__ import annotations
 
 import ast
-import json
 import posixpath
 import re
-import sys
 import warnings
 from collections import Counter
 from functools import lru_cache
 
 from .extract import EXTRACTORS
+from .modules import gone, unsure
 from .quality import TEST_PATH
 from .reader import PYTHON, SCRIPT, hash_of, spell, spelled, statements
 
@@ -535,21 +534,6 @@ def _python(text):
         return text
 
 
-def _spelled_uses(name, text):
-    """What a script imports by a name that the graph does not resolve."""
-    low = name.lower()
-    if not low.endswith(SCRIPT) or not re.search(r"\b(?:import|require|from)\b", text):
-        return []
-    found = set()
-    for spec in re.findall(r"""\b(?:from|import|require\s{0,3}\(|import\s{0,3}\()\s{0,3}['"]([^'"\n]{1,200})['"]""", text):
-        if spec.startswith("."):
-            if not low.endswith(tuple(EXTRACTORS)):
-                found.add("=" + posixpath.normpath(posixpath.join(posixpath.dirname(name), spec)))
-        elif ("/" in spec or spec[0] in "@~#$") and not spec.startswith(("node:", "http")):
-            found.add(spec)
-    return sorted(found)[:200]
-
-
 def profile(name, raw):
     """What the index keeps about one file, or None when there is nothing to keep."""
     if inert(name):
@@ -575,14 +559,7 @@ def profile(name, raw):
         found["code"] = _mark(code) if code else ""
         if (place and ABOUT.search(code)) or (policy and (RULES_ACCESS.search(code) or found.get("checks") or found.get("opens"))):
             found["about"] = True
-    if uses := _spelled_uses(name, text):
-        found["uses"] = uses
     return found or None
-
-
-def kept(found):
-    """The part of a profile that the record of a task keeps."""
-    return {k: v for k, v in found.items() if k != "uses"}
 
 
 def joined(profiles, left):
@@ -613,97 +590,22 @@ def owners(name, raw):
     return {_mark(n)[:8] for n in names if n}
 
 
-def _aliases(db, ref, read):
-    """The names under which the settings of TypeScript or JavaScript let other files import this one."""
-    _, repo, name = ref.split(":", 2)
-    stem = posixpath.splitext(name)[0]
-    spellings = {name, stem, stem.removesuffix("/index")}
-    found = set()
-    for row in db.execute("SELECT id,path FROM files WHERE repo=? AND path GLOB '*[tj]sconfig*.json' LIMIT 50", (repo,)):
-        try:
-            text = re.sub(r'("(?:[^"\\]|\\.)*")|//[^\n]*|/\*.*?\*/', lambda m: m[1] or "", read(row[0]).decode("utf-8"), flags=re.DOTALL)
-            options = json.loads(re.sub(r",(\s*[}\]])", r"\1", text)).get("compilerOptions") or {}
-            base = posixpath.join(posixpath.dirname(row[1]), options.get("baseUrl") or ".")
-            paths = {**(options.get("paths") or {}), **({"*": ["*"]} if options.get("baseUrl") else {})}
-            for pattern, targets in paths.items():
-                for target in targets:
-                    before, star, after = posixpath.normpath(posixpath.join(base, target)).removeprefix("./").partition("*")
-                    if not star:
-                        before = posixpath.splitext(before)[0] if before not in spellings else before
-                    for spelling in spellings:
-                        if star and spelling.startswith(before) and spelling.endswith(after):
-                            found.add(pattern.replace("*", spelling[len(before):len(spelling) - len(after)], 1))
-                        elif not star and spelling == before:
-                            found.add(pattern)
-        except (AttributeError, TypeError, ValueError):
-            continue  # not settings anybody can read: the end of the name still tells
-    return found
+def _used(db, ref):
+    """Whether a file that is not a test refers to this one, or could: in doubt a person is asked."""
+    rows = [row for target in (ref, gone(ref), *unsure(db, ref)) for row in db.execute(
+        "SELECT DISTINCT owner FROM edges WHERE type!='contains' AND owner!=? AND owner GLOB 'file:*' "
+        "AND (target=? OR (target>=? AND target<?))", (ref, target, target + "#", target + "$"))]
+    return any(not TEST_PATH.search(path) and not path.startswith(".atipspec/") for path in (owner.split(":", 2)[2] for (owner,) in rows))
 
 
-def _script_uses(db, ref, read):
-    _, repo, name = ref.split(":", 2)
-    stem = posixpath.splitext(name)[0]
-    short = stem.removesuffix("/index")
-    aliases = None
-    for path, payload in db.execute(
-            "SELECT f.path,n.payload FROM files f JOIN nodes n ON n.id=f.id WHERE f.repo=? AND f.id!=? AND instr(n.payload,'\"uses\":')",
-            (repo, ref)):
-        if TEST_PATH.search(path):
-            continue
-        aliases = _aliases(db, ref, read) if aliases is None else aliases
-        for spec in json.loads(payload).get("uses") or []:
-            if spec.startswith("="):
-                if posixpath.normpath(spec[1:]) in (name, stem, short):
-                    return True
-                continue
-            spelling = re.sub(r"\.[cm]?[jt]sx?$", "", spec)
-            if spec in aliases or spelling in aliases:
-                return True
-            # Nothing resolves it: it counts when it ends like this path.
-            first, _, rest = spelling.partition("/")
-            tail = rest if first[:1] in "@~#$" and rest else spelling
-            if any(s == tail or s.endswith("/" + tail) for s in (stem, short)):
-                return True
-    return False
-
-
-def _used(db, ref, read):
-    """Whether a file that is not a test refers to this one."""
-    prefix, name = ref.rsplit(":", 1)
-    targets = {ref}
-    stem, dot, suffix = name.rpartition(".")
-    if name.endswith(".py"):
-        parts = stem.removesuffix("/__init__").split("/")
-        for start in range(len(parts)):  # a source folder on the path shortens the import
-            # `import a.b` names a/b.py and `from a import b` names a.py: the graph does not say which b.
-            for module in filter(None, (parts[start:], parts[start:-1])):
-                spelling = f"{prefix}:{'/'.join(module)}.py"
-                if (len(module) > 1 or not start or module[0] not in sys.stdlib_module_names) and not db.execute(
-                        "SELECT 1 FROM files WHERE id=?", (spelling,)).fetchone():
-                    targets.add(spelling)
-    elif dot + suffix in SCRIPT:
-        for base in {stem, stem.removesuffix("/index")}:
-            targets.update(f"{prefix}:{base}{other}" for other in SCRIPT)
-    for target in targets:
-        for (owner,) in db.execute(
-            "SELECT DISTINCT owner FROM edges WHERE type!='contains' AND owner!=? AND owner GLOB 'file:*' "
-            "AND (target=? OR (target>=? AND target<?))",
-            (ref, target, target + "#", target + "$"),
-        ):
-            path = owner.split(":", 2)[2]
-            if not TEST_PATH.search(path) and not path.startswith(".atipspec/"):
-                return True
-    return dot + suffix in SCRIPT and _script_uses(db, ref, read)
-
-
-def _is_test(db, ref, name, read):
+def _is_test(db, ref, name):
     """A test that no program can run: Go leaves its own out, and elsewhere the graph must be able to tell."""
     if name.endswith("_test.go"):
         return True
-    return bool(TEST_PATH.search(name)) and name.endswith((".py", *SCRIPT[:4])) and not _used(db, ref, read)
+    return bool(TEST_PATH.search(name)) and name.endswith((".py", *SCRIPT[:4])) and not _used(db, ref)
 
 
-def _sensitive(db, ref, name, old, new, known, read):
+def _sensitive(db, ref, name, old, new, known):
     """Why a change in a path that names access control needs a person, or None."""
     earlier, now = old or {}, new or {}
     place = _place(name)
@@ -724,7 +626,7 @@ def _sensitive(db, ref, name, old, new, known, read):
         return None
     if not name.lower().endswith((*EXTRACTORS, *CONFIG)):
         return "nothing tells whether other code uses it"
-    return "other code uses it" if _used(db, ref, read) else None
+    return "other code uses it" if _used(db, ref) else None
 
 
 def _count(number, what):
@@ -795,12 +697,12 @@ def changed(db, files, read, created=()):
     ``files`` holds (reference, profile before, profile now, whether it is written) of each one. The first
     profile is None when it is not known. ``read`` gives the content of a file. What a person reviews names
     one exact change. ``created`` are the files that did not exist before."""
-    files = [f for f in files if not inert(f[0]) and not _is_test(db, f[0], f[0].split(":", 2)[2], read)]
+    files = [f for f in files if not inert(f[0]) and not _is_test(db, f[0], f[0].split(":", 2)[2])]
     moves = _Moves(files, read, created)
     factors, because, review, sensitive = set(), [], [], []
     for ref, old, new, known in files:
         name = ref.split(":", 2)[2]
-        why = _sensitive(db, ref, name, old, new, known, read)
+        why = _sensitive(db, ref, name, old, new, known)
         if old is None and known:
             why = "this work started before an update of AtipSpec, so what it changed about access cannot be compared"
         if why:

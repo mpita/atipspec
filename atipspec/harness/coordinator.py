@@ -122,7 +122,7 @@ def coordinate(
 
 
 def access_profiles(db):
-    found = ((row[0], access.kept(json.loads(row[1]))) for row in db.execute(
+    found = ((row[0], json.loads(row[1])) for row in db.execute(
         "SELECT n.id,n.payload FROM nodes n JOIN files f ON f.id=n.id WHERE n.payload!='null'"))
     return {path: profile for path, profile in found if profile}
 

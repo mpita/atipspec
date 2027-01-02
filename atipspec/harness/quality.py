@@ -264,7 +264,7 @@ def compared(ws, db, works):
                 shape = _shape(name, raw.decode("utf-8", "replace")) if raw and _kind(name) else None
             for start, task in its:
                 task.get("_tests", {}).pop(key, None)
-                for field, value in (("before", sha), ("access", profile and access.kept(profile)), ("tests", shape)):
+                for field, value in (("before", sha), ("access", profile), ("tests", shape)):
                     start[field].pop(key, None)
                     if value:
                         start[field][key] = value
