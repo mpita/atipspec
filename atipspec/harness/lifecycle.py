@@ -1828,8 +1828,8 @@ def _to_agree(db, task, ws=None, *, news=False):
         if asked.get("must") and not asked.get("beside"):
             lines = {digest(line.encode())[:12]: line for line in chat.told(asked["must"], asked.get("outside"), task["chat"], asked.get("decided"))}
             known, later, turn = {*had} if isinstance(had := task.get("_listed"), list) else set(), asked.get("later"), tracking.answering_turn(db, task["provider"], task["session"])
-            # In one response, each page that is added to the proposal says what it adds, and not all of it again.
-            new, more = [line for key, line in lines.items() if key not in known], bool(known) and known < lines.keys() and task.get("_listed_in") == turn
+            # There may be many things to decide, each one in its page: in one response, each page says what it adds, and not all of it again.
+            new, more = [line for key, line in lines.items() if key not in known], decides and bool(known) and known < lines.keys() and task.get("_listed_in") == turn
             said = ""
             if known != {*lines}:
                 said = ("\nThis is proposed too. Show it together with what you were told to show before, in one response and word for word:" if more else

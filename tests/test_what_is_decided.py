@@ -291,7 +291,7 @@ class WithAFeature(Decisions):
         self.says(SPANISH)
         self.writes(DRAFT_Q, MONGO)
         self.assertIsNone(self.draft(BEFORE + NEW))
-        self.assertIn("Show it together with what you were told to show before", self.after)
+        self.assertIn("La cola vive en MongoDB", self.after)
         self.assertIn(self.LINES[2], self.ends(PROPOSAL))  # without the decision, a yes would be to something that they did not read
         self.assertEqual(self.ends(self.proposal()), "")
         self.says("sí")
