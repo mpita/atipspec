@@ -54,7 +54,10 @@ def pairs(said):
 
 
 def measure(name):
-    """{found, all, wrong} on a copy, with the AtipSpec that runs this. ``wrong``: links to a file that the import does not reach."""
+    """{all, stored: {found, wrong}, asked: {found, wrong}} on a copy, with the AtipSpec that runs this. ``stored`` are the links that
+    the index has. ``asked`` is who imports each file for `search` and `impact`, that tie by its name what reached no file; the lines
+    that only have the same word, which `impact` gives too, are not in it. ``wrong``: (file, one that it does not import)."""
+    from atipspec.harness.graph import _Map
     from atipspec.harness.service import execute
     from atipspec.harness.store import connect
     from atipspec.harness.workspace import Workspace
@@ -66,10 +69,19 @@ def measure(name):
         execute(ws, "index")
         with connect(ws) as db:
             files = {row["id"]: row["path"] for row in db.execute("SELECT id,path FROM files")}
-            linked = {(files[row["owner"]], files[row["target"]]) for row in db.execute("SELECT owner,target FROM edges WHERE type='imports'")
+            stored = {(files[row["owner"]], files[row["target"]]) for row in db.execute("SELECT owner,target FROM edges WHERE type='imports'")
                       if row["target"] in files}
+            graph = _Map(db, ws, False)
+            asked = {(files[user], path) for file, path in files.items() for user in graph.importers(file)}
     real = pairs(truth(name))
-    return {"found": len(real & linked), "all": len(real), "wrong": sorted(linked - real)}
+    return {"all": len(real), **{what: {"found": len(real & links), "wrong": sorted(links - real)}
+                                 for what, links in (("stored", stored), ("asked", asked))}}
+
+
+def figures(name, now):
+    """What ``measure`` found, to be read."""
+    return "\n".join(f"{name:8} {what:7} {now[what]['found']:3} of {now['all']} imports reach their file ({now[what]['found'] / now['all']:.1%}). "
+                     f"To another file: {', '.join(map(' -> '.join, now[what]['wrong'])) or 'none'}" for what in ("stored", "asked"))
 
 
 # A second way to know what an import reaches, that shares nothing with AtipSpec nor with the JSON.
@@ -160,6 +172,4 @@ if __name__ == "__main__":
 
     print(f"AtipSpec {atipspec.__version__}")
     for each in NAMES[:3]:
-        now = measure(each)
-        print(f"{each:8} {now['found']:3} of {now['all']} imports reach their file ({now['found'] / now['all']:.1%}). "
-              f"Links to another file: {now['wrong'] or 'none'}")
+        print(figures(each, measure(each)))
