@@ -1,9 +1,9 @@
 """Made-up projects of three sizes, and how AtipSpec does in them.
 
-    python -m scripts.scale                                     everything, one size after another
-    python -m scripts.scale medium --part events --limits       one part of one size, against the limits
-    python -m scripts.scale large --seconds 90 --keep FOLDER    more times each thing, and the project is made only once
-    PYTHONPATH=<a checkout> python scripts/scale.py             the AtipSpec of that checkout
+    python -m scripts.scale                                             everything, one size after another
+    python -m scripts.scale medium --part events --seconds 60 --limits  one part of one size, against the limits
+    python -m scripts.scale large --seconds 90 --keep FOLDER            more times each thing, and the project is made only once
+    PYTHONPATH=<a checkout> python scripts/scale.py                     the AtipSpec of that checkout
 
 Nothing here is a real project. AtipSpec runs as the clients run it, one process for each event, with a home of its own. Each
 part starts from a copy of the project as AtipSpec has read it, so parts may run at the same time. The seconds depend on what
