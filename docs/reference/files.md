@@ -20,7 +20,9 @@ Specifications and settings go to Git; tasks and the code map stay on your machi
 | Path | Holds | Git |
 |---|---|---|
 | `.atipspec/specs/` | one page per capability | yes |
-| `.atipspec/memory/` | decisions and contracts you record | yes |
+| `.atipspec/decisions/` | [what was decided](artifacts.md#decisions), one page for each thing | yes |
+| `.atipspec/drafts/` | what is proposed and you have not accepted yet: specifications and, in `decisions/`, what is decided | no |
+| `.atipspec/memory/` | decisions and contracts you record with `atipspec workspace remember` | yes |
 | `.atipspec/workspace.json` | repositories, rules, `approvals`, `tdd` | yes |
 | `.atipspec/local.json` | where repositories are for you | no |
 | `.atipspec/state.db`, `.atipspec/state/` | tasks, requests, approvals, checkpoints, evidence | no |

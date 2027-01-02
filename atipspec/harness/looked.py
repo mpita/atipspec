@@ -59,10 +59,10 @@ def seen(one):
     return bool(one) and (one.get("by") in ("person", "assistant") or bool(one.get("how")))
 
 
-def _before(ref, spec, files, current):
+def _before(ws, ref, spec, files, current):
     """The files that were there to look at: what the work changed and the code that the page names, without pages nor tests."""
     names = {f"file:{ref.split(':')[1]}:{link.split('#')[0]}" for c in spec.get("criteria", {}).values() for link in c["code"]}
-    return {p: current[p] for p in sorted({*files, *names}) if p in current and not specs.SPEC.fullmatch(p) and not specs.TEST_PATH.search(p.split(":", 2)[2])}
+    return {p: current[p] for p in sorted({*files, *names}) if p in current and not specs.is_page(ws, p) and not specs.TEST_PATH.search(p.split(":", 2)[2])}
 
 
 def record(db, ws, task, current, items):
@@ -70,7 +70,7 @@ def record(db, ws, task, current, items):
     held = get(db, KEY, {})
     for ref, its in items.items():
         spec = specs.shape(ws, ref)
-        terms, files = specs._terms(spec), _before(ref, spec, task.get("changed") or task["files"], current)
+        terms, files = specs._terms(spec), _before(ws, ref, spec, task.get("changed") or task["files"], current)
         for ac, one in its.items():
             if ac in terms:
                 held.setdefault(ref, {})[ac] = {"said": digest(canonical(terms[ac])), "by": one["by"], "how": one.get("how"), "at": timestamp(),

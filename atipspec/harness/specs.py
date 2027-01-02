@@ -9,6 +9,9 @@ What is missing belongs to the specification and not to a task: it is what its c
 that completed left. Whoever changes it answers for it, with what was agreed, seen and left of that content in any task.
 Whoever only touches what it names is asked once, for that content, whether it is something else.
 
+What was decided, `.atipspec/decisions/<name>.md`, is proposed, shown and accepted here as well, in the same proposal when there is one: it is
+a page that asks for nothing that a test proves. One that is new holds nothing back (see holding), and one that changes what was decided does.
+
 What proves each criterion are the JUnit reports seen while the task was open: what the runner wrote, or somebody in its
 place. Nothing here runs a test, and nothing proves that whoever reviewed the change is not who made it."""
 
@@ -28,7 +31,8 @@ from ..gitrepo import blobs, history, texts
 from ..junit import bare, covers, read_report, report_time, unloadable
 from ..trust import canonical, date_time, digest, read_regular, timestamp
 from ..ui import visible
-from . import access, chat, drafts, naming, tracking
+from . import access, chat, decisions, drafts, naming, tracking
+from .drafts import is_decision, is_page
 from .given import decisions as binding, waiting
 from .quality import TEST_PATH, listed
 from .records import started
@@ -39,7 +43,7 @@ CRITERION = "criterion"  # the provenance of the links between a specification, 
 FOLDER = ".atipspec/specs"
 SPEC = re.compile(rf"file:[^:]+:{re.escape(FOLDER)}/[^/]+\.md")
 # What a checkpoint keeps of a task: whoever goes on has its agreement, its evidence and its reviews.
-KEPT = ("named", "_heading", "specs", "written", "_specs", "_agreed", "_seen", "specified", "tdd", "failed_first", "reviews", "sensitive", "_before", "_looked", "_adds", "_delegated", "_looks_with", "_authorized", "passed_before", "_saved")
+KEPT = ("named", "_heading", "specs", "written", "_specs", "_agreed", "_seen", "specified", "tdd", "failed_first", "reviews", "sensitive", "_before", "_looked", "_adds", "_delegated", "_looks_with", "_authorized", "passed_before", "_saved", "_free")
 # Risk factors of a change in access, data, external input or secrets.
 SENSITIVE = {"authentication", "authorization", "security", "migration", "sensitive", "credentials"}
 # A secret written in the code, and signs of input from outside or of running something with it. They are few and
@@ -49,15 +53,25 @@ EXTERNAL = re.compile(
     r"\breq(?:uest)?\.\w|\bargv\b|\binput\(|\benviron\b|getenv|process\.env|subprocess|child_process|os\.system|\b(?:exec|eval)\(|"
     r"\.(?:execute|query|raw)\(|innerHTML|@\w+\.(?:route|get|post|put|patch|delete)\(")
 TO_CHECK = "is for a person to check"
-AGREE = "agree the specification before the code"
+AGREE, DECIDE = "agree the specification before the code", "agree that this is decided"
 APART = "apart "  # before the content of a specification that is half done: a person said that the change is something else
 # A person reads it whole, or is not asked: the longest line and the longest question about specifications.
 LONGEST_LINE, LONGEST = 600, 6000
 
 
-def only(files):
-    """Whether all of these are specifications: writing one is how a person gets something to agree."""
-    return bool(files) and all(map(SPEC.fullmatch, files))
+def only(ws, files):
+    """Whether all of these are pages: writing one is how a person gets something to agree."""
+    return bool(files) and all(is_page(ws, ref) for ref in files)
+
+
+def only_pages(task):
+    """Whether all that a work changed are pages: the specifications, and the decisions that it answers for."""
+    return bool(task.get("changed")) and all(SPEC.fullmatch(ref) or ref in (task.get("_specs") or ()) for ref in task["changed"])
+
+
+def read(text, name):
+    """What a page says. A decision says it in the same form: see decisions."""
+    return decisions.read(text) if name.startswith(drafts.DECISIONS + "/") else living(text, name)
 
 
 OTHER = re.compile(r"([\w.-]+):(?!:)")  # `repository:` before a path, when it is not the one of the specification
@@ -90,7 +104,7 @@ class Texts:
     def _read(self, ref):
         """(What it says, whether all of it is text), or None when it cannot be read."""
         _, repo, name = ref.split(":", 2)
-        if name.startswith(FOLDER + "/"):
+        if name.startswith((FOLDER + "/", drafts.DECISIONS + "/")):
             if repo not in self.drafts:
                 self.drafts[repo] = drafts.held(self.ws.repository(repo))
             name = self.drafts[repo].get(name, name)
@@ -99,6 +113,8 @@ class Texts:
         if last not in there or (path / last).is_symlink():
             return None  # one with other capitals is there, on a disk that takes them for the same
         raw = (path / last).read_bytes()
+        if name.startswith(drafts.DRAFTS[drafts.DECISIONS] + "/"):  # what it will say with their yes, and not that it waits for it
+            raw = decisions.accepted(raw)
         said = raw.decode("utf-8", "replace")
         return said, "\ufffd" not in said or said.encode("utf-8") == raw
 
@@ -115,15 +131,16 @@ def _text(ws, ref, errors="strict"):
     return Texts(ws).text(ref, errors)
 
 
-def _named(ws, ref, folder=FOLDER + "/"):
-    """The file of a specification and, when there are several repositories, the one it is in."""
-    return f"{ref.split(':')[1]}:" * (len(ws.repos) > 1) + folder + ref.rpartition("/")[2]
+def _named(ws, ref, whole=True):
+    """The file of a page and, when there are several repositories, the one it is in. Short, a decision still says that it is one."""
+    _, repo, path = ref.split(":", 2)
+    return f"{repo}:" * (len(ws.repos) > 1) + (path if whole else path.removeprefix(FOLDER + "/").removeprefix(".atipspec/"))
 
 
 def shape(ws, ref, texts_=None):
-    """What a specification says now. Empty when there is no file. ``texts_``: see Texts, for who reads many."""
+    """What a page says now. Empty when there is no file. ``texts_``: see Texts, for who reads many."""
     text = (texts_ or Texts(ws)).text(ref, "replace")
-    return {} if text is None else living(text, ref.split(":", 2)[2])
+    return {} if text is None else read(text, ref.split(":", 2)[2])
 
 
 def _naming(db, files):
@@ -140,7 +157,7 @@ def named_in(db, ref):
 def naming_file(db, ws, file):
     """The specifications that name a file as a test or as code of a criterion, and which criteria do. While a draft waits, those that are
     accepted, which are in force until it is, and apart those that the draft has in another way or has alone."""
-    found, drafted, named = [], waiting(ws), _naming(db, [file])
+    found, drafted, named = [], {ref: name for ref, name in waiting(ws).items() if not is_decision(ref)}, _naming(db, [file])
 
     def criteria(ref, name=None):
         """Those of one file, or the ones in force. Which is the draft of which is known already: to ask again for each page goes through all of them."""
@@ -188,8 +205,15 @@ def every(db):
     return [ref for (ref,) in db.execute("SELECT id FROM files WHERE path GLOB '.atipspec/specs/*.md'")]
 
 
+def pages(db, ws):
+    """The pages that the index has: the specifications and, where nobody accepts them in another way, the decisions."""
+    decided = [ref for (ref,) in db.execute("SELECT id FROM files WHERE path GLOB '.atipspec/decisions/*.md'")]
+    own = {repo for repo in {ref.split(":")[1] for ref in decided} if repo in ws.repos and not drafts.guided(ws.repository(repo))}
+    return [*every(db), *(ref for ref in decided if ref.split(":")[1] in own)]
+
+
 def shapes(ws, refs):
-    """What each of these specifications says now."""
+    """What each of these pages says now."""
     said = Texts(ws)
     return {ref: shape(ws, ref, said) for ref in refs}
 
@@ -203,7 +227,7 @@ def begins(db, ws):
     now, held = tracking.revisions(db), {}
     for repo in ws.repos:
         held.update(_held_by(db, f"file:{repo}:{FOLDER}/", f"file:{repo}:{FOLDER}/\U0010ffff"))
-    alone = [ref for ref in every(db) if not tracking.commit_of(now, ref.split(":")[1])]
+    alone = [ref for ref in pages(db, ws) if not tracking.commit_of(now, ref.split(":")[1])]
     return {"specs": {ref: its and {**its, "held": held.get(ref, {})} for ref, its in shapes(ws, alone).items()},
             "held": {ref: {link: sha[:MARK] for link, sha in its.items()} for ref, its in held.items()}}
 
@@ -241,13 +265,18 @@ def _mark(spec):
     return digest(canonical([_terms(spec), spec.get("rest", [])]))
 
 
-GONE = _mark({})  # a specification that was deleted
+GONE = _mark({})  # a page that was deleted
 
 
-def _own(task):
-    """The specifications this task answers for, and what a person agreed in it of each one."""
+def mark_of(ref, text):
+    """The mark of what a page says: what a person accepts is that, and no later text."""
+    return _mark(read(text, ref.split(":", 2)[2]))
+
+
+def _own(ws, task):
+    """The pages this task answers for, and what a person agreed in it of each one."""
     agreed = {ref: mark for ref, mark in (task.get("specified") or {}).items() if not mark.startswith(APART)}
-    return {ref for ref in {*task["files"], *agreed} if SPEC.fullmatch(ref)}, agreed
+    return {ref for ref in {*task["files"], *agreed} if is_page(ws, ref)}, agreed
 
 
 def _ledger(db, task):
@@ -271,23 +300,23 @@ def settled(db, ws, ref, now, tasks, start=None):
     _, repo, path = ref.split(":", 2)
     notes = [note for task in tasks for kept in ("_left", "_specs") if (note := (task.get(kept) or {}).get(ref))]
     last = max(notes, key=lambda note: note["at"], default=None)
-    root, head = ws.repository(repo), tracking.commit_of(tracking.revisions(db), repo)
+    root, head, home = ws.repository(repo), tracking.commit_of(tracking.revisions(db), repo), path.rpartition("/")[0]
 
     def at(commit):
-        return read(texts(root, commit, FOLDER).get(path)) if commit else {}
+        return its(texts(root, commit, home).get(path)) if commit else {}
 
-    def read(text):
-        return {} if text is None else living(text, path)
+    def its(text):
+        return {} if text is None else read(text, path)
 
     def commits(*span):
         """Whether each commit that changed it is of others, the things that it changed and what it left. The latest first."""
-        done = history(root, FOLDER, head, *span)
-        held = blobs(root, frozenset(blob for its in done.values() for *_, before, after in its for blob in (*before, after)))
+        done = history(root, home, head, *span)
+        held = blobs(root, frozenset(blob for changed in done.values() for *_, before, after in changed for blob in (*before, after)))
         for _, others, before, after in done.get(path, ()):
-            new, olds = read(held.get(after)), [_things(read(held.get(blob))) for blob in before]
-            its = _things(new)
-            yield others and _mark(new) not in seen, {k: its.get(k) for k in {*its, *(k for old in olds for k in old)}
-                           if all(_said(old.get(k)) != _said(its.get(k)) for old in olds)}, new
+            new, olds = its(held.get(after)), [_things(its(held.get(blob))) for blob in before]
+            now_ = _things(new)
+            yield others and _mark(new) not in seen, {k: now_.get(k) for k in {*now_, *(k for old in olds for k in old)}
+                           if all(_said(old.get(k)) != _said(now_.get(k)) for old in olds)}, new
 
     if not last and head and repo in ((start or {}).get("revisions") or {}):  # it may be written and committed in one command
         first = tracking.commit_of(start["revisions"], repo)
@@ -340,7 +369,7 @@ def unaccepted(ws, task, ref):
     """Whether what waits of a specification says something that nobody accepted in this work: as it is, whole. Who published each part of it,
     or an earlier yes to another text, answers for nothing of it."""
     place, now = _under(ws, ref), shape(ws, ref)
-    return bool(place is not None and _own(task)[1].get(ref) != _wants(place, now) and _silent(place, now))
+    return bool(place is not None and _own(ws, task)[1].get(ref) != _wants(place, now) and _silent(place, now))
 
 
 def _wrong(spec):
@@ -386,7 +415,7 @@ def _open(old, new, agreed):
 def half(db, ws, task, refs, start=None):
     """Of these specifications, those half done: what there was and what there is now, whether a person agreed it or said that
     work here is something else, and the open task to go on in, if there is one."""
-    found, tasks, mine = {}, _ledger(db, task) if refs else [], _own(task)[1]
+    found, tasks, mine = {}, _ledger(db, task) if refs else [], _own(ws, task)[1]
     for ref in sorted(refs):
         _, repo, name = ref.split(":", 2)
         now = shape(ws, ref)
@@ -418,10 +447,12 @@ def half(db, ws, task, refs, start=None):
 
 def _to_look_at(db, ws, task):
     """The specifications that may be half done: those that a work noted, those with something that waits and those of which Git has another
-    text, or none. Nothing is missing of any other, and nobody has to read it to know."""
+    text, or none. Nothing is missing of any other, and nobody has to read it to know. What is proposed to be decided is not among them: it
+    is no work that somebody left, and whoever finds it is told that it waits."""
     there, tasks, actual = {*every(db)}, _ledger(db, task), tracking.revisions(db)
     left, half_ = ({ref for other in tasks for ref in other.get(kept) or () if ref.split(":")[1] in ws.repos} for kept in ("_left", "_specs"))
-    found = {*half_, *waiting(ws)}
+    left, half_ = ({ref for ref in its if SPEC.fullmatch(ref)} for its in (left, half_))
+    found = {*half_, *(ref for ref in waiting(ws) if not is_decision(ref))}
     for repo in ws.repos:
         try:
             head, root = tracking.commit_of(actual, repo), ws.repository(repo)
@@ -436,7 +467,7 @@ def changes(db, ws, task, start):
     """{specification: (settled, now)} of those this task answers for that are not finished."""
     if "specs" not in start:  # the work started before AtipSpec kept them: there is nothing to compare with
         return {}
-    return {ref: (its["old"], its["new"]) for ref, its in half(db, ws, task, _own(task)[0], start).items()}
+    return {ref: (its["old"], its["new"]) for ref, its in half(db, ws, task, _own(ws, task)[0], start).items()}
 
 
 def take(db, ws, task, start, current, refs):
@@ -453,15 +484,15 @@ def take(db, ws, task, start, current, refs):
             before.setdefault(ref, {"sha": _mark(old) if old else None, "revision": base["revision"]})
         others = [other for other in tasks[1:] if other["status"] != "completed" and (
             note := (other.get("_specs") or {}).get(ref)) and _mark(note["spec"]) == _mark(base["spec"])]
-        agreed = sorted((o for o in others if ref in _own(o)[1]), key=lambda o: o["specified"][ref] != _mark(now))
-        if agreed and (ref not in _own(task)[1] or agreed[0]["specified"][ref] == _mark(now)):
+        agreed = sorted((o for o in others if ref in _own(ws, o)[1]), key=lambda o: o["specified"][ref] != _mark(now))
+        if agreed and (ref not in _own(ws, task)[1] or agreed[0]["specified"][ref] == _mark(now)):
             for held in ("specified", "_saved"):  # that yes was used there: see follow()
                 task[held] = {**(task.get(held) or {}), ref: agreed[0]["specified"][ref]}
             task.setdefault("_agreed", {})[ref] = (agreed[0].get("_agreed") or {}).get(ref) or {}
         for other in others:
             task["failed_first"] = {**(other.get("failed_first") or {}), **(task.get("failed_first") or {})}
             theirs = started(ws, other, db) if other.get("execution") else {"before": current}
-            left = {path for path in tracking.difference(theirs["before"], current) if path in other["files"] and not SPEC.fullmatch(path)}
+            left = {path for path in tracking.difference(theirs["before"], current) if path in other["files"] and not is_page(ws, path)}
             for path in sorted(left - before.keys()):
                 if path in task["files"] or not tracking.LocalReservations(db).claim(task["id"], {path: current.get(path)}):
                     before[path] = (other.get("_before") or {}).get(path) or {
@@ -478,15 +509,15 @@ def take(db, ws, task, start, current, refs):
 def asks_more(ref, before, after):
     """Whether the second of these contents of a specification asks for something else, and not only says it or links it in another
     way. What a person accepts while an action runs is what it is compared with: see drafts.accept."""
-    was, now = ({} if text is None else living(text.decode("utf-8", "replace"), ref.split(":", 2)[2]) for text in (before, after))
+    was, now = ({} if text is None else read(text.decode("utf-8", "replace"), ref.split(":", 2)[2]) for text in (before, after))
     return _silent(was, now)
 
 
 def save(ws, task, *, ending=False, said=False):
     """What a person accepted is what the specification says from now on: its draft takes its place. At the ``ending`` of the
     work, also one that asks for nothing that they have not accepted. Returns the files."""
-    agreed, open_, saved = _own(task)[1], pending(task), []
-    for ref in sorted(_own(task)[0]):
+    agreed, open_, saved = _own(ws, task)[1], pending(task), []
+    for ref in sorted(_own(ws, task)[0]):
         now, held = shape(ws, ref), _under(ws, ref)
         over = ref not in open_ and (agreed.get(ref) or drafts.resolved(ws, ref)) and not unaccepted(ws, task, ref)
         # A draft that says again what is in force needs no yes to take the place of what resolves a conflict: they said no to that one.
@@ -515,7 +546,7 @@ def plain_no(db, ws, task):
     None when it is not the plainest case: one specification, accepted once, whose text is the one that they accepted, that only
     this task holds and Git does not have, and nothing else changed since the work began, by whoever and wherever."""
     was = task.get("_was") or {}
-    own = {ref for ref in _own(task)[0] if shape(ws, ref) or ((task.get("_specs") or {}).get(ref) or {}).get("spec")}  # a draft that got another name is none
+    own = {ref for ref in _own(ws, task)[0] if shape(ws, ref) or ((task.get("_specs") or {}).get(ref) or {}).get("spec")}  # a draft that got another name is none
     if len(was) != 1 or own != set(was) or pending(task) or task.get("_calls") or get(db, "loose_calls", []) or not task.get("execution"):
         return None
     ref, (kept, accepted) = next(iter(was.items()))
@@ -566,9 +597,21 @@ def pending(task):
     return [ref for ref, mark in asked.items() if agreed.get(ref) != mark]
 
 
+def holding(task):
+    """Of what waits for a person, what the rest of the work waits for: a specification, or the change of what was decided. Something that is
+    decided for the first time goes against nothing, and it is asked when there is something else to ask or at the end."""
+    return [ref for ref in pending(task) if ref not in (task.get("_free") or ())]
+
+
 def waits(task):
     """Whether the page of this work waits for a person to agree it, there being code already or not."""
-    return bool(pending(task)) and not task.get("beside")
+    return bool(pending(task)) and not task.get("beside") and (bool(holding(task)) or not task.get("changed") or only_pages(task))
+
+
+def asks_for(task):
+    """What a person is asked about the pages of this work that wait, as chat.kind says it: only what was decided, or a specification too."""
+    left = pending(task)
+    return "decision" if left and all(map(is_decision, left)) else "spec"
 
 
 def unfinished(ws, task):
@@ -581,7 +624,7 @@ def _replaced(ws, ref):
     if not drafts.waits(ws, ref):
         return []
     said = drafts.agreed(ws, ref)
-    return [{} if said is None else living(said.decode("utf-8", "replace"), ref.split(":", 2)[2])]
+    return [{} if said is None else read(said.decode("utf-8", "replace"), ref.split(":", 2)[2])]
 
 
 def _lost(old, new):
@@ -794,16 +837,16 @@ def beside(db, ws, task, files):
     """The specifications half done that this work may be part of, when nobody has said it: those that name its files and,
     if it has none of its own, those that its session left. See half()."""
     refs = _naming(db, {*task["files"], *files})
-    if not _own(task)[0]:
+    if not _own(ws, task)[0]:
         refs |= {ref for (body,) in db.execute("SELECT body FROM tasks WHERE provider=? AND session=? AND status NOT IN ('completed','cancelled')",
-                                               (task["provider"], task["session"])) for ref in json.loads(body).get("_specs") or ()}
+                                               (task["provider"], task["session"])) for ref in json.loads(body).get("_specs") or () if SPEC.fullmatch(ref)}
     placed, mine = task.get("_apart") or {}, {*task["files"], *files}
 
     def apart(ref, its):  # nobody had to be asked, while this work touches nothing of the other
         other = tracking.load_task(db, its["task"], optional=True) if its["task"] else None
         return placed.get(ref) == its["mark"] and not mine & {*named_in(db, ref), *(other or {"files": ()})["files"]}
 
-    return {ref: its for ref, its in half(db, ws, task, refs - _own(task)[0]).items() if not its["apart"] and not apart(ref, its)}
+    return {ref: its for ref, its in half(db, ws, task, refs - _own(ws, task)[0]).items() if not its["apart"] and not apart(ref, its)}
 
 
 def _added(old, new):
@@ -817,12 +860,13 @@ def _committed(db, ws, task, ref):
     """Whether Git has another text of this specification than when this work took it."""
     _, repo, path = ref.split(":", 2)
     root, head, then = ws.repository(repo), tracking.commit_of(tracking.revisions(db), repo), ((task.get("_specs") or {}).get(ref) or {}).get("revision")
-    return bool(head and then and head != then) and texts(root, head, FOLDER).get(path) != texts(root, then, FOLDER).get(path)
+    home = path.rpartition("/")[0]
+    return bool(head and then and head != then) and texts(root, head, home).get(path) != texts(root, then, home).get(path)
 
 
 def follow(db, ws, task, start, current):
     """Keep in the task what its specifications, its reviews and the last test reports say now."""
-    if "specs" in start and (new := _own(task)[0] - (task.get("_specs") or {}).keys()):
+    if "specs" in start and (new := _own(ws, task)[0] - (task.get("_specs") or {}).keys()):
         take(db, ws, task, start, current, new)
     for ref, mark in (task.get("_saved") or {}).items():  # a draft that says it again, when it is not there any more, is another proposal
         if ref in (task.get("specified") or {}) and mark == _mark(shape(ws, ref)) and _silent(_under(ws, ref), shape(ws, ref)):
@@ -832,18 +876,21 @@ def follow(db, ws, task, start, current):
     found = changes(db, ws, task, start)
     # One that says again what it said when this work took it is no change of it: its file is compared as any other.
     # Not when a commit has the other text since then: there is something left to commit.
-    back = [ref for ref in _own(task)[0] - found.keys() if ref in current and start["before"].get(ref) == _mark(shape(ws, ref)) and not _committed(db, ws, task, ref)]
+    back = [ref for ref in _own(ws, task)[0] - found.keys() if ref in current and start["before"].get(ref) == _mark(shape(ws, ref)) and not _committed(db, ws, task, ref)]
     if back:
         task["_before"] = {ref: was for ref, was in (task.get("_before") or {}).items() if ref not in back}
         start["before"] = started(ws, task, db)["before"]
     task["specs"] = {ref: _wants(_under(ws, ref), new) for ref, (_, new) in found.items()}
-    for ref in found.keys() & _own(task)[1].keys():  # what their yes saved is accepted as it is, whatever part of it others publish later
+    for ref in found.keys() & _own(ws, task)[1].keys():  # what their yes saved is accepted as it is, whatever part of it others publish later
         if (task.get("_saved") or {}).get(ref) == _mark(shape(ws, ref)):
             task["specified"][ref] = task["specs"][ref]
+    task["_free"] = sorted(ref for ref, (old, _) in found.items() if is_decision(ref) and not decisions.in_force(next(iter(_replaced(ws, ref)), old)))
     task["_adds"] = next((name for _, (old, new) in sorted(found.items()) if new and old for name in [_added(old, new)] if name), None)
     # The page that this task writes says what the work is better than the first line of the request.
-    task["_heading"] = next((name for ref, (old, new) in sorted(found.items()) if new and not old and (
-        name := naming.heading(_text(ws, ref) or ""))), None)
+    # What it decides names it only when it does nothing else.
+    alone = {*tracking.difference(start["before"], current)} & {*task["files"]} <= found.keys()
+    task["_heading"] = next((name for ref, (old, new) in sorted(found.items(), key=lambda its: (is_decision(its[0]), its[0])) if new and not old and (
+        alone or not is_decision(ref)) and (name := naming.heading(_text(ws, ref) or ""))), None)
     task["written"] = {ref: _mark(shape(ws, ref)) for ref in found}  # the same with what others changed: what is in the file
     for ref in found.keys() - set(pending(task)):
         # What was agreed. A criterion agreed with another text starts again: what failed before says nothing of it.
@@ -851,7 +898,7 @@ def follow(db, ws, task, start, current):
         same = {ac for ac, c in new.get("criteria", {}).items() if ac in earlier and all(earlier[ac][k] == c[k] for k in ("text", "method"))}
         task["_agreed"][ref] = {**new, "criteria": {ac: {**c, "since": earlier[ac]["since"] if ac in same else time.time_ns()
                                                          if ac in earlier else 0} for ac, c in new.get("criteria", {}).items()}}
-    content = reviewed(task, start, current)
+    content = reviewed(ws, task, start, current)
     for review in (task.get("reviews") or {}).values():
         review["stale"] = review["content"] != content
     if task.get("_seen"):
@@ -882,7 +929,7 @@ def _there(found, current):
     def apart(name):
         return name not in product and PROGRAM.search(name) and (name in tests or name.startswith(folders))
 
-    return {ref: sha for ref, sha in current.items() if not (SPEC.fullmatch(ref) or apart(ref.split(":", 2)[2]))}
+    return {ref: sha for ref, sha in current.items() if not (SPEC.fullmatch(ref) or ref in found or apart(ref.split(":", 2)[2]))}
 
 
 def _looked(spec, ac, there):
@@ -958,7 +1005,7 @@ def proof(ws, task, current, paths, reports=()):
     """The files that show what the assistant saw, as they are: of this work, with something in them and later than its last
     change. That they are there and when they were made is all that is known of them, and not that they show it."""
     found = []
-    changed = [path for ref in task["files"] if ref in current and not SPEC.fullmatch(ref) for path in [
+    changed = [path for ref in task["files"] if ref in current and not is_page(ws, ref) for path in [
         local(ws.repository(ref.split(":")[1]), ref.split(":", 2)[2])] if path.is_file()]
     last = max([*(path.stat().st_mtime for path in changed), task.get("_changed_at") or 0])  # also what was deleted
     for name in dict.fromkeys(paths):
@@ -1030,7 +1077,7 @@ def about(ws, own, how, its):
             mine = {ref for ref in own if takes and ac in shape(ws, ref).get("criteria", {})}
             if len(having := {*takes, *mine}) > 1:
                 words = [ref for ref in sorted(having) if named(sentence, (ref.rpartition("/")[2].removesuffix(".md"), shape(ws, ref).get("capability")))]
-                names = [_named(ws, ref, "") for ref in takes]
+                names = [_named(ws, ref, False) for ref in takes]
                 places = near * (len(clauses) > 1), said(sentence, having), words * (len(words) == 1), above, said(how, having)
                 if len(takes) == 1:  # only one can take it: it is of another when that one is named right there, and not by a word that may be common
                     places = here, [ref for ref in words if re.search(rf"{ac}\W+(?:(?:of|in|the|de|del|da|do|en|em|la|el|a|o)\W+)*{re.escape(shape(ws, ref).get('capability') or '-')}\b", sentence, re.I)]
@@ -1051,7 +1098,7 @@ def say_checked(db, ws, task, found, current, how, evidence=()):
     it says, for the person who decides: it settles nothing by itself, and holds while what it looked at is the same."""
     said, how = how, title(clean_text(how, 10**4).strip(), 600)
     require(len(how) >= 10, "Say how you checked it, in a few words: what you opened, and what you saw")
-    for ref, its in about(ws, task["specs"], said, by_hand(task, found, current)).items():
+    for ref, its in about(ws, [ref for ref in task["specs"] if not is_decision(ref)], said, by_hand(task, found, current)).items():
         for ac, one in its.items():
             task.setdefault("_looked", {}).setdefault(ref, {})[ac] = {"mark": one["mark"], "how": how, "evidence": list(evidence)}
 
@@ -1164,21 +1211,21 @@ def manual(db, ws, task):
     """What a person can say that they checked themselves in this task, for the question: its marks and its lines."""
     start, current = started(ws, task, db), tracking.footprint(db)
     found = follow(db, ws, task, start, current)
-    require(not pending(task), "The specification is agreed first: atipspec approve " + task["id"][:12])
+    require(not holding(task), "The specification is agreed first: atipspec approve " + task["id"][:12])
     open_ = by_hand(task, found, current)
     require(open_, "This task has no `[manual]` criterion left for a person to check")
     return ({ref: {ac: one["mark"] for ac, one in its.items()} for ref, its in open_.items()},
             [f"  {ac}: {clean_text(one['text'], LONGEST_LINE)}" for its in open_.values() for ac, one in its.items()])
 
 
-def reviewed(task, start, current):
-    """The content a review of this task is about."""
-    return {p: current.get(p) for p in tracking.difference(start["before"], current) if p in task["files"]}
+def reviewed(ws, task, start, current):
+    """The content a review of this task is about: what it does, and not what it proposes to decide, which is told to whoever reviews it."""
+    return {p: current.get(p) for p in tracking.difference(start["before"], current) if p in task["files"] and (SPEC.fullmatch(p) or not is_page(ws, p))}
 
 
-def _untouched(start, current):
-    """Whether the code is as this work found it: nothing changed since but specifications and tests."""
-    return not any(not SPEC.fullmatch(p) and not TEST_PATH.search(p.split(":", 2)[2]) for p in tracking.difference(start["before"], current))
+def _untouched(ws, start, current):
+    """Whether the code is as this work found it: nothing changed since but pages and tests."""
+    return not any(not is_page(ws, p) and not TEST_PATH.search(p.split(":", 2)[2]) for p in tracking.difference(start["before"], current))
 
 
 def _links(criterion):
@@ -1235,7 +1282,7 @@ def observe(ws, task, current, start=None):
         if ran is None or ran >= (since - 1) * 1e9:
             failed = {c["id"]: {**c, "at": written, "tests": _unloaded(ws, current, c)} for c in cases if c["status"] == "failed"}
             task["failed_first"] = dict([*(task.get("failed_first") or {}).items(), *failed.items()][-1000:])
-            if failed and start is not None and _untouched(start, current):
+            if failed and start is not None and _untouched(ws, start, current):
                 named = [test for its in (task.get("_agreed") or {}).values() for c in its.get("criteria", {}).values() for test in _links(c)]
                 passed = {c["id"]: {**c, "at": written} for c in cases if c["status"] == "passed" and any(covers(test, c) for test in named)}
                 task["passed_before"] = dict([*(task.get("passed_before") or {}).items(), *passed.items()][-200:])
@@ -1305,10 +1352,11 @@ def _instead(ws, ref, other):
     return f". If it is that one, move this draft to {drafts.FOLDER}/{theirs.rpartition('/')[2]}"
 
 
-def question(db, ws, task, found, files=()):
+def question(db, ws, task, found, files=(), *, rest=False):
     """What a person agrees before the code: that these files are no part of a feature left half done or, if that is
-    known, the difference in what the specification asks for, where it fits and who else uses the contracts it names.
-    {} when there is nothing to ask, {"missing": why} when it is not ready to be shown."""
+    known, the difference in what the specification asks for, where it fits and who else uses the contracts it names; and what is
+    proposed to be decided, all in one question. {} when there is nothing to ask, {"missing": why} when it is not ready to be shown.
+    ``rest``: only if the rest of the work waits for it. Then, all that waits is asked at once."""
     left = beside(db, ws, task, files)
     task["beside"] = {ref: [APART + its["mark"], its["task"]] for ref, its in left.items()}
     if left:
@@ -1319,8 +1367,13 @@ def question(db, ws, task, found, files=()):
             *dict.fromkeys(f"No: it is part of that{'' if its['agreed'] else ', which is agreed first'}. " + (
                 f"Go on there: atipspec resume {its['task'][:12]}" if its["task"] else f"Edit {names[ref]} and go on here")
                 for ref, its in left.items())]}
-    asked = {ref: found[ref] for ref in pending(task) if ref in found}
-    agreed = {ref: (task.get("_agreed") or {}).get(ref) for ref in asked}
+    if rest and not holding(task):
+        return {}
+    # What the product does goes first, and then what is decided with it.
+    asked = {ref: found[ref] for ref in sorted(pending(task), key=is_decision) if ref in found}
+    decided = {ref: ((_replaced(ws, ref) or [asked[ref][0]])[0], shape(ws, ref)) for ref in asked if is_decision(ref)}  # each one is accepted whole
+    asked = {ref: decided.get(ref) or its for ref, its in asked.items()}
+    agreed = {ref: (task.get("_agreed") or {}).get(ref) if ref not in decided else None for ref in asked}
     for ref, (old, new) in asked.items():
         for place in _replaced(ws, ref) if agreed[ref] else ():  # the page that they accepted, but for what others published since then
             its, changed = _things(agreed[ref]), _differ(place, new) | _differ(old, new)
@@ -1330,6 +1383,8 @@ def question(db, ws, task, found, files=()):
         name, seen = _named(ws, ref), agreed[ref]
         lacks = [label for key, label in PAGE.items() if not new.get("page", {}).get(key)]
         lacks = [] if old or not new or new["retired"] else lacks + ([] if new["criteria"] else ["criteria (`- AC-001: ...`)"])
+        if ref in decided:
+            lacks = [] if not new or new["retired"] or new["title"] else ["a title that says what is decided (`# ...`)"]
         if not old and new.get("capability"):
             said = Texts(ws)
             lacks += [f"a capability of its own: {new['capability']} is already in {_named(ws, other)}{_instead(ws, ref, other)}"
@@ -1342,7 +1397,7 @@ def question(db, ws, task, found, files=()):
             rows.insert(0, f"  ~ its name: {called} → {new['capability'] or 'none'}")
         what = "deleted" if not new else "retired" if new["retired"] else "changed since it was agreed" if seen else "changed" if old else "new"
         # What it asks for goes first: a client may show only some lines. How many there are is said before them.
-        shown = [f"Specification: {name} ({what}{_many(seen or old, new) if new and not new['retired'] else ''})", *rows]
+        shown = [f"{'Decision' if ref in decided else 'Specification'}: {name} ({what}{_many(seen or old, new) if new and not new['retired'] else ''})", *rows]
         for key, label in PAGE.items():
             if key != "out_of_scope" and new.get("page", {}).get(key) and (not old and not seen or key == "fits"):
                 shown.append(f"{label.capitalize()}: {_cut(new['page'][key], 400, name)}")
@@ -1354,7 +1409,7 @@ def question(db, ws, task, found, files=()):
             missing.append(f"{drafts.held(ws.repository(repo)).get(path, name)} lacks: {', '.join(lacks)}")
         lines += shown
     if missing:
-        return {"missing": "The specification is not ready for a person to agree. " + "; ".join(missing)
+        return {"missing": f"{'What is decided' if len(decided) == len(asked) else 'The specification'} is not ready for a person to agree. " + "; ".join(missing)
                 + ". Complete it, then go on."}
     if not asked:
         return asked
@@ -1362,12 +1417,13 @@ def question(db, ws, task, found, files=()):
     by_hand = {ref: its for ref, (old, new) in asked.items() if (its := {
         ac: digest(canonical(said)) for ac, said in _terms(new).items() if new["criteria"][ac]["method"] == "manual" and _terms(old).get(ac) != said})}
     # What is new for them, and what takes the place of the specification as it is there now, whoever changed it meanwhile.
-    pages = [(ref, was, new) for ref, (old, new) in asked.items() for was in [agreed[ref] or old, *_replaced(ws, ref)]]
+    pages = [(ref, was, new) for ref, (old, new) in asked.items() if ref not in decided for was in [agreed[ref] or old, *_replaced(ws, ref)]]
     looks, must = proposed(db) if by_hand else None, list(dict.fromkeys(
-        text for ref, was, new in pages for text in _must(_named(ws, ref), was, new, task.get("chat"))))
+        [*(text for ref, was, new in pages for text in _must(_named(ws, ref), was, new, task.get("chat"))),
+         *(text for was, new in decided.values() for text in decisions.told(was, new, task.get("chat")))]))
     # The draft against the specification that it takes the place of or, where there is no draft, against what there was.
     kept = {ref: [_named(ws, ref), its] for ref, (old, new) in asked.items()
-            if (its := _left_out((_replaced(ws, ref) or [agreed[ref] or old])[0], new))}
+            if ref not in decided and (its := _left_out((_replaced(ws, ref) or [agreed[ref] or old])[0], new))}
     from .policy import guarded, left
 
     # What a rule wants authorized before it is written is said here, where a person decides by writing: it is one answer, and two decisions.
@@ -1384,7 +1440,7 @@ def question(db, ws, task, found, files=()):
         said = chat.looks(looks, task.get("chat") or task.get("speaks"))
         lines.insert(1, f"{', '.join(ac for its in by_hand.values() for ac in its)}: {said}")
         must.append(said)
-    return {"spec": {ref: task["specs"][ref] for ref in asked}, "reason": AGREE, "specification": lines, "must": must,
+    return {"spec": {ref: task["specs"][ref] for ref in asked}, "reason": DECIDE if len(decided) == len(asked) else AGREE, "specification": lines, "must": must,
             **({"outside": outside} if (outside := sorted(_outside([(was, new) for _, was, new in pages]) & {*must})) else {}),
             **({"left_out": kept} if kept else {}),
             **({"authorizes": guard, "verified": True} if guard and here else {}),
@@ -1425,12 +1481,15 @@ def checks(db, ws, task, start, found, risk, changed, reports, new_tests):
     """The checks that ``finish`` adds, as (name, status, detail, required, items, ...), the last one a dict with what else is known
     of that check, if there is something. A task without specification
     gets none that it did not ask for, but the security review of a change that a person decides on."""
-    key = task["id"][:12]
-    if pending(task):
-        yield "specification", "BLOCKED", risk.get("missing") or (
-            f"A person has to say: {risk['reason']}" if risk.get("beside") else "A person has to agree what it asks for") + f": {tracking.ask_with(task)}", True, None
-        if only(changed):
+    key, decided, found = task["id"][:12], {ref: its for ref, its in found.items() if is_decision(ref)}, {ref: its for ref, its in found.items() if not is_decision(ref)}
+    if pending(task) and (task.get("beside") or holding(task) or only(ws, changed)):
+        yield "decision" if asks_for(task) == "decision" and not task.get("beside") else "specification", "BLOCKED", risk.get("missing") or (
+            f"A person has to say: {risk['reason']}" if risk.get("beside") else "A person has to agree what it asks for" if asks_for(task) == "spec" else
+            "A person has to say whether it is decided") + f": {tracking.ask_with(task)}", True, None
+        if only(ws, changed):
             return  # there is no code yet: the rest is asked of it
+    elif left := [ref for ref in pending(task) if ref in decided]:
+        yield "decision", "UNKNOWN", f"{', '.join(_named(ws, ref) for ref in left)}: proposed, and nobody accepted it yet", False, None
     from .criteria import Files, of_a_work
 
     files = Files(ws, db)
@@ -1512,10 +1571,10 @@ def checks(db, ws, task, start, found, risk, changed, reports, new_tests):
     if lost or moved:
         yield "specifications", "UNKNOWN", "; ".join([*lost, *moved]) + (
             ": update it or retire it (status: retired)" if lost else ": check it"), False, None
-    for ref, its in half(db, ws, task, _to_look_at(db, ws, task) - _own(task)[0]).items():
+    for ref, its in half(db, ws, task, _to_look_at(db, ws, task) - _own(ws, task)[0]).items():
         unsaid = "" if its["agreed"] else " and nobody agreed it"
         here = f": atipspec resume {its['task'][:12]}" if its["task"] else ", edit it and go on"
-        yield "specifications", "UNKNOWN", f"{_named(ws, ref, '')} " + (
+        yield "specifications", "UNKNOWN", f"{_named(ws, ref, False)} " + (
             f"is half done{unsaid}. If this is part of it{here}. If nobody wants it: " + (
                 f"delete its draft, {held[ref.split(':', 2)[2]]}" if ref.split(":", 2)[2] in (held := drafts.held(ws.repository(ref.split(":")[1])))
                 else "delete it or retire it (status: retired)")
@@ -1541,7 +1600,7 @@ def _drift(db, ws, start, found, changed):
     one while the specification stayed the same. In doubt, nothing: a false warning costs a good specification."""
     lost, moved, texts_ = [], [], Texts(ws)
     for ref in sorted(_naming(db, changed) | set(found)):
-        name = _named(ws, ref, "")
+        name = _named(ws, ref, False)
         gone = [said for said, link in _gone(texts_, ref) if ref in {*found, *changed} or link.partition("#")[0] in changed]
         old, now = _held_then(start, ref), _held(db, ref)
         other = sorted({p.partition("#")[0].split(":", 2)[2] for p in old if p in now and old[p] != now[p][:MARK]})
@@ -1588,7 +1647,7 @@ def alone(task):
 
 def reviews(task):
     """The reviews this task needs before it is done."""
-    return ["code", *(["security"] if task.get("sensitive") else [])] if task.get("specs") else []
+    return ["code", *(["security"] if task.get("sensitive") else [])] if any(not is_decision(ref) for ref in task.get("specs") or ()) else []
 
 
 STAGES = ("specification", "implementation", "review", "validation", "done")
@@ -1599,7 +1658,7 @@ def stage(task):
     status, approval = task.get("status"), task.get("approval") or {}
     if status in ("cancelled", "completed", "verified"):
         return None if status == "cancelled" else "done"
-    if pending(task) and (only(task.get("changed")) or not task.get("changed")):
+    if pending(task) and (only_pages(task) or not task.get("changed")):
         return "specification"
     if unstarted(task):
         return "implementation"
@@ -1611,9 +1670,14 @@ def stage(task):
     return "validation" if all(live.get(kind) == "passed" for kind in reviews(task)) else "review"
 
 
+def features(task):
+    """The specifications of a work, also those that are not there now: they may come back. What it proposed to decide and took out does not."""
+    return [ref for ref in task.get("_specs") or () if not is_decision(ref)]
+
+
 def unstarted(task):
     """Whether they accepted something that this work asks for, and nothing of it is written yet."""
-    return only(task.get("changed")) and not task.get("reviews") and not pending(task) and any(its["own"] for its in traced(task))
+    return only_pages(task) and not task.get("reviews") and not pending(task) and any(its["own"] for its in traced(task))
 
 
 def traced(task):
@@ -1631,9 +1695,11 @@ def traced(task):
 def told(task):
     """One line for whoever goes on with this task."""
     waiting = pending(task)
-    specs = [f"{ref.split(':', 2)[2]} ({'not agreed yet' if ref in waiting else 'agreed'})" for ref in task.get("specs") or {}]
+    specs, decided = ([f"{ref.split(':', 2)[2]} ({no if ref in waiting else yes})" for ref in task.get("specs") or {} if is_decision(ref) == which]
+                      for which, no, yes in ((False, "not agreed yet", "agreed"), (True, "proposed, and nobody accepted it yet", "accepted")))
     done = [f"{kind} {'out of date' if r.get('stale') else r['result']}" for kind, r in (task.get("reviews") or {}).items()]
     return (f"Stage: {stage(task)}." + f" Specification: {', '.join(specs)}. Tests seen failing first: {len(task.get('failed_first') or {})}." * bool(specs)
+            + f" Decisions: {', '.join(decided)}." * bool(decided)
             + f" Reviews: {', '.join(done) or 'none'}." * bool(specs or done))
 
 
@@ -1659,7 +1725,7 @@ def review(db, ws, key, *, passed=False, findings=(), minor=(), note=None, secur
         _claim_calls(db, ws, task, inside=True)
         start, current = started(ws, task, db), tracking.footprint(db)
         found = follow(db, ws, task, start, current)
-        content = reviewed(task, start, current)
+        content = reviewed(ws, task, start, current)
         require(content, "This task has changed nothing yet: there is nothing to review")
         kind, short = "security" if security else "code", task["id"][:12]
         command = f"atipspec review --task {short}" + " --security" * security
@@ -1714,7 +1780,7 @@ def _packet(db, ws, task, start, found, content, security):
     parts = [ASK.format(title="Security review" if security else "Review", key=task["id"][:12], what=SECURITY if security else CODE)]
     pages = [ref for ref in content if SPEC.fullmatch(ref)]
     parts += [f"## {ref.split(':', 2)[2]}\n\n{(_text(ws, ref) or 'Deleted.').strip()}" for ref in pages]
-    if found:
+    if found := {ref: its for ref, its in found.items() if not is_decision(ref)}:
         parts.append("## Criteria of this change\n\n" + "\n".join(
             f"- {ref.split(':', 2)[2]}: " + ", ".join(sorted(k for k in {**_terms(old), **_terms(new)} if _terms(old).get(k) != _terms(new).get(k)))
             for ref, (old, new) in found.items()))

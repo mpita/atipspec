@@ -19,12 +19,14 @@ import unicodedata
 from contextlib import suppress
 
 LANGUAGES = ("en", "es", "pt")
+DECISIONS = ".atipspec/decisions/"  # where what was decided is: see drafts
 # The question of each decision, word for word: a yes answers this one, and no other that was in the same message.
 QUESTIONS = {
     "spec": {"en": "Do we go with this specification?", "es": "¿Damos por buena esta especificación?", "pt": "Aprovamos esta especificação?"},
     "spec without": {"en": "Do we go with this specification, and without tests that fail first?",
                      "es": "¿Damos por buena esta especificación, y seguimos sin pruebas que fallen primero?",
                      "pt": "Aprovamos esta especificação, e continuamos sem testes que falhem primeiro?"},
+    "decision": {"en": "Do we leave this decided?", "es": "¿Lo dejamos decidido así?", "pt": "Deixamos isto decidido assim?"},
     "risk": {"en": "Do you authorize this change?", "es": "¿Autorizas este cambio?", "pt": "Você autoriza esta mudança?"},
     "without": {"en": "Do we go on without tests that fail first?", "es": "¿Seguimos sin pruebas que fallen primero?",
                 "pt": "Continuamos sem testes que falhem primeiro?"},
@@ -36,6 +38,7 @@ QUESTIONS = {
                "pt": "Isto é à parte do que não está terminado?"},
     "action": {"en": "Do you allow this action?", "es": "¿Permites esta acción?", "pt": "Você permite esta ação?"},
 }
+PAGES = ("spec", "spec without", "decision")  # those that are about a page: what the product does, and what was decided
 # What a person allows by writing in the chat, where the client asks nobody itself and their terminal was the only other place:
 # to push their work to a remote and a branch that the line names, and to delete files that are each named. Not a push that
 # deletes or rewrites what is there, nor a merge, nor a line that deletes what it does not name, nor any other action: those are
@@ -183,6 +186,8 @@ def kind(question):
     if question.get("spec"):
         if any(mark.startswith("apart ") for mark in question["spec"].values()):
             return "beside"
+        if all(ref.split(":", 2)[2].startswith(DECISIONS) for ref in question["spec"]):  # with a specification, it is a part of what they accept with it
+            return "decision"
         return "spec without" if question.get("no_tdd") else "spec"
     return "without" if question.get("no_tdd") else None
 
@@ -197,6 +202,18 @@ def gone(text, lang, how="gone"):
     """A line that the specification had and no longer has: without saying so, it reads as something that is proposed. ``how``: "out" when it
     said that this was no part of it, "title" of a requirement that has another one now, and "name" of the specification itself."""
     return GONE[how][lang if lang in LANGUAGES else "en"].format(text)
+
+
+DECIDES = {"new": {"en": "Decision: {}", "es": "Decisión: {}", "pt": "Decisão: {}"},
+           "was": {"en": "Until now it was decided: {}", "es": "Hasta ahora estaba decidido: {}", "pt": "Até agora estava decidido: {}"},
+           "out": {"en": "No longer decided: {}", "es": "Deja de estar decidido: {}", "pt": "Deixa de estar decidido: {}"},
+           "gone": {"en": "It no longer says: {}", "es": "Deja de decir: {}", "pt": "Deixa de dizer: {}"}}
+
+
+def decides(how, text, lang):
+    """A line of a decision, said as what it is. ``how``: "new" what is decided, "was" what was until now, "out" what is decided no longer, and
+    "gone" something that it said."""
+    return DECIDES[how][lang if lang in LANGUAGES else "en"].format(text)
 
 
 OUTSIDE = {"en": "Out of scope: {}", "es": "Queda fuera: {}", "pt": "Fica de fora: {}"}

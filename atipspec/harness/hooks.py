@@ -21,7 +21,7 @@ from ..trust import canonical, digest
 from .approvals import IN_CHAT, approving
 from .chat import Message, apart, author, language, no, ours, yes
 from .clients import CLIENTS
-from .drafts import clashes, page
+from .drafts import clashes, draft_of, guided, is_decision, is_page, page
 from .effects import ATIPSPEC_READ, ATIPSPEC_STATE, NATIVE, SCRATCH, SHELLS, Effect, classify_tool, command_of
 from .given import ROOM, fit
 from .quality import PROGRAM
@@ -167,7 +167,7 @@ class Refused(AtipSpecError):
     """A refusal whose text is written here for the model: it holds no payload and no local path."""
 
 
-PAGE_PATH = re.compile(r"[\w@+./~-]*\.atipspec/specs/[\w.-]+\.md\b")
+PAGE_PATH = re.compile(r"[\w@+./~-]*\.atipspec/(?:specs|decisions)/[\w.-]+\.md\b")
 
 
 NO_WRITES = re.compile(r"\s*(?:(?:rm|unlink)(?:\s+-f)?\s+[^\s;&|<>$`(){}*]+|(?:ls|cat|head|tail|readlink|stat|file|wc|git|atipspec|grep)\b[^;&|<>$`(){}\n]*)\s*")
@@ -184,7 +184,7 @@ def _link(ws, cwd, line):
     """A link among what AtipSpec lets anybody write (the pages, the drafts and the temporary files), when this line may write there."""
     if ".atipspec" not in line.lower() or NO_WRITES.fullmatch(line):
         return None
-    for folder in [ws.repository(repo) / ".atipspec" / name for repo in ws.repos for name in ("specs", "drafts", "tmp")]:
+    for folder in [root / ".atipspec" / name for root in map(ws.repository, ws.repos) for name in ("specs", "drafts", "tmp", *(() if guided(root) else ("decisions", "drafts/decisions")))]:
         with suppress(OSError):
             for one in os.scandir(folder) if folder.is_dir() else ():
                 if (one.is_symlink() and not Path(os.path.realpath(one.path)).is_relative_to(folder.resolve()) and (
@@ -446,11 +446,11 @@ def _mentioned(ws, cwd, line):
     for word in dict.fromkeys([*written, *re.findall(r"[\w@+~-]?[\w@+./~-]*\.\w{1,12}\b", line)]):
         path = Path(os.path.normpath(cwd / word))
         if len(word) > 400 or not path.is_relative_to(ws.root) or ".." in Path(word).parts or not (
-                word in written or PROGRAM.search(word) or path.is_file() or "specs/" in word or "drafts/" in word):
+                word in written or PROGRAM.search(word) or path.is_file() or "specs/" in word or "drafts/" in word or "decisions/" in word):
             continue
         with suppress(AtipSpecError, OSError, ValueError):
             found.add(_scope(ws, cwd, word))
-    return sorted(f for f in found if SPEC.fullmatch(f) or not f.split(":", 2)[2].startswith(".atipspec/"))[:200]
+    return sorted(f for f in found if is_page(ws, f) or not f.split(":", 2)[2].startswith(".atipspec/"))[:200]
 
 
 def _saved_output(name, session, tool, file):
@@ -682,15 +682,15 @@ def _commits_in(cwd, line, known=()):
 
 
 def _commits_page(ws, cwd, line):
-    """The specification that this line writes and commits at once, or None. Git would have it before a person accepts it, and from
+    """The page that this line writes and commits at once, or None. Git would have it before a person accepts it, and from
     then on nothing could tell it from what somebody brought: a branch, a merge, a teammate. In two lines, what they had accepted is
     back in its place when it is committed. What resolves a conflict of Git in it is no different."""
-    if "specs" not in line or not COMMITS.search(_bare(line)):
+    if "specs" not in line and "decisions" not in line or not COMMITS.search(_bare(line)):
         return None
     said = writes.said(line)  # where a `cd` leaves it in doubt between two folders, both are there: it is the deepest one
-    if re.search(r"(?<!git )\bmv\b", line) and any("specs/" not in name for name in said.trees):  # the draft, or a file of its own, that takes the place of the page
+    if re.search(r"(?<!git )\bmv\b", line) and any(not re.search(r"(?<!drafts/)(?:specs|decisions)/", name) for name in said.trees):  # the draft, or a file of its own, that takes the place of the page
         said.trees.clear()
-    return max((ref for ref in _places(ws, cwd, sorted(said.files - said.trees))[0] if SPEC.fullmatch(ref)),
+    return max((ref for ref in _places(ws, cwd, sorted(said.files - said.trees))[0] if is_page(ws, ref)),
                key=lambda ref: len(ws.repos[ref.split(":")[1]]["path"]), default=None)
 
 
@@ -762,20 +762,21 @@ def _action(ws, name, tool, args, cwd, session, ended=False, alone=lambda: False
             known = get(db, tracking.GIVEN_BACK, [])
             if ended:
                 return said in [entry[:4] for entry in known]
-            if not (content := _given_back(ws, Path(said[-1]))) or not alone():
+            # What was decided goes only with their yes, whoever keeps its text: until then it is in force.
+            if _decided(ws, cwd, path) or not (content := _given_back(ws, Path(said[-1]))) or not alone():
                 return False
             put(db, tracking.GIVEN_BACK, [*(k for k in known[-199:] if k[:4] != said), [*said, _scope(ws, cwd, path), content]])
         return True
 
-    exists.made, exists.kept = made, kept
+    exists.made, exists.kept, exists.guided = made, kept, lambda path: guided(ws.root / path.partition(".atipspec/")[0])
     if tool in SHELLS and not ended and (link := _link(ws, cwd, str(command_of(args)))):
         raise Refused(f"{link} is a link, and what is written there goes somewhere else. Remove that link first, alone: rm {link}")
     if tool in SHELLS and not ended and (spec := _commits_page(ws, cwd, str(command_of(args)))):
         folder = ws.repos[spec.split(":")[1]]["path"]
-        draft = f"{folder}/" * (folder != ".") + f".atipspec/drafts/{spec.rpartition('/')[2]}"
+        draft, decided = f"{folder}/" * (folder != ".") + draft_of(spec.split(":", 2)[2]), is_decision(spec)
         if clashes(ws, spec):
-            raise Refused("What resolves a conflict of Git in a specification is not written and committed in one line. Write it, show it, and commit in another one after their yes.")
-        raise Refused(f"A specification is not written and committed in one line. Write it in one and commit in the next: what nobody has to accept stays, and the "
+            raise Refused(f"What resolves a conflict of Git in {'what is decided' if decided else 'a specification'} is not written and committed in one line. Write it, show it, and commit in another one after their yes.")
+        raise Refused(f"{'What is decided' if decided else 'A specification'} is not written and committed in one line. Write it in one and commit in the next: what nobody has to accept stays, and the "
                       f"rest waits in {draft} for their yes.")
     known = ()
     if tool not in NATIVE and command_of(args):
@@ -798,8 +799,9 @@ def _action(ws, name, tool, args, cwd, session, ended=False, alone=lambda: False
         require(matches, "Missing patch paths")
         matches = [(op, path) for op, path in matches if not _in_tmp(ws, cwd, path.strip())]  # a note among them is no part of the work
         files = sorted({_scope(ws, cwd, path.strip()) for _, path in matches})
-        if not ended and any(map(SPEC.fullmatch, files)) and not only(files):
-            raise Refused("Change the specification in a patch of its own, before the other files: a person agrees its criteria first.")
+        if not ended and any(is_page(ws, f) for f in files) and not only(ws, files):
+            raise Refused("Change the specification in a patch of its own, before the other files: a person agrees its criteria first." if any(map(SPEC.fullmatch, files)) else
+                          "Write what is decided in a patch of its own, before the other files: a person says whether it is.")
         if _goes(ws, cwd, patch):
             action = "delete"
     elif tool in FILE_TOOLS:
@@ -810,7 +812,17 @@ def _action(ws, name, tool, args, cwd, session, ended=False, alone=lambda: False
         _written_here(ws, name, session, new)
     if not ended and action != "inspect" and any(re.search(r":\.atipspec/specs/", f) and not SPEC.fullmatch(f) for f in files):
         raise Refused("Each specification is one file, .atipspec/specs/CAPABILITY.md, with no folder inside.")
+    if not ended and action != "inspect" and any(re.search(r":\.atipspec/(?:drafts/)?decisions/.+/[^/]+\.md$", f) and not guided(ws.repository(f.split(":")[1])) for f in files):
+        raise Refused("Each decision is one file, .atipspec/decisions/NAME.md, with no folder inside.")
     return action, files, list(effect.factors), effect
+
+
+def _decided(ws, cwd, path):
+    """Whether this is the page of something that was decided, and not its draft."""
+    with suppress(AtipSpecError, OSError, ValueError):
+        ref = _scope(ws, cwd, path)
+        return is_page(ws, ref) and is_decision(ref) and not DRAFTED.search(_slashed(cwd / path))
+    return False
 
 
 def _one(path):
@@ -825,7 +837,7 @@ def _slashed(path):
     return os.path.normpath(path).replace(os.sep, "/")
 
 
-DRAFTED, ACCEPTED = (re.compile(rf"/\.atipspec/{folder}/[^/]+\.md$") for folder in ("drafts", "specs"))
+DRAFTED, ACCEPTED = (re.compile(rf"/\.atipspec/{folder}/[^/]+\.md$") for folder in ("drafts(?:/decisions)?", "specs"))
 
 
 def _goes(ws, cwd, patch):
@@ -836,7 +848,8 @@ def _goes(ws, cwd, patch):
     for op, path in patched(cwd, patch):
         lies = _one(cwd / path)
         if op == "Move to":  # a specification is in its place or it is gone, wherever it goes
-            if now and (_in_tmp(ws, cwd, path) or ACCEPTED.search(_slashed(cwd / ends[now][1]))):
+            if now and (_in_tmp(ws, cwd, path) or ACCEPTED.search(_slashed(cwd / ends[now][1])) or (
+                    not DRAFTED.search(_slashed(cwd / ends[now][1])) and is_page(ws, _scope(ws, cwd, ends[now][1])))):
                 ends[now] = (True, ends[now][1])
             continue
         now = lies
@@ -907,9 +920,9 @@ def _forward(ws, name, event, payload):
         action, files, factors, effect = _action(ws, name, tool, args, cwd, session, event == "PostToolUse",
                                                  lambda: acts_alone(ws, name, payload), _own_scratch(ws, payload), payload.get("scratchpad_dir"))
         correlation = payload.get("tool_use_id")
-        # The specifications that it names in their own place, and not through a draft.
+        # The pages that it names in their own place, and not through a draft.
         text = command_of(args) if tool in SHELLS else str(args.get("file_path") or args.get("input") or args.get("command") or "")
-        options["pages"] = [f for word in set(PAGE_PATH.findall(text or "")) for f in _named_page(ws, cwd, word)]
+        options["pages"] = [f for word in set(PAGE_PATH.findall(text or "")) for f in _named_page(ws, cwd, word) if is_page(ws, f)]
         options["client_prompt"] = person_sees_prompt(name, payload)
         options["asks_ours"] = event == "PreToolUse" and (tool == "AskUserQuestion" or tool.startswith("request_user_input")) and ours(args)
         if name == "codex" and event == "PreToolUse" and tool in SHELLS and isinstance(args.get("command") or args.get("cmd"), str):
@@ -1058,8 +1071,10 @@ NOT_ASKED = ("AtipSpec: nothing waits for their decision now, so a yes to that q
              "If the work is done, check it: {0}. It says what they decide, if anything, and how to ask it.")
 NOT_STOPPED = ("AtipSpec: nothing waits for their decision now, so a yes to that question would be kept nowhere. If they still want what AtipSpec stopped, try "
                "it again as it was, with nothing else in that call: it is stopped, and it says what to show them. If not, do not end with that question.")
+NOT_PROPOSED = ("AtipSpec: nothing is proposed to be decided, so a yes to that question would be kept nowhere. Write it first in .atipspec/drafts/decisions/NAME.md, with a "
+                "title that says what is decided: AtipSpec says what to show. If there is nothing to decide, do not end with that question.")
 CONTINUED = {"show": f"{NOT_SHOWN} {{0}}", "again": "AtipSpec: a yes to that would not count yet. {0}", "check": f"{NOT_CHECKED} {GO_ON}", "agree": f"{NOT_AGREED} {AGREE_NOW}", "accept": f"{NOT_ACCEPTED} {AGREE_NOW}", "unasked": NOT_ASKED, "stopped": NOT_STOPPED,
-             "undo": "AtipSpec: they do not want it. {0}"}
+             "undecided": NOT_PROPOSED, "undo": "AtipSpec: they do not want it. {0}"}
 SAID = re.compile("|".join(
     re.escape(words.say(text, lang)).replace(r"\{0\}", {"show": r"(?s:.*)", "again": r"(?s:.*)", "undo": r"(?s:.*)", "unasked": r"atipspec finish[^\n]*"}.get(key, r"atipspec (?:task )?approve(?: [0-9a-f]+)?"))
     for lang in ("en", "es", "pt") for key, text in CONTINUED.items()))

@@ -626,7 +626,7 @@ def checks(db, ws, start, task, after, risk, changed, unexpected, reports, *, un
             more = spec.pop() if spec and isinstance(spec[-1], dict) else {}  # who settled it, or that it was already so
             add(name, status, detail, needed, items, None, *spec)
             outcomes[-1].update(more)
-        if not found and not task.get("specs"):
+        if all(map(specs.is_decision, {*(found or ()), *(task.get("specs") or ())})):
             files, names = additions(ws, start, own, after)
             lacks = ["specification", *["new test"] * (not tests_changed), *["review"] * (not reviewed(task))]
             if files or names and not tests_changed:

@@ -442,8 +442,9 @@ what changed and the next step.
 With each request, also when there is work open, the hook adds up to 8 recorded things that share words with all of it: decisions,
 rules, contracts and specifications that the session was not told. They are found by their words and not by their meaning: one may be
 about something else, and what is written in another language than the request may be missing. A draft is given as what it is, “Nobody
-accepted it”. The specification that is accepted comes beside it when the request is about that one too. A page of `.atipspec/decisions/` is said to have no yes of a person on
-record, unless it was accepted with the [contract](../flow/contract.md) of guided delivery and is as it was then. What a hook
+accepted it”. The specification that is accepted comes beside it when the request is about that one too. The same goes for [what was decided](artifacts.md#decisions). A page of `.atipspec/decisions/`
+is said to have no yes of a person on record, unless one accepted that text on this machine or, with guided delivery, it was accepted with the
+[contract](../flow/contract.md) and is as it was then. What a hook
 adds to the conversation is cut at 9900 characters in Claude Code and at 9900 bytes in Codex, because they cut longer texts.
 
 A prompt is a turn of the session's task, not a new task. The same turn ID with the same text is
@@ -569,6 +570,8 @@ call, that question and that content: if any of them changed meanwhile, nothing 
 command never records anything by itself when an agent runs it, and it is denied when the client
 is not showing its prompts to a person. Any other answer needs your terminal. There too, if a specification is not the
 one that was asked about, nothing is approved: the question is withdrawn and asked again when the work goes on.
+
+What is only [proposed to be decided](artifacts.md#decisions) is asked in the same way, with “Do you agree that this is decided?”. When it is all that the task did, the yes ends it.
 
 `--no-tdd` asks whether that task goes on without tests that fail first; each criterion still needs one that
 passes. If its specification is not agreed yet, the same question asks both things. The answer lets nothing else through.
@@ -715,7 +718,8 @@ not accepted as fresh. Passing reports make a task `reported`, not proven: AtipS
 observe the run. Each check states its `basis`: deterministic, heuristic or human.
 
 When the task changed the criteria of a specification, `finish` also requires that a person agreed them, that the
-[test of each one](artifacts.md#specscapabilitymd) was seen failing and passes now, and the reviews. `Specs` names
+[test of each one](artifacts.md#specscapabilitymd) was seen failing and passes now, and the reviews. What the task [proposed to decide](artifacts.md#decisions) for the first time stops nothing: the task ends, `Proposed` says how it is asked, and it waits in a task of its own
+(`proposed` in `--json`). If you were asked already and did not answer, it says so and nobody insists. `Specs` names
 the specifications that this change left behind and those that are half done, with how to go on with each one, or that somebody
 deleted without agreeing it: a warning. With several repositories it says which one, and `(+N more)` when they do not all fit. Commands that a contract requires with
 `require-command` are not run here: a person confirms that they passed.

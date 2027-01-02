@@ -376,6 +376,35 @@ propuesta lo hashea.
 era; `sources` en `spec.md` los lista y `## Import review notes` dice qué hay
 que comprobar antes de aprobar.
 
+## `decisions/<name>.md` { #decisions }
+
+Lo que se decidió en el trabajo diario, sin entrega guiada: un archivo por cada cosa, `.atipspec/decisions/NAME.md`, sin carpetas dentro.
+
+```markdown
+---
+affects: [app/store.py]
+---
+# Prices are kept without VAT
+
+Why: each country has its own.
+```
+
+El título dice qué se decide. El resto es texto libre, y todo él forma parte de lo que aceptas: lees cada párrafo y cada punto de una lista como una
+línea, con el título bajo el que está. Lo que va entre los dos `---` es una pista para quien lo busca, y no se pregunta por ello, salvo
+`status: retired`, `superseded` o `rejected`, que lo deja sin vigencia.
+
+Se propone en `.atipspec/drafts/decisions/NAME.md`, fuera de Git, y tu sí lo guarda. Es el mismo camino que el de una especificación, y las dos pueden
+llamarse igual. La pregunta es «¿Lo dejamos decidido así?» o, cuando en la misma propuesta hay una especificación, la de la especificación: un solo sí
+vale para las dos. Cada sí es para lo que propuso esa sesión y tú leíste.
+
+- Lo que se decide por primera vez no detiene nada: el trabajo sigue y se te pregunta al final. Si no contestas, espera como propuesto y se
+  pregunta con la siguiente propuesta de esa sesión. Si va solo, termina con tu sí, sin pruebas ni revisión.
+- Cambiar lo decidido, o retirarlo, se propone igual: lees qué se decide ahora y qué estaba decidido hasta entonces, y no se escribe código antes de tu sí. Con un no, lo decidido se queda.
+- Lo que el asistente escribe en `.atipspec/decisions/` pasa al borrador, y la página vuelve a decir lo que habías aceptado. Lo que escribes tú ahí a mano se queda, y lo que trae Git también.
+- Mientras espera, a los asistentes se les dice que está propuesto y que nadie lo ha aceptado, con lo que está vigente al lado.
+
+Un proyecto con entrega guiada (tiene `.atipspec/config.yaml`) conserva su formato y la aceptación del contrato:
+
 ## `decisions/DEC-nnn-<slug>.md`
 
 ```markdown

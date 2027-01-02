@@ -407,13 +407,15 @@ def _may_be_protected(path):
 
 
 # A page of the specifications, and the programs that only write what is in it: that is agreed afterwards, whatever wrote it. To
-# take it away, to move it or to leave it out of Git is another thing, and it is asked before.
-PAGE = re.compile(r"(?:^|/)\.atipspec/(?:specs|drafts)/[\w.-]+\.md$")
-DRAFT = re.compile(r"(?:^|/)\.atipspec/drafts(?:/[\w.-]+\.md)?$")  # nobody accepted it: to copy it, or to drop it, takes nothing from anybody
+# take it away, to move it or to leave it out of Git is another thing, and it is asked before. What was decided is a page as well, but
+# where guided delivery is followed: there it is accepted with the contract.
+PAGE = re.compile(r"(?:^|/)\.atipspec/(?:specs|drafts(?:/decisions)?)/[\w.-]+\.md$")
+DECIDED = re.compile(r"(?:^|/)\.atipspec/decisions(?:/[\w.-]+\.md)?$")
+DRAFT = re.compile(r"(?:^|/)\.atipspec/drafts(?:/decisions)?(?:/[\w.-]+\.md)?$")  # nobody accepted it: to copy it, or to drop it, takes nothing from anybody
 WRITERS = {"cat", "echo", "printf", "tee", "sed", "perl", "awk", "gawk", "python", "python3", "node", "nodejs", "ruby", "deno", "bun"}
 TAKES_AWAY = re.compile(r"\bos\.(?:remove|unlink|rename|replace)\b|\.replace\(\s*[^,()]*(?:\([^()]*\))?\s*\)|\b(?:rename|unlink|move)\b|\.(?:unlink|rename|renames)\(|\brmtree\b|\bshutil\.move\b|\b(?:rm|unlink|rename)(?:Sync)?\(|\bFile\.(?:delete|rename)\b|\bsystem\(|\bsubprocess\b|\bexec(?:Sync|File)?\(")
 # The folder of the specifications. To make it is nobody's decision; what is written in it, is.
-SPECIFICATIONS = re.compile(r"(?:^|/)\.atipspec/(?:specs|drafts)$")
+SPECIFICATIONS = re.compile(r"(?:^|/)\.atipspec/(?:specs|drafts(?:/decisions)?)$")
 
 
 def _alone(parts, text):
@@ -676,6 +678,7 @@ class _Line:
     def __init__(self, cwd, exists, downloaded, whole):
         self.cwd, self.exists = cwd, exists
         self.made = getattr(exists, "made", None)  # what a build makes again, as far as git and its name tell
+        self.guided = getattr(exists, "guided", None)  # whether guided delivery is followed where a path is
         self.kept = getattr(exists, "kept", None)  # what Git gives back, where nobody wants to be asked for it
         self.folder = ""  # where the line is, from where it started
         self.depth = 0
@@ -832,8 +835,14 @@ class _Line:
     def only_pages(self, part):
         """Whether all that a command names of what governs is the pages, or for git their folder: whoever may write a page may look at it."""
         named = [posixpath.normpath(posixpath.join(self.cwd, self.folder, w)) for w in self.places(part, True)[1:] if not w.startswith("-")]
-        return all(PAGE.search(w) or SPECIFICATIONS.search(w) or part.program == "git" and re.search(r"(?:^|/)\.atipspec$", w) or not (
+        return all(self.page(w) or self.page(w, folder=True) or part.program == "git" and re.search(r"(?:^|/)\.atipspec$", w) or not (
             PROTECTED.search(w) or _wild(w)) for w in named)
+
+    def page(self, path, *, folder=False):
+        """Whether a path is a page that a person accepts by itself or, if it is asked, the ``folder`` of those."""
+        if DECIDED.search(path):
+            return path.endswith(".md") != folder and bool(self.guided) and not self.guided(path)
+        return bool((SPECIFICATIONS if folder else PAGE).search(path))
 
     def places(self, part, looks):
         """The words of a command that may name a file: not what it looks for, nor the script of one that only shows it."""
@@ -870,7 +879,7 @@ class _Line:
             known.add((folder, word))
             for piece in _pieces(word):
                 path = posixpath.normpath(posixpath.join(folder, piece))
-                if (part.program == "ln" or not (DRAFT.search(path) and (not deletes or path.endswith(".md")) or (deletes or writes or shows and word not in part.targets) and PAGE.search(path) or makes and word not in part.targets and SPECIFICATIONS.search(path))) and (
+                if (part.program == "ln" or not (DRAFT.search(path) and (not deletes or path.endswith(".md")) or (deletes or writes or shows and word not in part.targets) and self.page(path) or makes and word not in part.targets and self.page(path, folder=True))) and (
                         PROTECTED.search(path) or PROTECTED.search(piece) and ".." not in piece.split("/")
                         or _wild(path) and _may_be_protected(path)):
                     return True

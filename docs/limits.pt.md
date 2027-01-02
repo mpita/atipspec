@@ -62,6 +62,8 @@ No Codex, isso vale para qualquer sim no chat dele: a uma especificação, a um 
 
 Uma especificação que você aceitou só muda com o seu sim quando o assistente a propõe em um rascunho ou a escreve com o editor dele. Uma linha de terminal que a escreve e faz o commit ao mesmo tempo não é executada. O que o Git traz fica no lugar e conta como a especificação a partir daí: o que vem de um remoto não é perguntado, e o que foi feito neste clone (uma branch que é mesclada, um stash, um cherry-pick) é. O que ele deixa misturado e sem commit, como fazem `git merge --squash`, `git cherry-pick -n` ou `git stash pop`, pode ir para o rascunho: o seu assistente é avisado e nada se perde. Uma página também é tomada por trazida pelo Git quando um programa a escreve e faz o commit sem que a linha diga: faça commit do que você aceita.
 
+Tudo isso vale também para [o que foi decidido](reference/artifacts.md#decisions), e mais duas coisas. O seu sim fica registrado nesta máquina: em outro clone, o AtipSpec diz que não consta nenhum. E sabe-se o que cada decisão diz, não se algo vai contra ela: isso só pode ver quem a lê.
+
 ## Testes em outras linguagens
 
 Só Python, JavaScript e TypeScript são lidos teste a teste. Em Go, Java, Kotlin, C#, PHP, Ruby e Rust comparam-se linhas: não se vê que testes fiquem de fora pelo grupo (`@Tag`, `[Trait]`, `#[Group]`), nem o que `#[should_panic]` espera, e juntar vários testes em uma tabela pergunta.

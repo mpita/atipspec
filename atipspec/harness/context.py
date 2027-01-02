@@ -230,6 +230,8 @@ def context(
             if page not in paged:
                 paged.add(page)
                 row = db.execute("SELECT n.*,f.sha FROM nodes n LEFT JOIN files f ON f.id=n.owner WHERE n.id=?", (page,)).fetchone() or row
+                if row["kind"] == "decision":  # the name that the draft gives it is proposed as well
+                    row = {**dict(row), "title": page.rpartition(":")[2], "body": given.proposal(ws, row["owner"], row["body"])}
                 if (said := given.accepted(ws, row["owner"])) is not None:
                     offer(page, section, "observed", row, row["owner"], said)
                 draft = f"file:{row['owner'].split(':')[1]}:{drafted[row['owner']]}"

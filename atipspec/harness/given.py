@@ -5,6 +5,7 @@ here, what does not fit is counted, and only what was said is taken as said."""
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 from unicodedata import combining, normalize
@@ -114,7 +115,7 @@ def left_out(keys):
 
 
 def waiting(ws):
-    """{specification: the file with what is proposed of it}, of those where something waits for a person, in the repositories that are here:
+    """{page: the file with what is proposed of it}, of the specifications and the decisions where something waits for a person, in the repositories that are here:
     its draft, or its own page when what it says resolves a conflict of Git and nobody accepted it."""
     found = {ref: ref.split(":", 2)[2] for ref in drafts.recorded(ws)}
     for repo in ws.repos:
@@ -127,7 +128,7 @@ def waiting(ws):
 
 
 def accepted(ws, ref):
-    """What a specification says as a person accepted it, while something else of it waits, or None when there is none."""
+    """What a page says as a person accepted it, while something else of it waits, or None when there is none."""
     try:
         said = drafts.agreed(ws, ref)
         return None if said is None else frontmatter.split(said.decode("utf-8", "replace"))[1].strip()
@@ -135,12 +136,32 @@ def accepted(ws, ref):
         return None
 
 
-def decided(ws, key, state):
+def proposal(ws, ref, text):
+    """What a draft of a decision proposes, as it is told: one that takes it away has the same text as what it takes away."""
+    from .specs import shape
+
+    return f"(It proposes that this is no longer decided.)\n{text.strip()}" if shape(ws, ref).get("retired") else text
+
+
+def yeses(db):
+    """The texts of what was decided to which a person said yes in this machine: {(page, mark)}."""
+    return {(ref, mark) for (body,) in db.execute("SELECT body FROM approvals WHERE decision='approved' AND instr(body,?)", (f":{drafts.DECISIONS}/",))
+            for ref, mark in (json.loads(body or "{}").get("spec") or {}).items()}
+
+
+def decided(ws, key, state, yes=()):
     """Whether a person's yes to this decision is on record: that of the memory changes only with one, and a page of
-    `.atipspec/decisions/` only when it was accepted with the contract of guided delivery and is as it was then. What a page says
-    of itself is no yes: whoever writes it writes that too."""
+    `.atipspec/decisions/` only when they accepted it as it is (``yes``: see yeses) or, where guided delivery is followed, when it was
+    accepted with the contract and is as it was then. What a page says of itself is no yes: whoever writes it writes that too."""
     if not key.startswith("legacy:"):
         return state == "current"
+    from . import specs
+
+    ref = f"file:{key.split(':', 3)[1]}:{drafts.DECISIONS}/{key.split(':', 3)[3]}.md"
+    if drafts.is_page(ws, ref):
+        said = drafts.agreed(ws, ref)
+        mark = None if said is None else specs.mark_of(ref, said.decode("utf-8", "replace"))
+        return mark != specs.GONE and (ref, mark) in yes
     from ..accept import contract_subject, digest_without_status, read_contract_record
     from ..project import Project
 
@@ -175,7 +196,7 @@ def decisions(db, ws, files, asked, room=6000):
     from .graph import search
     from .tracking import open_tasks
 
-    proposed = {ref for task in open_tasks(db, limit=200) for ref in task.get("changed") or []}
+    proposed, drafted, yes = {ref for task in open_tasks(db, limit=200) for ref in task.get("changed") or []}, waiting(ws), yeses(db)
     rows = {row["id"]: row for row in db.execute(
         f"SELECT id,kind,state,scope,owner,title,body FROM nodes WHERE kind IN ({','.join('?' for _ in BINDS)}) AND state IN ('current','observed') "
         "AND (id GLOB 'mem:*' OR id GLOB 'legacy:*:decisions:*') ORDER BY kind NOT IN ('constraint','policy'),id", BINDS)}
@@ -191,10 +212,14 @@ def decisions(db, ws, files, asked, room=6000):
     for key in first:
         row = rows[key]
         _, repo, path = row["owner"].split(":", 2)
-        where = f"{repo}:" * (len(ws.repos) > 1) + path
-        text = row["body"].strip() if key.startswith("mem:") else re.sub(r"(?m)^#+ *", "", row["body"]).strip() or row["title"]
+        where, body, waits = f"{repo}:" * (len(ws.repos) > 1) + path, row["body"], row["owner"] in drafted
+        if waits:  # the index has the draft in the place of its page: what is in force is what they accepted
+            where, body = (where, before) if (before := accepted(ws, row["owner"])) is not None else (where.replace(path, drafted[row["owner"]]), body)
+        text = body.strip() if key.startswith("mem:") else re.sub(r"(?m)^#+ *", "", body).strip() or row["title"]
         line = f"- {part(' '.join(text.split()), 500, where)} ({where}" + (
-            "; written by a work that is still open" if row["owner"] in proposed else "" if decided(ws, key, row["state"]) else "; no yes of a person is on record") + ")"
+            ("; proposed, and nobody accepted it yet" if before is None else "; a change of it is proposed, and nobody accepted it yet") if waits else
+            "" if (given := decided(ws, key, row["state"], yes)) and key.startswith("legacy:") else  # they accepted that text, whatever work wrote it
+            "; written by a work that is still open" if row["owner"] in proposed else "" if given else "; no yes of a person is on record") + ")"
         if (room := room - size(line)) < 0:
             left.append(key)
         else:

@@ -84,7 +84,7 @@ def _room(limit, *parts):
 
 # What proves that the work does what it says, and what is said elsewhere or says that nothing was there to look at.
 PROOF = ("criterion", "review", "security review", "test first", "JUnit")
-SAID = ("objective", "test strength", "specifications", "feature", "look")
+SAID = ("objective", "test strength", "specifications", "feature", "look", "decision")
 LOOKED_AT = (("criterion", "ACCEPTED"), ("criterion", "REVIEWED"))  # who looked at each one is said once, in its own line
 
 
@@ -233,6 +233,22 @@ def _to_look_at(execution):
     return lines
 
 
+def _proposed(its):
+    """What the work proposed to decide, once it ended without waiting for it: how it is asked, or that it was already and nobody insists."""
+    if not its:
+        return []
+    pages = ", ".join(its["pages"])
+    if its["missing"]:
+        return [f"Proposed    {_short(its['missing'], 400)}"]
+    if its["shown"]:
+        return [f"Proposed    {pages} waits as it is: they read it, and did not say whether it is decided. Ask nothing about it, unless they said yes to it with something "
+                f"else. Then show it again {its['ask_with']}"]
+    if not its["ask_with"].startswith("in the chat"):
+        return [f"Proposed    {pages}: nobody said yet whether it is decided. Tell them what it is in a sentence and run alone, in this same response: {its['ask_with']}"]
+    return [f"Proposed    {pages}: nobody said yet whether it is decided. Show it after what you did, word for word and as a list, {its['ask_with'].removeprefix('in the chat, ')}",
+            *(f"  - {chat.visible(clean_text(line, 10**4))}" for line in its["must"])]
+
+
 def receipt(record):
     """What ``finish`` answers: result, failures, what was and was not checked, and the next step."""
     execution = record.get("execution") or {}
@@ -310,7 +326,7 @@ def receipt(record):
     if named and len(named) < len(specs):  # in the room of the last one
         more = f" (+{len(specs) - len(named)} more)"
         body[named[-1]] = _short(body[named[-1]], len(body[named[-1]]) - len(more)) + more
-    return "\n".join([*head, *body, *then, *shows, *detail]).replace(execution.get("id") or key, key)
+    return "\n".join([*head, *body, *then, *shows, *_proposed(record.get("proposed")), *detail]).replace(execution.get("id") or key, key)
 
 
 def verified(record):

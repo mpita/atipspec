@@ -1,8 +1,10 @@
-"""What a specification will say if a person accepts it: `.atipspec/drafts/<capability>.md`, out of Git.
+"""What a specification, or a decision, will say if a person accepts it: `.atipspec/drafts/<capability>.md` and
+`.atipspec/drafts/decisions/<name>.md`, out of Git.
 
-The specification in `.atipspec/specs/` is always the last one that they accepted. While there is a draft of it, this program
-works with the draft in its place: what it asks for, what is left and what was agreed are said of the same reference. When a
-person accepts it, the draft is what the specification says, and it is gone.
+The page in `.atipspec/specs/`, or in `.atipspec/decisions/`, is always the last one that they accepted. While there is a draft of it, this
+program works with the draft in its place: what it asks for, what is left and what was agreed are said of the same reference. When a
+person accepts it, the draft is what the page says, and it is gone. A specification and a decision with the same name are two pages:
+whatever is kept of one has its folder in its name. Where guided delivery is followed, a decision is accepted with the contract, and it is no page here.
 
 What the assistant writes to resolve a conflict of Git is a proposal as well, and the only one that is in the page itself, as Git needs it
 there: what is in force meanwhile is what Git has. Whoever wants to know what waits asks `waits`, and what is in force, `agreed`: where
@@ -22,59 +24,94 @@ from pathlib import Path
 from ..errors import AtipSpecError
 from ..gitrepo import conflict, git
 from ..trust import digest, read_regular
+from . import decisions
 from .workspace import HALF, atomic, file_stamp, local, require
 
-FOLDER, SPECS = ".atipspec/drafts", ".atipspec/specs"
-DRAFT = re.compile(rf"{re.escape(FOLDER)}/([^/]+\.md)")
+FOLDER, SPECS, DECISIONS = ".atipspec/drafts", ".atipspec/specs", ".atipspec/decisions"
+PAGE = re.compile(rf"file:([^:]+):({re.escape(SPECS)}|{re.escape(DECISIONS)})/[^/]+\.md")
+DRAFTS = {SPECS: FOLDER, DECISIONS: f"{FOLDER}/decisions"}  # where those of each kind of page are
+DRAFT = re.compile(rf"{re.escape(FOLDER)}/(decisions/)?([^/]+\.md)")
 KEPT = ".atipspec/state/pages"  # what each specification said before the action that runs
+COPIES = {SPECS: KEPT, DECISIONS: ".atipspec/state/decisions"}  # and each decision, that may have the same name
 STAMPS = f"{KEPT}/stamps.json"  # how each page and its copy were when they said the same: while they are so, nobody reads them again
 RUNNING = f"{KEPT}/running.json"  # the ones that were named by the actions of a response that is not over
 HEADS = f"{KEPT}/heads.json"  # what Git was bringing in each repository before the action that runs
 RESOLVED = f"{KEPT}/resolved.json"  # the ones with a conflict of Git that the assistant resolved, as it left each one
 
 
+def guided(root):
+    """Whether guided delivery is followed in this repository: there a decision has another form, and is accepted with the contract."""
+    return (root / ".atipspec/config.yaml").is_file()
+
+
+def homes(root):
+    """The folders of this repository where there is a page that a person accepts by itself."""
+    return (SPECS,) if guided(root) else (SPECS, DECISIONS)
+
+
+def is_page(ws, ref):
+    """Whether a file is a page that a person accepts by itself: a specification or what was decided."""
+    its = PAGE.fullmatch(ref)
+    return bool(its) and (its[2] == SPECS or its[1] in ws.repos and not guided(ws.repository(its[1])))
+
+
+def is_decision(ref):
+    """Whether a page says what was decided, and not what the product does."""
+    return ref.split(":", 2)[2].startswith(DECISIONS + "/")
+
+
+def draft_of(name):
+    """Where the draft of a page goes, when there is none yet."""
+    home, _, last = name.rpartition("/")
+    return f"{DRAFTS[home]}/{last}"
+
+
 def page(name, root=None):
-    """The specification that this path is a draft of, or the same path. With ``root``, as it is called there: two names that only
-    differ in their capitals are one specification, and on many disks one file."""
+    """The page that this path is a draft of, or the same path. With ``root``, as it is called there: two names that only
+    differ in their capitals are one page, and on many disks one file."""
     match = DRAFT.fullmatch(name)
-    return _called(root, match[1])[match[1]] if match else name
+    if not match or match[1] and root and guided(root):
+        return name
+    return _called(root, DECISIONS if match[1] else SPECS, match[2])[match[2]]
 
 
-def _called(root, *names):
-    """The specification of each of these names, with the capitals that it has already. What there is in the folders is looked at once for all."""
+def _called(root, home, *names):
+    """The page of each of these names, with the capitals that it has already. What there is in the folders is looked at once for all."""
     found = {}
-    for folder in (SPECS, FOLDER) if root else ():
+    for folder in (home, DRAFTS[home]) if root else ():
         same = {}
         with suppress(OSError):
             for other in sorted(os.listdir(root / folder)):
                 same.setdefault(other.casefold(), []).append(other)
         for name in names:
             if name not in found and (its := same.get(name.casefold())):
-                found[name] = f"{SPECS}/{name if folder == SPECS and name in its else its[0]}"
-    return {name: found.get(name, f"{SPECS}/{name}") for name in names}
+                found[name] = f"{home}/{name if folder == home and name in its else its[0]}"
+    return {name: found.get(name, f"{home}/{name}") for name in names}
 
 
 def _every(root):
-    """The drafts of each specification of this repository, the one that was written last first: {its path: [the names of its drafts]}."""
-    written, found, folder = {}, {}, root / FOLDER
-    for entry in os.scandir(folder) if folder.is_dir() else ():
-        if entry.name.endswith(".md") and entry.is_file(follow_symlinks=False):
-            with suppress(FileNotFoundError):  # it was removed meanwhile
-                written[entry.name] = entry.stat().st_mtime_ns
-    pages = _called(root, *written) if written else {}
-    for name in sorted(written, key=lambda name: (-written[name], f"{SPECS}/{name}" != pages[name])):
-        found.setdefault(pages[name], []).append(name)
+    """The drafts of each page of this repository, the one that was written last first: {its path: [the names of its drafts]}."""
+    found = {}
+    for home in homes(root):
+        written, folder = {}, root / DRAFTS[home]
+        for entry in os.scandir(folder) if folder.is_dir() and not folder.is_symlink() else ():
+            if entry.name.endswith(".md") and entry.is_file(follow_symlinks=False):
+                with suppress(FileNotFoundError):  # it was removed meanwhile
+                    written[entry.name] = entry.stat().st_mtime_ns
+        pages = _called(root, home, *written) if written else {}
+        for name in sorted(written, key=lambda name: (-written[name], f"{home}/{name}" != pages[name])):
+            found.setdefault(pages[name], []).append(name)
     return found
 
 
 def held(root):
-    """The specifications that have a draft in this repository: {its path: that of the draft}."""
-    return {} if (root / FOLDER).is_symlink() else {page: f"{FOLDER}/{names[0]}" for page, names in sorted(_every(root).items())}
+    """The pages that have a draft in this repository: {its path: that of the draft}."""
+    return {} if (root / FOLDER).is_symlink() else {page: f"{DRAFTS[page.rpartition('/')[0]]}/{names[0]}" for page, names in sorted(_every(root).items())}
 
 
 def place(root, name):
     """The file that says what a path of the project says now."""
-    return local(root, held(root).get(name, name) if name.startswith(SPECS + "/") else name)
+    return local(root, held(root).get(name, name) if name.startswith((SPECS + "/", DECISIONS + "/")) else name)
 
 
 def ready(root):
@@ -82,6 +119,23 @@ def ready(root):
     with suppress(OSError, ValueError, AtipSpecError):
         if (root / ".atipspec").is_dir() and not (ignore := local(root, f"{FOLDER}/.gitignore")).is_file():
             atomic(ignore, b"*\n")
+        if (root / FOLDER).is_dir() and not guided(root):  # who writes the first one with a program finds its folder
+            (root / DRAFTS[DECISIONS]).mkdir(exist_ok=True)
+
+
+def _stem(name):
+    """How what is kept of a page is called: a decision says that it is one."""
+    return "decision-" * name.startswith(DECISIONS + "/") + name.rpartition("/")[2].removesuffix(".md")
+
+
+def _copies(ws, repo, home):
+    """The folder with what each page of a repository said before the action that runs."""
+    return local(ws.root, f"{COPIES[home]}/{repo}")
+
+
+def _copy(ws, repo, name):
+    home, _, last = name.rpartition("/")
+    return _copies(ws, repo, home) / last
 
 
 def aside(ws, ref, why):
@@ -91,7 +145,7 @@ def aside(ws, ref, why):
     path = local(ws.repository(repo), name)
     if not path.is_file():
         return ""
-    kept = _aside(ws, path.stem, why, read_regular(path))
+    kept = _aside(ws, _stem(name), why, read_regular(path))
     return kept and kept.relative_to(ws.root).as_posix()
 
 
@@ -106,29 +160,29 @@ def back(ws, ref, kept):
     _, repo, name = ref.split(":", 2)
     path = local(ws.repository(repo), name)
     said = read_regular(local(ws.root, kept)) if kept else None
-    if (copy := local(ws.root, f"{KEPT}/{repo}/{path.name}")).parent.is_dir():
+    if (copy := _copy(ws, repo, name)).parent.is_dir():
         copy.unlink(missing_ok=True) if said is None else atomic(copy, said)
     path.unlink() if said is None else atomic(path, said)
 
 
 def accept(ws, ref):
-    """What the draft says is what the specification says from now on. Returns whether there was one."""
+    """What the draft says is what the page says from now on. Returns whether there was one."""
     _, repo, name = ref.split(":", 2)
     root = ws.repository(repo)
     draft = held(root).get(name)
     if not draft:
         return False
     source = local(root, draft)
-    said = read_regular(source)
+    said = decisions.accepted(read_regular(source)) if name.startswith(DECISIONS + "/") else read_regular(source)
     atomic(local(root, name), said)
-    if (copy := local(ws.root, f"{KEPT}/{repo}/{name.rpartition('/')[2]}")).parent.is_dir():
+    if (copy := _copy(ws, repo, name)).parent.is_dir():
         atomic(copy, said)  # an action of another session may be running: what they accepted meanwhile is no change of it
     source.unlink()
     if _conflict(git(root, "show", f":./{name}").stdout) and not _conflict(_page_at(root, name, "HEAD")):  # it was added with the marks while it waited
         git(root, "add", "--", name)
     for other in _every(root).get(name, ()):  # an earlier idea with other capitals: nobody was shown it
-        path = root / FOLDER / other
-        _aside(ws, path.stem, "earlier-draft", read_regular(path))
+        path = source.parent / other
+        _aside(ws, _stem(name), "earlier-draft", read_regular(path))
         path.unlink()
     return True
 
@@ -150,6 +204,13 @@ def _pages(ws):
         root = ws.repository(repo)
         if root.is_dir():
             yield repo, root
+
+
+def _homes(ws):
+    """The same, once for each folder of pages."""
+    for repo, root in _pages(ws):
+        for home in homes(root):
+            yield repo, root, home
 
 
 def _running(ws):
@@ -228,15 +289,16 @@ def keep(ws, asks, named):
     moved = set_aside(ws, asks, before) if before and asks else []
     there_were, left = _known(ws), {}
     known = {**there_were}
-    for repo, root in _pages(ws):
+    for _, root in _pages(ws):
         ready(root)
-        folder, now = local(ws.root, f"{KEPT}/{repo}"), _files(root / SPECS)
+    for repo, root, home in _homes(ws):
+        folder, now = _copies(ws, repo, home), _files(root / home)
         # Another session is writing these, and what each one said before is what counts.
-        written = set() if asks else {name for name in now if f"file:{repo}:{SPECS}/{name}" in (before or ())}
+        written = set() if asks else {name for name in now if f"file:{repo}:{home}/{name}" in (before or ())}
         if now.keys() - written and not folder.exists():
-            known.update({f"file:{repo}:{SPECS}/{name}": its for name, its in _copy_all(root / SPECS, sorted(now.keys() - written), folder).items()})
+            known.update({f"file:{repo}:{home}/{name}": its for name, its in _copy_all(root / home, sorted(now.keys() - written), folder).items()})
         for name, path in now.items():
-            ref, copy = f"file:{repo}:{SPECS}/{name}", folder / name
+            ref, copy = f"file:{repo}:{home}/{name}", folder / name
             if name in written:
                 left.update({ref: known[ref]} if ref in known else {})
                 continue
@@ -355,17 +417,17 @@ def resolving(ws):
     """Those with a conflict that the action that has just ended resolved: the ones that wait for a yes, and the ones that it left as
     they were here, without what the other side had."""
     waits, ours, known = [], [], _known(ws)
-    for repo, root in _pages(ws):
-        folder = local(ws.root, f"{KEPT}/{repo}")
-        for path in sorted((root / SPECS).glob("*.md")):
+    for repo, root, home in _homes(ws):
+        folder = _copies(ws, repo, home)
+        for path in sorted((root / home).glob("*.md")):
             with suppress(OSError, ValueError, AtipSpecError):
-                copy, ref = folder / path.name, f"file:{repo}:{SPECS}/{path.name}"
+                copy, ref = folder / path.name, f"file:{repo}:{home}/{path.name}"
                 if ref in known and _stamps(path, copy) == known[ref]:
                     continue  # nobody touched it
                 said, was = read_regular(path), read_regular(copy) if copy.is_file() else b""
                 if said != was and resolved(ws, ref):
                     waits.append(ref)
-                elif _conflict(was) and not _conflict(said) and split(root, f"{SPECS}/{path.name}"):
+                elif _conflict(was) and not _conflict(said) and split(root, f"{home}/{path.name}"):
                     ours.append(ref)
     return waits, ours
 
@@ -374,10 +436,10 @@ def marked(ws):
     """Those that have the marks of a conflict that the last commit does not have: nobody resolved it, or what resolves it is a draft. In
     a block of code they are an example, unless Git has that page as a conflict."""
     found = []
-    for repo, root in _pages(ws):
-        open_ = {line.split("\t")[1] for line in git(root, "-c", "core.quotePath=false", "ls-files", "-u", "--", SPECS).stdout.decode("utf-8", "replace").splitlines()}
-        for path in sorted((root / SPECS).glob("*.md")):
-            name, ref = f"{SPECS}/{path.name}", f"file:{repo}:{SPECS}/{path.name}"
+    for repo, root, home in _homes(ws):
+        open_ = {line.split("\t")[1] for line in git(root, "-c", "core.quotePath=false", "ls-files", "-u", "--", home).stdout.decode("utf-8", "replace").splitlines()}
+        for path in sorted((root / home).glob("*.md")):
+            name, ref = f"{home}/{path.name}", f"file:{repo}:{home}/{path.name}"
             with suppress(OSError, ValueError, AtipSpecError):
                 if name in open_ and re.search(rb"(?m)^(?:<{7}|>{7})(?: |\r?$)", read_regular(local(root, name))) or clashes(ws, ref) and not _conflict(_page_at(root, name, "HEAD")):
                     found.append(ref)
@@ -512,21 +574,43 @@ def _unstage(root, name, said, was):
         git(root, "add", "--", name) if was is not None else git(root, "rm", "-q", "--cached", "--", name)
 
 
-def set_aside(ws, asks, named=None, edited=()):
+def _back_in_force(ws, repo, root, named, before):
+    """What was decided and an action took away is there again, and its draft proposes to take it out: it is in force until a person says
+    that it is not. Not what Git took away, nor one that has another name now."""
+    folder, there, found = _copies(ws, repo, DECISIONS), _files(root / DECISIONS), []
+    gone = {name: copy for name, copy in _files(folder).items() if name not in there and (named is None or f"file:{repo}:{DECISIONS}/{name}" in named)}
+    if not gone or before and [*before] != _heads(root):
+        return found
+    with suppress(OSError, ValueError, AtipSpecError):
+        now = {read_regular(path) for path in there.values()}
+        for name, copy in gone.items():
+            page, said = f"{DECISIONS}/{name}", read_regular(copy)
+            if said in now or not decisions.in_force(decisions.read(said.decode("utf-8", "replace"))):
+                continue
+            atomic(local(root, page), said)
+            if page not in held(root):
+                atomic(local(root, draft_of(page)), decisions.taken_out(said))
+            found.append(f"file:{repo}:{page}")
+    return found
+
+
+def set_aside(ws, asks, named=None, edited=(), *, let=False):
     """What an action wrote in a specification is a draft until a person accepts it: it goes to its draft, and the specification
     says what it said. ``named``: only these, when others may be of the person. What Git brought stays, and so do a conflict that
     is being resolved, that no commit of the assistant takes until they accept it, and one with another name. ``asks`` says whether two contents ask for something
     else that nobody accepted: a link that changed is no matter for them. ``edited``: these were written with an
     editor, and nothing of them comes from Git, whatever it has. What was in the draft, and a copy of what moves, are
-    kept in the folder of temporary files. Returns the references."""
+    kept in the folder of temporary files. ``let``: a person was asked about what this action deletes. Returns the references."""
     found, heads, mine, known = [], {}, _resolved(ws), _known(ws)
     with suppress(OSError, ValueError, AtipSpecError):
         heads = json.loads(read_regular(local(ws.root, HEADS)))
-    for repo, root in _pages(ws):
-        folder, there = local(ws.root, f"{KEPT}/{repo}"), root / SPECS
+    for repo, root, home in _homes(ws):
+        if home == DECISIONS and not let:
+            found += _back_in_force(ws, repo, root, named, heads.get(repo, ()))
+        folder, there = _copies(ws, repo, home), root / home
         now = None
         for path in sorted(there.glob("*.md")) if there.is_dir() else ():
-            name, ref = f"{SPECS}/{path.name}", f"file:{repo}:{SPECS}/{path.name}"
+            name, ref = f"{home}/{path.name}", f"file:{repo}:{home}/{path.name}"
             if named is not None and ref not in named or path.is_symlink():
                 continue
             if ref in known and _stamps(path, folder / path.name) == known[ref]:
@@ -553,7 +637,8 @@ def set_aside(ws, asks, named=None, edited=()):
                         atomic(local(ws.root, RESOLVED), json.dumps(mine).encode())
                     continue
                 kept = {other.name: read_regular(other) for other in folder.glob("*.md")}
-                if said in kept.values() or was is None and any(not (there / other).exists() for other in kept):
+                # Of what was decided only its text says that it is the same one with another name: the rest would be in force with no yes.
+                if said in kept.values() or home == SPECS and was is None and any(not (there / other).exists() for other in kept):
                     continue
                 if ref not in edited:
                     if _of_git(root, name, said, brought=brought):
@@ -562,11 +647,11 @@ def set_aside(ws, asks, named=None, edited=()):
                     previous = next((item[5:] for item in before if item.startswith("HEAD ")), None)
                     if previous and brought is not None and _page_at(root, name, previous) == was and not _conflict(brought):
                         was = brought
-                draft = held(root).get(name, f"{FOLDER}/{path.name}")
+                draft = held(root).get(name, draft_of(name))
                 if name in held(root) and (earlier := read_regular(local(root, draft))) != said:
-                    _aside(ws, path.stem, "earlier-draft", earlier)
+                    _aside(ws, _stem(name), "earlier-draft", earlier)
                 ready(root)
-                _aside(ws, path.stem, "written", said)
+                _aside(ws, _stem(name), "written", said)
                 atomic(local(root, draft), said)
                 if was is None:
                     path.unlink()
@@ -593,7 +678,7 @@ def keeps(ws, ref):
     _, repo, name = ref.split(":", 2)
     root = ws.repository(repo)
     draft = held(root).get(name)
-    return bool(draft and _aside(ws, name.rpartition("/")[2].removesuffix(".md"), "cancelled-draft", read_regular(local(root, draft))))
+    return bool(draft and _aside(ws, _stem(name), "cancelled-draft", read_regular(local(root, draft))))
 
 
 def drop(ws, ref):
@@ -604,7 +689,7 @@ def drop(ws, ref):
     if not draft:
         return None
     source = local(root, draft)
-    kept = _aside(ws, name.rpartition("/")[2].removesuffix(".md"), "cancelled-draft", read_regular(source))
+    kept = _aside(ws, _stem(name), "cancelled-draft", read_regular(source))
     if kept:
         source.unlink()
     return kept and kept.relative_to(ws.root).as_posix()

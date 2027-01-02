@@ -362,6 +362,35 @@ hashes it.
 `sources` in `spec.md` lists them and `## Import review notes` says what to
 check before approving.
 
+## `decisions/<name>.md` { #decisions }
+
+What was decided in the daily work, without guided delivery: one file for each thing, `.atipspec/decisions/NAME.md`, with no folder inside.
+
+```markdown
+---
+affects: [app/store.py]
+---
+# Prices are kept without VAT
+
+Why: each country has its own.
+```
+
+The title says what is decided. The rest is free text, and all of it is part of what you accept: you read each paragraph and each item of a list as a
+line, with the title that it is under. What is between the two `---` is a hint for who looks for it, and nobody is asked about it, but for
+`status: retired`, `superseded` or `rejected`, which takes it out of force.
+
+It is proposed in `.atipspec/drafts/decisions/NAME.md`, out of Git, and your yes saves it. It is the same way as that of a specification, and the two can have
+the same name. The question is “Do we leave this decided?” or, when there is a specification in the same proposal, the one of the specification: one yes
+takes both. Each yes is for what that session proposed and you read.
+
+- Something that is decided for the first time holds nothing back: the work goes on, and you are asked at its end. If you do not answer, it waits as
+  proposed and it is asked with the next proposal of that session. Alone, it ends with your yes, with no test nor review.
+- To change what was decided, or to take it out, is proposed the same way: you read what is decided now and what was until then, and no code is written before your yes. With a no, what was decided stays.
+- What the assistant writes in `.atipspec/decisions/` goes to the draft, and the page says again what you had accepted. What you write there by hand stays, and so does what Git brings.
+- While it waits, the assistants are told that it is proposed and that nobody accepted it, with what is in force beside it.
+
+A project that follows guided delivery (it has `.atipspec/config.yaml`) keeps its own form and the acceptance of the contract:
+
 ## `decisions/DEC-nnn-<slug>.md`
 
 ```markdown

@@ -205,7 +205,7 @@ def _criteria(ws, task, kept=None, db=None):
     found, checks = [], task.get("checks") or []
     # The CLI adds no row for a test not seen failing: "test first" says which.
     unseen = [pair for c in checks for pair in c.get("unseen") or []]
-    for ref in task.get("specs") or {}:
+    for ref in [ref for ref in task.get("specs") or {} if not specs.is_decision(ref)]:  # what is decided asks for nothing that is proved
         _, repo, path = ref.split(":", 2)
         name = (f"{_repo(ws, repo)}/" if len(ws.repos) > 1 else "") + Path(path).stem
         shape = specs.shape(ws, ref)

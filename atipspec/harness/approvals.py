@@ -133,13 +133,15 @@ def brief(task, risk, files, reason, command=None):
     decided goes first, and what says nothing is left out."""
     files = tracking.delicate(files, risk)
     current = [r["id"] for r in task.get("references") or [] if r.get("kind") in ("decision", "contract", "policy",
-                                                                                  "constraint")]
+                                                                                  "constraint") and not r["id"].startswith("draft:")]
     current += [c for c in task.get("contracts") or [] if c not in current]
     key, level = task["id"], risk["level"]
     why = [*(risk.get("because") or []), *(risk.get("review") or [])]
     beside = risk.get("beside")
     # One line, of the least that it covers: two would contradict each other.
+    decides = chat.kind(risk) == "decision"
     covers = ("ending this task as it is now. A push, a merge or any other action is asked on its own" if "accepts" in risk else
+              "that it is decided. It lets nothing be done" if decides else
               "what the specification asks for. An action of HIGH or CRITICAL risk is asked on its own" if risk.get("spec") and not beside else
               "this whole task, except what needs its own decision" if risk.get("whole") else "")
     proposed = f"Proposed: {_proposed(risk['action'], files, command, key)}"
@@ -535,13 +537,14 @@ def ask_spec(task, asked, via="client-prompt"):
 def stale(db, ws, task):
     """Whether what a person was asked to accept at the end of the work is not what there is now, with the files that changed since."""
     from .coordinator import unrelated_changes
+    from .deciding import apart
 
     wants = (pending(task) or {}).get("accepts")
     if wants is None:
         return False
     current = tracking.footprint(db)
     now = set(tracking.difference(records.started(ws, task, db)["before"], current))
-    new = now - wants.keys() - set(unrelated_changes(db, task, current, ws))
+    new = now - wants.keys() - set(unrelated_changes(db, task, current, ws)) - apart(task, now)
     for (other,) in db.execute("SELECT DISTINCT task_id FROM approvals WHERE task_id!=?", (task["id"],)):
         new -= accepted(db, other, current)
     return bool(new) or any(current.get(path) != sha for path, sha in wants.items())
@@ -838,6 +841,7 @@ def _only_one(db):
 
 
 def approve(db, ws, key=None, *, origin, interactive, approver=None, note=None, no_tdd=False, seen=False, no_tests=None):
+    from .deciding import ended
     from .lifecycle import withdraw
     from .specs import follow, manual, outdated, pending as unagreed, question as asks, save
 
@@ -906,6 +910,7 @@ def approve(db, ws, key=None, *, origin, interactive, approver=None, note=None, 
     )
     saved = save(ws, task)
     go_on(db, task, "approved")
+    ended(db, ws, task)
     if (seen := task["approval"].get("seen")) and task["approval"].get("own"):
         said = [f"  {ac}: {clean_text((task.get('_agreed') or {}).get(ref, {}).get('criteria', {}).get(ac, {}).get('text', ''), 300)}"
                 for ref, its in seen.items() for ac in its]

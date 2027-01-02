@@ -62,6 +62,8 @@ En Codex, eso vale para cualquier sí en su chat: a una especificación, a un re
 
 Una especificación que aceptaste solo cambia con tu sí cuando el asistente lo propone en un borrador o la escribe con su editor. Una orden de terminal que la escribe y hace el commit a la vez no se ejecuta. Lo que trae Git se queda en su sitio y cuenta como la especificación desde ese momento: lo que viene de un remoto no se pregunta, y lo que se hizo en este clon (una rama que se fusiona, un stash, un cherry-pick), sí. Lo que deja mezclado y sin commit, como hacen `git merge --squash`, `git cherry-pick -n` o `git stash pop`, puede ir al borrador: se le dice a tu asistente y no se pierde nada. Una página también se toma por traída por Git cuando un programa la escribe y hace el commit sin que la orden lo diga: haz commit de lo que aceptas.
 
+Todo eso vale también para [lo que se decidió](reference/artifacts.md#decisions), y dos cosas más. Tu sí queda registrado en esta máquina: en otro clon, AtipSpec dice que no consta ninguno. Y se sabe qué dice cada decisión, no si algo va en contra: eso solo lo puede ver quien la lee.
+
 ## Pruebas en otros lenguajes
 
 Solo Python, JavaScript y TypeScript se leen prueba a prueba. En Go, Java, Kotlin, C#, PHP, Ruby y Rust se comparan líneas: no se ve que se dejen pruebas fuera por su grupo (`@Tag`, `[Trait]`, `#[Group]`), ni lo que espera `#[should_panic]`, y unir varias pruebas en una tabla pregunta.
