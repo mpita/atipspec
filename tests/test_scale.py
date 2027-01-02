@@ -104,8 +104,8 @@ class Measured(unittest.TestCase):
         self.assertGreater(rows["events", "start of a session", ""]["characters"], 100)
         self.assertGreater(rows["events", "request", ""]["characters"], 100)  # it is about something that was decided
         self.assertFalse(rows["reading", "first reading", ""]["event"])
-        self.assertIn(("agreed", "git status", "9 yeses"), rows)
-        self.assertIn(("agreed", "before the first edit", "9 yeses"), rows)
+        for what in ("git status", "reading again, nothing changed", "request", "before the first edit"):  # with the yeses, and without them
+            self.assertEqual([rows["agreed", what, f"{yeses} yeses"]["times"] for yeses in (0, 9)], [1, 1])
         # Nothing takes so little: each one is named, and it ends with 1.
         self.assertEqual(code, 1)
         self.assertIn("tiny, request: 95 of 100 take up to", err.getvalue())

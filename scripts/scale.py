@@ -257,7 +257,8 @@ def copy(size, keep, seed=7):
         shutil.copytree(made(size, keep, seed), project.root)
         project.git("update-index", "-q", "--refresh")  # the files are others for Git and for AtipSpec, with the same in them
         project.run("", *ATIPSPEC, "index")
-        project.size, project.modules = size, sorted((project.root / "app").rglob("*.py"))
+        project.size, project.another = size, partial(copy, size, keep, seed)
+        project.modules = sorted((project.root / "app").rglob("*.py"))
         project.decisions = sorted((project.root / ".atipspec/decisions").glob("*.md"))
         project.samples.clear()
         yield project
@@ -401,13 +402,25 @@ def agreed(project, times, seconds):
         repeat(lambda _: project.run("git status", "git", "status", "--short"), times, seconds / 6)
         repeat(lambda _: project.run("reading again, nothing changed", *ATIPSPEC, "index"), times, seconds / 6)
 
-    now(0)
-    agree(project.root, yeses := SIZES[project.size][3])
-    project.state = f"{yeses} yeses"
-    project.run("git add, all of them", "git", "add", "-A")
-    project.git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "yeses")
-    now(yeses)
-    repeat(project.work, times, seconds / 3)
+def agreed(project, times, seconds):
+    """What Git, AtipSpec and what a client sends take without and with a file for each yes: in two copies and in turns, so that what else the
+    machine does falls on both. What the files add is less than what changes from one time to the next, so look at the processor of the events
+    that take the least: the start, the request and after an edit."""
+    with project.another() as without:
+        agree(project.root, yeses := SIZES[project.size][3])
+        without.state, project.state = "0 yeses", f"{yeses} yeses"
+        project.run("git add, all of them", "git", "add", "-A")
+        project.git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "yeses")
+        project.run("reading all of them", *ATIPSPEC, "index")
+
+        def in_turns(action, seconds):
+            repeat(lambda _: [action(one) for one in (without, project)], times, seconds)
+
+        began = time.monotonic()
+        in_turns(lambda one: one.run("git status", "git", "status", "--short"), seconds / 6)
+        in_turns(lambda one: one.run("reading again, nothing changed", *ATIPSPEC, "index"), seconds / 6)
+        in_turns(Project.work, seconds - (time.monotonic() - began))
+        project.samples.update(without.samples)
 
 
 def quality(decisions=2000, form="memory", files=0, seed=7):
