@@ -59,8 +59,6 @@ def patched(cwd, patch):
     return [(op, path) for _, op, path in writes.marks(patch, holds) if path]
 
 
-# Seconds within which an identical prompt without a turn ID is taken as the same submission.
-DUPLICATE_WINDOW = 10
 # Permission modes in which Claude Code shows a hook's "ask" to the person, as documented in
 # code.claude.com/docs/en/permission-modes. bypassPermissions and dontAsk show no prompt.
 PROMPTING_MODES = frozenset({"default", "acceptEdits", "plan", "auto"})
@@ -997,10 +995,9 @@ def _forward(ws, name, event, payload):
         # A response that went on because of a hook ends again with the same turn: it is another end, with other last words.
         correlation = f"{correlation}:{options['again']}:{digest(str(payload.get('last_assistant_message')).encode())[:24]}"
     if event == "UserPromptSubmit" and not (isinstance(correlation, str) and correlation):
-        # No client turn ID (earlier Claude Code versions): the same text in the same session within
-        # the same 10-second window is one submission delivered twice, an inferred identity.
-        window = int(time.time() // DUPLICATE_WINDOW)
-        correlation = f"prompt:{digest(payload['prompt'].encode())[:24]}:{window}"
+        # No client turn ID (earlier Claude Code versions): the same text in the same session, a moment after,
+        # is one submission delivered twice, an inferred identity. See lifecycle.REPEATED.
+        correlation = f"prompt:{digest(payload['prompt'].encode())[:24]}"
         options["inferred_identity"] = True
     if isinstance(correlation, str) and correlation:
         options["event_id"] = digest(
