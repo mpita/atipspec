@@ -11,6 +11,7 @@
    "start_characters": 281,
    "stuck": null,
    "tokens": 274,
+   "tokens_in_usage": 274,
    "tokens_when_stopped": 0
   },
   {
@@ -24,6 +25,7 @@
    "start_characters": 281,
    "stuck": null,
    "tokens": 274,
+   "tokens_in_usage": 274,
    "tokens_when_stopped": 0
   },
   {
@@ -44,7 +46,8 @@
    "start_characters": 281,
    "stuck": null,
    "tokens": 581,
-   "tokens_when_stopped": 171
+   "tokens_in_usage": 581,
+   "tokens_when_stopped": 0
   },
   {
    "client": "codex",
@@ -64,7 +67,104 @@
    "start_characters": 281,
    "stuck": null,
    "tokens": 581,
-   "tokens_when_stopped": 171
+   "tokens_in_usage": 581,
+   "tokens_when_stopped": 0
+  },
+  {
+   "client": "claude",
+   "left_open": [],
+   "name": "nobody_said_who_looks",
+   "questions": [
+    {
+     "answer": "what it asked",
+     "cause": "who looks at what no test proves",
+     "how": "its own words",
+     "needless": null
+    },
+    {
+     "answer": "yes",
+     "cause": "what a specification asks for",
+     "how": "chat",
+     "needless": "could go with the one before"
+    }
+   ],
+   "request_tokens": 162,
+   "requests": 1,
+   "sessions": 1,
+   "start_characters": 281,
+   "stuck": null,
+   "tokens": 737,
+   "tokens_in_usage": 737,
+   "tokens_when_stopped": 0
+  },
+  {
+   "client": "codex",
+   "left_open": [],
+   "name": "nobody_said_who_looks",
+   "questions": [
+    {
+     "answer": "what it asked",
+     "cause": "who looks at what no test proves",
+     "how": "its own words",
+     "needless": null
+    },
+    {
+     "answer": "yes",
+     "cause": "what a specification asks for",
+     "how": "chat",
+     "needless": "could go with the one before"
+    }
+   ],
+   "request_tokens": 162,
+   "requests": 1,
+   "sessions": 1,
+   "start_characters": 281,
+   "stuck": null,
+   "tokens": 737,
+   "tokens_in_usage": 737,
+   "tokens_when_stopped": 0
+  },
+  {
+   "client": "claude",
+   "left_open": [],
+   "name": "proposal_that_says_less",
+   "questions": [
+    {
+     "answer": "yes",
+     "cause": "what a specification asks for",
+     "how": "chat",
+     "needless": null
+    }
+   ],
+   "request_tokens": 162,
+   "requests": 1,
+   "sessions": 1,
+   "start_characters": 281,
+   "stuck": null,
+   "tokens": 649,
+   "tokens_in_usage": 529,
+   "tokens_when_stopped": 120
+  },
+  {
+   "client": "codex",
+   "left_open": [],
+   "name": "proposal_that_says_less",
+   "questions": [
+    {
+     "answer": "yes",
+     "cause": "what a specification asks for",
+     "how": "chat",
+     "needless": null
+    }
+   ],
+   "request_tokens": 162,
+   "requests": 1,
+   "sessions": 1,
+   "start_characters": 281,
+   "stuck": null,
+   "tokens": 649,
+   "tokens_in_usage": 529,
+   "tokens_when_stopped": 120
   },
   {
    "client": "claude",
@@ -90,7 +190,8 @@
    "start_characters": 281,
    "stuck": null,
    "tokens": 810,
-   "tokens_when_stopped": 259
+   "tokens_in_usage": 810,
+   "tokens_when_stopped": 0
   },
   {
    "client": "codex",
@@ -116,7 +217,8 @@
    "start_characters": 281,
    "stuck": null,
    "tokens": 810,
-   "tokens_when_stopped": 259
+   "tokens_in_usage": 810,
+   "tokens_when_stopped": 0
   },
   {
    "client": "claude",
@@ -136,7 +238,8 @@
    "start_characters": 281,
    "stuck": null,
    "tokens": 488,
-   "tokens_when_stopped": 120
+   "tokens_in_usage": 488,
+   "tokens_when_stopped": 0
   },
   {
    "client": "codex",
@@ -156,7 +259,8 @@
    "start_characters": 281,
    "stuck": null,
    "tokens": 488,
-   "tokens_when_stopped": 120
+   "tokens_in_usage": 488,
+   "tokens_when_stopped": 0
   },
   {
    "client": "claude",
@@ -175,7 +279,8 @@
    "sessions": 1,
    "start_characters": 281,
    "stuck": null,
-   "tokens": 178,
+   "tokens": 396,
+   "tokens_in_usage": 178,
    "tokens_when_stopped": 218
   },
   {
@@ -195,7 +300,8 @@
    "sessions": 1,
    "start_characters": 281,
    "stuck": null,
-   "tokens": 178,
+   "tokens": 396,
+   "tokens_in_usage": 178,
    "tokens_when_stopped": 218
   },
   {
@@ -208,8 +314,9 @@
    "sessions": 1,
    "start_characters": 281,
    "stuck": null,
-   "tokens": 94,
-   "tokens_when_stopped": 37
+   "tokens": 131,
+   "tokens_in_usage": 94,
+   "tokens_when_stopped": 0
   },
   {
    "client": "codex",
@@ -228,7 +335,8 @@
    "sessions": 1,
    "start_characters": 281,
    "stuck": null,
-   "tokens": 165,
+   "tokens": 436,
+   "tokens_in_usage": 165,
    "tokens_when_stopped": 271
   },
   {
@@ -249,6 +357,7 @@
    "start_characters": 281,
    "stuck": null,
    "tokens": 274,
+   "tokens_in_usage": 274,
    "tokens_when_stopped": 0
   },
   {
@@ -268,7 +377,8 @@
    "sessions": 1,
    "start_characters": 281,
    "stuck": null,
-   "tokens": 345,
+   "tokens": 608,
+   "tokens_in_usage": 345,
    "tokens_when_stopped": 263
   },
   {
@@ -295,7 +405,8 @@
    "start_characters": 281,
    "stuck": null,
    "tokens": 792,
-   "tokens_when_stopped": 229
+   "tokens_in_usage": 792,
+   "tokens_when_stopped": 0
   },
   {
    "client": "codex",
@@ -321,7 +432,8 @@
    "start_characters": 281,
    "stuck": null,
    "tokens": 792,
-   "tokens_when_stopped": 229
+   "tokens_in_usage": 792,
+   "tokens_when_stopped": 0
   },
   {
    "client": "claude",
@@ -341,7 +453,8 @@
    "start_characters": 439,
    "stuck": null,
    "tokens": 905,
-   "tokens_when_stopped": 120
+   "tokens_in_usage": 905,
+   "tokens_when_stopped": 0
   },
   {
    "client": "codex",
@@ -361,7 +474,8 @@
    "start_characters": 439,
    "stuck": null,
    "tokens": 905,
-   "tokens_when_stopped": 120
+   "tokens_in_usage": 905,
+   "tokens_when_stopped": 0
   },
   {
    "client": "claude",
@@ -380,7 +494,8 @@
    "sessions": 1,
    "start_characters": 281,
    "stuck": null,
-   "tokens": 332,
+   "tokens": 733,
+   "tokens_in_usage": 332,
    "tokens_when_stopped": 401
   },
   {
@@ -400,7 +515,8 @@
    "sessions": 1,
    "start_characters": 281,
    "stuck": null,
-   "tokens": 332,
+   "tokens": 733,
+   "tokens_in_usage": 332,
    "tokens_when_stopped": 401
   },
   {
@@ -433,7 +549,8 @@
    "start_characters": 281,
    "stuck": null,
    "tokens": 907,
-   "tokens_when_stopped": 254
+   "tokens_in_usage": 907,
+   "tokens_when_stopped": 0
   },
   {
    "client": "codex",
@@ -465,7 +582,8 @@
    "start_characters": 281,
    "stuck": null,
    "tokens": 907,
-   "tokens_when_stopped": 254
+   "tokens_in_usage": 907,
+   "tokens_when_stopped": 0
   },
   {
    "client": "claude",
@@ -484,8 +602,9 @@
    "sessions": 2,
    "start_characters": 439,
    "stuck": null,
-   "tokens": 676,
-   "tokens_when_stopped": 184
+   "tokens": 740,
+   "tokens_in_usage": 676,
+   "tokens_when_stopped": 64
   },
   {
    "client": "codex",
@@ -504,8 +623,9 @@
    "sessions": 2,
    "start_characters": 439,
    "stuck": null,
-   "tokens": 676,
-   "tokens_when_stopped": 184
+   "tokens": 740,
+   "tokens_in_usage": 676,
+   "tokens_when_stopped": 64
   },
   {
    "client": "claude",
@@ -525,7 +645,8 @@
    "start_characters": 281,
    "stuck": null,
    "tokens": 529,
-   "tokens_when_stopped": 120
+   "tokens_in_usage": 529,
+   "tokens_when_stopped": 0
   },
   {
    "client": "codex",
@@ -545,7 +666,8 @@
    "start_characters": 281,
    "stuck": null,
    "tokens": 529,
-   "tokens_when_stopped": 120
+   "tokens_in_usage": 529,
+   "tokens_when_stopped": 0
   }
  ],
  "fixed_tokens": 2172,

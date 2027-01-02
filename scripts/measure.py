@@ -12,7 +12,8 @@ Nothing here is a real project or a real client. Five measures:
 2. Real tokens: what a client says that it used. Nothing here starts a client, so it is not measured: see real_tokens.
 3. Quality of the context: 72 requests and, for each one, which of 48 records matter (tests/data/requests.json).
 4. Time of the hooks, in those conversations.
-5. Questions to the person, in those conversations: each one with its cause, and whether it was needless: see needless."""
+5. Questions to the person, in those conversations: each one with its cause, and whether it was needless: see needless. Those that AtipSpec
+   has, and those that it sends the assistant to ask in its own words. What a real assistant asks by itself is not known here."""
 
 from __future__ import annotations
 
@@ -64,12 +65,13 @@ def needless(question, before):
 
     * ANSWERED: they had said yes or no to the same thing, and what it is about holds the same. The same thing is the same cause
       and, of a specification, the same lines; of the end of a work, the same files with the same content; of an action, the same
-      line or the same files to delete, with the project (or those files) as it was. Any other answer settles nothing.
+      line or the same files to delete, with the project (or those files) as it was; of what the assistant asks in its own words, what it was
+      told to ask, with the project as it was. An answer about another thing settles nothing.
     * NOTHING: all that a yes would accept was accepted already, by them or by who published it, although never in one question: each line
-      of the page, each file with its content. An action is always new.
+      of the page, each file with its content. An action is always new, and so is what the assistant asks in its own words.
     * TOGETHER: since they answered the one before, and what they let run ended, no file of the project changed and they wrote nothing
       else: it was known then that this would be asked. How a work ends is no part of this if that answer let its files be written."""
-    if any(other["about"] == question["about"] and other["answer"] in ("yes", "no") for other in before):
+    if any(other["about"] == question["about"] and other["answer"] != "another thing" for other in before):
         return ANSWERED
     if not question["news"]:
         return NOTHING
@@ -84,12 +86,10 @@ def conversation(given):
     name, client = given
     had = Everyday(client).have(name)
     told = Budget.estimate
-    starts = [text for event, text in had.texts if event == "SessionStart"]
     return {
         "name": name, "client": client,
-        "tokens": had.tokens,
-        "tokens_when_stopped": sum(told(text) for _, text in had.texts) - had.tokens,
-        "sessions": len(starts), "start_characters": max(map(len, starts)),
+        "tokens": sum(told(text) for _, text in had.texts), "tokens_when_stopped": sum(map(told, had.stops)), "tokens_in_usage": had.tokens,
+        "sessions": had.sessions, "start_characters": max((len(text) for event, text in had.texts if event == "SessionStart"), default=0),
         "requests": len(had.asked), "request_tokens": sum(map(told, had.asked)),
         "questions": [{"cause": its["cause"], "how": its["how"], "answer": its["answer"], "needless": needless(its, had.reached[:n])}
                       for n, its in enumerate(had.reached)],
@@ -220,7 +220,7 @@ def figures(record, names):
         "fixed": record["fixed_tokens"],
         "start": max(talk["start_characters"] for talk in had),
         "start_with_records": record["quality"]["start_characters"],
-        "session": round(sum(talk["tokens"] + talk["tokens_when_stopped"] for talk in had) / sum(talk["sessions"] for talk in had), 1),
+        "session": each(had, "tokens"),
         "request": round(sum(talk["request_tokens"] for talk in had) / sum(talk["requests"] for talk in had), 1),
         "asked": round(record["quality"]["request_tokens"] / record["quality"]["requests"], 1),
         "real": real and round(real["tokens"] / real["conversations"]),
@@ -297,7 +297,7 @@ def table(record):
     names = {(talk["name"], talk["client"]) for talk in record["conversations"]}
     its, had = figures(record, names), record["conversations"]
     out = [f"AtipSpec {record['version']}", "", "1. Delivered tokens",
-           f"   always there          {its['fixed']:>7}", f"   in each session       {its['session']:>7}   of them, {stopped(had)} when something is stopped",
+           f"   always there          {its['fixed']:>7}", f"   in each session       {its['session']:>7}   of them, {each(had, 'tokens_when_stopped')} when something is stopped. usage.py counts {each(had, 'tokens_in_usage')}",
            f"   with each request     {its['request']:>7}   and {its['asked']} with each of the 72 of the quality, where there are 48 records",
            f"   start of a session    {its['start']:>7}   characters at most, and {its['start_with_records']} with the 48 records", "",
            "2. Real tokens           " + (f"{its['real']:>7}   in each conversation" if its["real"] else "not measured"), "",
@@ -323,8 +323,9 @@ def table(record):
     return "\n".join(out)
 
 
-def stopped(had):
-    return round(sum(talk["tokens_when_stopped"] for talk in had) / sum(talk["sessions"] for talk in had), 1)
+def each(had, key):
+    """Of each session."""
+    return round(sum(talk[key] for talk in had) / sum(talk["sessions"] for talk in had), 1)
 
 
 def share(part, whole):

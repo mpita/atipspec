@@ -11,13 +11,30 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from atipspec.harness.context import Budget
 from scripts import measure
 from scripts.measure import ANSWERED, NOTHING, TOGETHER
-from tests import everyday
-from tests.everyday import BEFORE, DRAFT, FIRST_PAGE, PAGE, Everyday
+from tests import everyday, test_acceptance
+from tests.everyday import BEFORE, DRAFT, FIRST_PAGE, PAGE, WHO_LOOKS, Everyday, to_ask
 
 DATA = Path(__file__).resolve().parent / "data"
 LINE = "- AC-009: nobody waits more than an hour\n"
+
+
+SPECIFICATION = "what a specification asks for"
+SHOWS = "Nobody accepted it yet"  # with this begins what the assistant is told of a proposal
+
+
+def another(changes):
+    """Another version of the hooks: ``changes`` has each event, and what is told in it, and returns what it tells."""
+    handle = test_acceptance.handle_hook
+
+    def told(ws, name, payload):
+        reply = handle(ws, name, payload)
+        said = reply.get("hookSpecificOutput", {})
+        text = changes(payload, said.get("additionalContext", ""))
+        return reply if text == said.get("additionalContext", "") else {"hookSpecificOutput": {"hookEventName": payload["hook_event_name"], "additionalContext": text}} if text else {}
+    return patch.object(test_acceptance, "handle_hook", told)
 
 
 def kept(version):
@@ -43,7 +60,7 @@ class Asked(Everyday):
     def ask(self, waits, answer="yes"):
         """Why this question is needless, or None."""
         self.waits, self.answers = waits, [answer]
-        self.reaches_them("chat")
+        self.reaches_them("its own words" if waits.get("words") else "chat", waits)
         return measure.needless(self.reached[-1], self.reached[:-1])
 
 
@@ -111,6 +128,14 @@ class AlreadyAnswered(Needless):
         self.says(deletes("a.py"), ANSWERED)  # whatever else changed
         self.write("a.py", "2")
         self.says(deletes("a.py"), None)
+
+    def test_what_the_assistant_asks_in_its_own_words(self):
+        self.says({"words": WHO_LOOKS}, None)
+        self.asks_for_another_thing()
+        self.says({"words": "Ask them how urgent it is"}, None)
+        self.says({"words": WHO_LOOKS}, ANSWERED)
+        self.write("a.py", "2")
+        self.says({"words": WHO_LOOKS}, None)
 
     def test_a_page_is_what_it_asks_for(self):
         self.write(DRAFT, FIRST_PAGE)
@@ -261,7 +286,7 @@ class Limits(unittest.TestCase):
         one, other = (next(talk for talk in self.now["conversations"] if (talk["name"], talk["client"]) == (name, "codex")) for name in ("deletion", "small_change"))
         other["questions"].append(one["questions"].pop())
         its = next(its for its in measure.compare(self.was, self.now) if its["what"] == "questions to the person")
-        self.assertEqual((its["was"], its["now"], its["said"], its["where"]), (27, 27, "over the limit", ["small change, codex"]))
+        self.assertEqual((its["was"], its["now"], its["said"], its["where"]), (33, 33, "over the limit", ["small change, codex"]))
 
     def test_to_end_without_tests_has_its_own_count(self):
         self.now["conversations"][0]["questions"].append({"cause": measure.ALONE, "how": "chat", "answer": "yes", "needless": None})
@@ -322,6 +347,46 @@ class TheRecord(unittest.TestCase):
         causes = lambda *given: [(its["cause"], its["how"]) for its in measure.conversation(given)["questions"]]
         self.assertEqual(causes("sensitive_file", "claude"), [("sensitive code, before it is written", "chat")])
         self.assertEqual(causes("deletion", "codex"), [("deletes files or unsaved work", "chat")])
+
+    def test_a_proposal_shows_what_it_was_told_to_show(self):
+        its = measure.conversation(("new_feature", "claude"))
+        self.assertEqual((its["tokens_when_stopped"], its["stuck"]), (0, None))
+        less = measure.conversation(("proposal_that_says_less", "claude"))
+        self.assertGreater(less["tokens_when_stopped"], 0)
+        with another(lambda payload, text: "" if SHOWS in text else text):  # a version that does not tell it is no better for it
+            silent = measure.conversation(("new_feature", "claude"))
+        self.assertGreater(silent["tokens_when_stopped"], 0)
+        self.assertEqual(silent["questions"], its["questions"])
+
+    def test_what_stopped_it_is_what_is_counted_as_that(self):
+        self.assertEqual(measure.conversation(("deletion", "claude"))["tokens_when_stopped"], 0)  # the task is told before the call, and the call runs
+        have, had = Everyday.have, []
+        with patch.object(Everyday, "have", lambda *given: had.append(have(*given)) or had[-1]):
+            its = measure.conversation(("without_tests", "claude"))
+        before = [text for event, text in had[0].texts if event == "PreToolUse"]
+        self.assertEqual(had[0].stops, before[1:])  # the first one only tells it the task
+        self.assertIn("Do you accept that it ends without tests?", before[1])
+        self.assertEqual(its["tokens_when_stopped"], Budget.estimate(before[1]))
+
+    def test_a_session_that_is_told_nothing_is_one(self):
+        for silent in (("startup", "compact"), ("compact",)):
+            with self.subTest(silent), another(lambda payload, text: "" if payload.get("source") in silent else text):
+                its = measure.conversation(("after_a_compaction", "claude"))
+                self.assertEqual((its["sessions"], its["start_characters"] == 0), (2, "startup" in silent))
+
+    def test_a_question_in_the_words_of_the_assistant(self):
+        causes = lambda: [(its["cause"], its["how"], its["needless"]) for its in measure.conversation(("nobody_said_who_looks", "codex"))["questions"]]
+        words = "its own words"
+        self.assertEqual(causes(), [(WHO_LOOKS, words, None), (SPECIFICATION, "chat", TOGETHER)])
+        urgent = "Ask them first how urgent this is, and wait for their answer"
+        with another(lambda payload, text: f"{text}\n{urgent}." if SHOWS in text else text):
+            self.assertEqual(causes()[:2], [(WHO_LOOKS, words, None), (urgent, words, TOGETHER)])
+
+    def test_what_is_no_question_for_the_person(self):
+        for told in ("Run nothing to ask them, and use no other tool.", "Not theirs  never ask the person to review it", "Do not ask them before in the chat.",
+                     "Is it apart? If you cannot tell, ask them which.", 'Or          no test can be run? Ask them why: atipspec approve --no-tests "WHY"'):
+            self.assertEqual(to_ask(told), [], told)
+        self.assertEqual(to_ask("The request is ambiguous. Ask the person what exactly has to change.\nAsk them: 1. one"), ["Ask the person what exactly has to change", "Ask them"])
 
     def test_a_title_at_the_start_is_in_sight_and_what_arrives_is_counted_apart(self):
         given = json.loads(measure.REQUESTS.read_text(encoding="utf-8"))

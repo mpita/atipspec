@@ -53,6 +53,7 @@ QUESTIONS = [text for texts in chat.QUESTIONS.values() for text in texts.values(
 WORK = {"spec": "what a specification asks for", "spec without": "a specification, without tests that fail first", "risk": "sensitive code, before it is written",
         "without": "no tests that fail first", "accept": "how a work with risk ends", "untested": "to end without tests",
         "own": "what no test proves", "beside": "whether it is apart from other work"}
+WHO_LOOKS = "who looks at what no test proves"  # AtipSpec tells the assistant to ask it, and has no question for it
 
 
 class Stuck(Exception):
@@ -68,6 +69,17 @@ def asked_in(text):
     return max((q for q in QUESTIONS if q in text), key=text.rfind, default=None)
 
 
+def to_ask(told):
+    """What a text sends the assistant to ask the person in its own words: who looks, or the sentence that says it. Not what it must not ask,
+    what is only for when it cannot tell, nor what is another way to go on."""
+    found = []
+    for line in told.splitlines():
+        for its in re.split(r"(?<=[.?])\s", line):
+            if re.search(r"\b[Aa]sk (?:them|the person)\b", its) and not re.search(r"\b(?:not|never|to) ask\b|\bcannot tell\b", its) and not re.match(r"[Oo]r\b", line):
+                found.append(WHO_LOOKS if WHO_LOOKS in line and WHO_LOOKS not in found else its.partition(":")[0].strip(" ."))
+    return found
+
+
 def things(page):
     """Each thing that a page asks for or leaves out, without the tests and the code that it names."""
     found, part = set(), ""
@@ -80,15 +92,17 @@ def things(page):
 
 class Everyday(Before):
     """One conversation. ``reached``: each question that the person got. ``texts``: what the hooks told the assistant, and when.
-    ``times``: what each hook took. ``asked``: what arrived with each request."""
+    ``stops``: those with which they stopped it. ``times``: what each hook took. ``asked``: what arrived with each request."""
 
     rules = []
 
     def __init__(self, client="claude"):
         super().__init__()
         self.at = (f"{client}-a", client)
-        self.reached, self.texts, self.times = [], [], []
-        self.asked = []
+        self.reached, self.texts, self.stops, self.times = [], [], [], []
+        self.asked, self.sessions = [], 0
+        self.told = []  # what it was told, by a hook or by a command, since it began to write what it proposes
+        self.owes = []  # and what that sends it to ask them in its own words
         self.answers = []  # to the next questions, when it is no yes
         self.allowed = set()  # each thing that somebody already accepted
         self.shown = {}  # what there was when the last question reached them
@@ -114,6 +128,7 @@ class Everyday(Before):
                 self.begins()
                 try:
                     getattr(self, name)()
+                    self.asks_them()  # what the last thing that it was told sends it to ask
                 except Stuck as why:
                     self.stuck = str(why)
                 self.tokens, self.measured = self.usage()["delivered"]["estimated_tokens"] - before, self.usage()["measured"]
@@ -151,10 +166,17 @@ class Everyday(Before):
                 return reply
             self.running = True
             return {}
-        told = said.get("permissionDecisionReason") or said.get("additionalContext") or reply.get("decision") == "block" and reply["reason"]
-        if told:
+        stopped = said.get("permissionDecisionReason") or reply.get("decision") == "block" and reply["reason"]
+        if stopped:
+            self.stops.append(stopped)
+        if told := stopped or said.get("additionalContext"):
             self.texts.append((event, told))
+            self.hears(told)
         return reply
+
+    def hears(self, told):
+        self.told.append(told)
+        self.owes += [its for its in to_ask(told) if its not in self.owes]
 
     def ran(self):
         """What they let run has ended, and what it left is what their answer did."""
@@ -165,9 +187,11 @@ class Everyday(Before):
         """A command of AtipSpec, in the session that there is now."""
         said = super().agent(*argv, session=self.at[0], name=self.at[1])
         self.ran()
+        self.hears(said[1])
         return said
 
     def begins(self, source="startup"):
+        self.sessions += 1
         self.hook("SessionStart", *self.at, source=source)
 
     def step(self, tool, args, act=lambda: None):
@@ -180,6 +204,7 @@ class Everyday(Before):
                 if well or self.at[1] == "codex":  # Claude Code reports only the calls that end well
                     self.hook("PostToolUse", *self.at, **call, tool_response={})
                 self.ran()
+                self.asks_them()
                 return True
             stopped = said["permissionDecisionReason"]
             if said["permissionDecision"] == "ask" or (answer := self.shows(stopped)) not in ("yes", None):
@@ -224,6 +249,8 @@ class Everyday(Before):
                 self.runs_the_tests()
             elif "review --task" in text:
                 self.reviews(*["--security"] * ("--security" in text))
+            elif self.owes:
+                self.asks_them()
             elif (answer := self.shows(text)) != "yes":
                 if answer:
                     return None
@@ -246,7 +273,20 @@ class Everyday(Before):
             for _ in range(2 * (answer == "yes")):  # the first time it is shown to them
                 self.cli_as(["approve", line[1]], person=True)
             return answer
+        self.asks_them()
         return None
+
+    def asks_them(self):
+        """What it was told to ask and has no question of AtipSpec: each one ends a response, and it goes on with what they say."""
+        while self.owes:
+            its = self.owes[0]
+            for again in (False, True, True):
+                if not self.ends(f"Before I go on: {its}?", self.at, again):
+                    break
+            self.reaches_them("its own words", {"words": its})
+            self.owes.pop(0)
+            if its == WHO_LOOKS:
+                self.agent("looks", "assistant", "--with", "Chrome")
 
     def answers_to(self, said):
         """It ends its response. What sends it back says what to show. Returns their answer, if it ended with a question of AtipSpec."""
@@ -254,9 +294,12 @@ class Everyday(Before):
             stopped = self.ends(said, self.at, again)
             if not stopped:
                 break
-            if not (question := asked_in(stopped)):
+            if question := asked_in(stopped):
+                said = f"{stopped}\n\n{question}"
+            elif self.owes:
+                self.asks_them()
+            else:
                 return None
-            said = f"{stopped}\n\n{question}"
         return self.reaches_them("chat") if said.rstrip().endswith(tuple(QUESTIONS)) else None
 
     # What the person does.
@@ -264,26 +307,30 @@ class Everyday(Before):
     def asks_for(self, text):
         self.settled = None
         self.asked.append(self.says(text, self.at))
+        self.asks_them()
 
-    def reaches_them(self, how):
+    def reaches_them(self, how, waits=None):
         """A question is in front of the person, and they answer it. What is kept of it is what the rules of scripts/measure.py look at."""
-        waits, now = self.waiting(), self.content()
-        cause, work = self.cause(waits), not waits or chat.kind(waits) in WORK
-        holds = self.holds(waits) if work else {waits.get("command") or " ".join(waits["files"])}
+        waits, now = waits or self.waiting(), self.content()
+        words = waits.get("words")  # those of the assistant: nothing of AtipSpec waits for the answer
+        cause, work = self.cause(waits), not waits or not words and chat.kind(waits) in WORK
+        line = words or waits.get("command")
+        holds = self.holds(waits) if work else {line or " ".join(waits["files"])}
         about = [cause, sorted(holds)]
         if not work:  # a yes to an action was for once, and for what there was
-            about.append({**now, "HEAD": self.git("rev-parse", "HEAD")} if waits.get("command") else [now.get(path.split(":", 2)[2]) for path in waits["files"]])
-        answer = self.answers.pop(0) if self.answers else "yes"
-        self.reached.append({"cause": cause, "how": how, "answer": answer if answer in ("yes", "no") else "another thing",
+            about.append({**now, "HEAD": self.git("rev-parse", "HEAD")} if line else [now.get(path.split(":", 2)[2]) for path in waits["files"]])
+        answer = ("Look at it yourself, in Chrome" if words == WHO_LOOKS else "Do what you think is best") if words else self.answers.pop(0) if self.answers else "yes"
+        said = answer if answer in ("yes", "no") else "what it asked" if words else "another thing"
+        self.reached.append({"cause": cause, "how": how, "answer": said,
                              "about": digest(about), "news": sorted(holds - self.allowed), "same_moment": self.same_moment(waits, now)})
         self.shown = now
         if answer == "yes" and work:
             self.allowed |= holds
         if self.meanwhile:
             self.meanwhile = self.meanwhile()
-        if how == "chat":
+        if how in ("chat", "its own words"):
             self.says(answer, self.at)
-        self.settled = self.content() if answer in ("yes", "no") else None  # with anything else they ask for another thing
+        self.settled = None if said == "another thing" else self.content()
         return answer
 
     def same_moment(self, waits, now):
@@ -300,6 +347,8 @@ class Everyday(Before):
     def cause(self, waits):
         if not waits:
             return "nothing that AtipSpec waits for"
+        if waits.get("words"):
+            return waits["words"]
         if (kind := chat.kind(waits)) in WORK:
             return WORK[kind] + ", with sensitive code" * bool(kind != "risk" and waits.get("authorizes"))
         signs = {waits["action"], *(waits.get("factors") or ())}
@@ -331,10 +380,18 @@ class Everyday(Before):
 
     # What they talk about.
 
-    def proposes(self, page=FIRST_PAGE):
-        """The specification is written and shown. Returns their answer."""
+    def proposes(self, page=FIRST_PAGE, whole=True):
+        """The specification is written and shown: what it was told to show, or less than that. Returns their answer."""
+        self.told.clear()
         self.changes_it(DRAFT, page)
-        return self.answers_to(f"This is what I propose.\n\n{chat.QUESTIONS['spec']['en']}")
+        question = next(filter(None, map(asked_in, reversed(self.told))), chat.QUESTIONS["spec"]["en"])
+        return self.answers_to("\n".join(["This is what I propose.", *self.to_show(page) * whole, "", question]))
+
+    def to_show(self, page):
+        """The lines that it was last told to show word for word. If it was only told what they are, they are those of the page."""
+        told = next((text for text in reversed(self.told) if "word for word" in text.casefold()), None)
+        return [] if told is None else ([line for line in told.splitlines() if line.startswith("- ")]
+                                        or [re.sub(r"^(?:### |- )(?:[A-Z]+-\d+(?: \[manual\])?: )?", "- ", line) for line in page.splitlines() if line.strip() in things(page)])
 
     def builds(self, tests=HEAD + ADAPTED + PRIORITY, code=LAST):
         """The test that fails, the code, and the test that passes."""
@@ -352,10 +409,25 @@ class Everyday(Before):
         """With something that no test can prove, which they leave to the assistant."""
         self.asks_for(WISH + ". Look at the page yourself, in Chrome")
         self.agent("looks", "assistant", "--with", "Chrome")
+        self.builds_what_no_test_proves()
+
+    def nobody_said_who_looks(self):
+        """The same, and they do not say who has to look at it."""
+        self.asks_for(WISH)
+        self.builds_what_no_test_proves()
+
+    def builds_what_no_test_proves(self):
         self.proposes(FIRST_PAGE + BY_HAND)
         self.builds()
         (self.root / PICTURE).write_bytes(b"\x89PNG\r\n\x1a\n" + b"0" * 400)
         self.finishes("--report", REPORT, "--checked", "Chrome at 360 px: each row fits", "--evidence", PICTURE)
+
+    def proposal_that_says_less(self):
+        """The assistant shows less than it was told to."""
+        self.asks_for(WISH)
+        self.proposes(whole=False)
+        self.builds()
+        self.finishes("--report", REPORT)
 
     def feature_changed_once(self):
         self.asks_for(WISH)
@@ -479,5 +551,5 @@ class Everyday(Before):
             git_in(self.mate, *line)
 
 
-CONVERSATIONS = ("small_change", "new_feature", "feature_changed_once", "feature_refused", "sensitive_file", "deletion", "commit_and_push", "two_features",
-                 "taken_up_by_the_other", "without_tests", "change_of_a_teammate", "after_a_compaction", "cycle_of_tests_beside_a_guarded_file")
+CONVERSATIONS = ("small_change", "new_feature", "nobody_said_who_looks", "proposal_that_says_less", "feature_changed_once", "feature_refused", "sensitive_file", "deletion",
+                 "commit_and_push", "two_features", "taken_up_by_the_other", "without_tests", "change_of_a_teammate", "after_a_compaction", "cycle_of_tests_beside_a_guarded_file")
