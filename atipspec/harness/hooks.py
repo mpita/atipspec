@@ -600,16 +600,20 @@ SCRIPT = re.compile(r"\s*(?:(?:(?:ba|da|z)?sh|python3?|node|ruby|perl) +|(?=\S*/
 
 
 # A line that commits, or that ends what Git left half way.
-COMMITS = re.compile(r"""\bgit((?:\s+(?:(?:-[cC]|--git-dir|--work-tree)\s+(?!-)(?:'[^']*'|"[^"]*"|\\.|\$\([^()]*\)|[^\s'"\\])+|--?[a-zA-Z][\w-]*(?:=(?:"[^"]*"|'[^']*'|[^\s'"])+)?))*)\s+(?:commit(?![-\w])|(?:merge|rebase|cherry-pick|revert|am)\s[^\n;&|]*--(?:cont\w*|resolved)\b)""")
+COMMITS = re.compile(r"""\bgit((?:\s+(?:(?:-[cC]|--git-dir|--work-tree)\s+(?!-)(?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|\$\([^()]*\)|(?!\$\()[^\s'"\\])+|--?[a-zA-Z][\w-]*(?:=(?:"(?:\\.|[^"\\])*"|'[^']*'|[^\s'"])+)?))*)\s+(?:commit(?![-\w])|(?:merge|rebase|cherry-pick|revert|am)\s[^\n;&|]*--(?:cont\w*|resolved)\b)""")
 FOLDER = r"""(?:'([^']*)'|"([^"$`]*)"|([^\s'"$`;&|()]+))"""
 ONLY_THERE = re.compile(rf"\s*cd\s+{FOLDER}(?:\s+2>\S+)?\s*(?:&&|;|\n)(?!.*\b(?:cd|pushd|popd)\b)(?!.*\s-C\b)", re.DOTALL)
 
 
-HERE = re.compile(r"\$(?:PWD\b|\{PWD\}|\(pwd\))")  # wherever the line is by then
+HERE = re.compile(r"""\$(?:PWD\b|\{PWD\}|\(pwd\))|(["']?)\$\(git rev-parse --show-toplevel\)\1(?=[\s;&|)]|$)""")  # wherever the line is by then: the same repository
 GOES = re.compile(rf"\s*cd\s+{FOLDER}(?:\s+2>\S+)?\s*")
-WELL = re.compile(r"\s*(?:echo|true|:|export|set)\b[^<>]*")  # it always ends well
-# What only the shell knows, or a way to go to a folder that is not read here.
-HIDES = re.compile(r"""(?:\bcd|\bpushd|\s-C)\s+(?:-|["']?[^\s;&|]*[$`{\\])|\bxargs\b|\s-exec|\bGIT_(?:DIR|WORK_TREE)=|\s--(?:git-dir|work-tree)\b|\bchdir\b""")
+WELL = re.compile(r"\s*(?:echo|pwd|true|:|export|set)(?:\s[^<>]*)?")  # it always ends well
+TEXT = re.compile(r"""'[^']*'|"(?:\\.|[^"\\])*["]""")
+# What only the shell knows, or a way to go to a folder that is not read here. Only what can move the commit: where the line goes before it...
+HIDES = re.compile(r"""\b(?:cd|pushd)\s+(?:-|["']?[^\s;&|]*[$`{\\*?\[])|(?:\bxargs|\s-exec\w*)\s[^;&|\n]{0,300}\bgit\b[^;&|\n]{0,300}\scommit\b|\bGIT_(?:DIR|WORK_TREE)=|\bchdir\b""")
+# ... and the options of the command that commits.
+ITS_OWN = re.compile(r"""\s-C\s+(?:-|["']?[^\s;&|]*[$`{\\*?\[])|\s--(?:git-dir|work-tree)\b""")
+MESSAGE = re.compile(r"""(\s(?:-[a-zA-Z]*m|--message))[\s=]*(?:'[^']*'|"(?:\\.|[^"\\$`])*")""")  # it goes nowhere
 
 
 def _bare(line):
@@ -638,7 +642,8 @@ def _walked(cwd, line):
         at = {(place, well) for place, well in at if joint == "&&" and not well}
         if go := GOES.fullmatch(part):
             to = {place: place / os.path.expanduser(next(filter(None, go.groups()), "")) for place in runs}
-            there = {place for place, way in to.items() if way.is_dir()}
+            # One by one, as a shell does: Windows finds `nope/../web` also when `nope` is not there.
+            there = {place for place, way in to.items() if all(folder.is_dir() for folder in (way, *way.parents))}
             if not there or any(Path(os.path.normpath(way)).is_dir() != (place in there) for place, way in to.items()):
                 return None
             # Where that folder is not there, the line stays.
@@ -647,7 +652,7 @@ def _walked(cwd, line):
         for commit in COMMITS.finditer(part):
             names = [os.path.expanduser(next(filter(None, name), "")) for name in re.findall(rf"-C\s+{FOLDER}", commit[1])]
             found += [place.joinpath(*names) for place in runs]
-        at |= {(place, well) for place in runs for well in ((True,) if WELL.fullmatch(part) else (True, False))}
+        at |= {(place, well) for place in runs for well in ((True,) if WELL.fullmatch(TEXT.sub(" ", part)) else (True, False))}
     return found
 
 
@@ -655,11 +660,11 @@ def _commits_in(cwd, line, known=()):
     """The repositories of Git in which this line may commit, or an empty set when it does not. It is the folder that it goes to before
     anything else, the one that each commit names, or where the line is by then. In any other case, where it runs and every folder that it
     names, or all the ones of the workspace (``known``) when only the shell can tell: in a doubt it waits."""
-    line = HERE.sub(".", _bare(line)).strip()
+    line = MESSAGE.sub(r"\1", HERE.sub(".", _bare(line))).strip()
     if not (commits := list(COMMITS.finditer(line))):
         return set()
-    if known and HIDES.search(line):
-        return {git(folder, "rev-parse", "--show-toplevel").stdout for folder in known}
+    if known and (HIDES.search(line, 0, commits[-1].end()) or any(ITS_OWN.search(told[1]) for told in commits)):
+        return {git(folder, "rev-parse", "--show-toplevel").stdout for folder in known if folder.is_dir()}  # one of the team may not be here
     if re.fullmatch(r"\([^()]*\)", line):
         line = line[1:-1]
     named = [[next(filter(None, name), "") for name in re.findall(rf"-C\s+{FOLDER}", told[1])] for told in commits]
